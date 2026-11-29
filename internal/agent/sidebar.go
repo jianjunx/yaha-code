@@ -16,7 +16,8 @@ import (
 
 func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	col := ui.Column(c).Width(a.sideW).MinWidth(a.sideW).MaxWidth(a.sideW).Shrink(0).
-		FillHeight().Background(design.Surface)
+		FillHeight().Background(design.Surface).
+		BorderWidth(0, 1, 0, 0).BorderColor(design.Line)
 	if !a.resizing {
 		// Collapsing the sidebar glides; a drag follows the pointer.
 		col.Transition(ui.ElementTransition{Size: true, Animation: &design.EaseOutStrong})
@@ -146,6 +147,9 @@ func hoverSurface(e ui.Element, rest, hov, act ui.Color) {
 	})
 }
 
+// recentLimit is how many conversations 最近 lists while open.
+const recentLimit = 10
+
 type projectGroup struct {
 	path  string
 	name  string
@@ -237,14 +241,19 @@ func (a *App) projectMenu(head ui.Element, g projectGroup, pinned bool) {
 // recentSection is 最近: the last conversations of every project, with the
 // archived ones behind the same row.
 func (a *App) recentSection(c *ui.Context) {
-	rows := a.recentThreads(10)
+	// The badge counts everything; the list shows the newest few.
+	all := a.recentThreads(0)
+	rows := all
+	if len(rows) > recentLimit {
+		rows = rows[:recentLimit]
+	}
 	row := ui.ButtonBase(c).Height(28).Padding(0, 6).Gap(6).Radius(design.RadiusChip).
 		FillWidth().Cursor(ui.CursorPointer).Key("recent")
 	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
 	row.Children(func() {
 		ui.Icon(c, kit.Clock).FontSize(12.5).TextColor(design.Ink3)
 		ui.Text(c, "最近").FontSize(12.5).TextColor(design.Ink2).Grow(1)
-		ui.Text(c, fmt.Sprint(len(rows))).Font(design.Mono).FontSize(9.8).TextColor(design.Faint)
+		ui.Text(c, fmt.Sprint(len(all))).Font(design.Mono).FontSize(9.8).TextColor(design.Faint)
 		chev := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Ink3)
 		if a.recentOpen {
 			chev.Rotate(90)
@@ -279,6 +288,10 @@ func (a *App) recentSection(c *ui.Context) {
 // recentRow is one line of 最近: the conversation, and the project it
 // belongs to at the right.
 func (a *App) recentRow(c *ui.Context, info codex.SessionInfo) {
+	if a.renaming == info.ID {
+		a.renameRow(c, info.ID, 20)
+		return
+	}
 	b := ui.ButtonBase(c).Height(26).Radius(design.RadiusChip).FillWidth().
 		Padding(0, 6, 0, 20).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)

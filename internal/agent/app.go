@@ -466,13 +466,13 @@ func (a *App) connect() {
 			a.archived = archived
 			// The project comes back with the strip it was left with; only a
 			// project that never had one falls back to the last conversation.
+			// restoreTabs clears lastThread, so keep it for the fallback.
+			last := a.lastThread
 			_, hadTabs := a.projectTabs[projectKey(a.cwd)]
 			a.restoreTabs(projectKey(a.cwd))
-			if a.startupPrompt == "" && !hadTabs {
-				if id := a.lastThread; id != "" {
-					if _, ok := a.sessions[id]; ok {
-						a.openThread(id)
-					}
+			if a.startupPrompt == "" && !hadTabs && last != "" {
+				if _, ok := a.sessions[last]; ok {
+					a.openThread(last)
 				}
 			}
 			if a.findQuery != "" {
@@ -1560,31 +1560,38 @@ func (a *App) view(c *ui.Context) {
 // take no room: a 6 DIP band over the seam, and a 1 DIP accent line only
 // under the pointer, so the flat column keeps its flat look.
 func (a *App) dividers(c *ui.Context, bar ui.TitleBar) {
+	held := false
 	if !a.collapsed {
 		h := ui.Box(c).Absolute().Top(barHeight(bar)).Bottom(0).
 			Left(a.sideW - 3).Width(6).Cursor(ui.CursorResizeEW)
-		a.dragWidth(h, &a.sideW, 1, 190, 420)
+		if a.dragWidth(h, &a.sideW, 1, 190, 420) {
+			held = true
+		}
 	}
 	if a.panel != PanelNone {
 		h := ui.Box(c).Absolute().Top(barHeight(bar)).Bottom(0).
 			Right(a.sideWidth() - 3).Width(6).Cursor(ui.CursorResizeEW)
 		// The panel grows as the pointer goes left.
-		a.dragWidth(h, &a.panelW, -1, 240, 560)
+		if a.dragWidth(h, &a.panelW, -1, 240, 560) {
+			held = true
+		}
+	}
+	// Both handles feed the one flag: the panes skip their size transition
+	// while either is held, and the width is written once on release.
+	a.resizing = held
+	if !held && a.widthDirty {
+		a.widthDirty = false
+		a.saveState()
 	}
 }
 
-// dragWidth lets a handle move one width, sign saying which way grows it.
-// The state is written once the pointer lets go.
-func (a *App) dragWidth(h ui.Element, value *float32, sign, lo, hi float32) {
+// dragWidth lets a handle move one width, sign saying which way grows it,
+// and reports whether that handle is the one being dragged.
+func (a *App) dragWidth(h ui.Element, value *float32, sign, lo, hi float32) bool {
 	dx, _, held := h.Dragged()
-	was := a.resizing
-	a.resizing = held
 	if held {
 		*value = clampf(*value+sign*dx, lo, hi)
 		a.widthDirty = true
-	} else if was && a.widthDirty {
-		a.widthDirty = false
-		a.saveState()
 	}
 	h.Draw(func(p *ui.Painter, r ui.Rect) {
 		if held || h.Hovered() {
@@ -1592,6 +1599,7 @@ func (a *App) dragWidth(h ui.Element, value *float32, sign, lo, hi float32) {
 				design.Accent, 0)
 		}
 	})
+	return held
 }
 
 // clampf keeps v between lo and hi.

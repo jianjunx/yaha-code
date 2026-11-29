@@ -137,6 +137,10 @@ func TestRecentThreadsAreNewestFirst(t *testing.T) {
 	if got := a.recentThreads(2); len(got) != 2 {
 		t.Fatalf("limit: %+v", got)
 	}
+	// Zero means no cut, so the row can count what it does not show.
+	if got := a.recentThreads(0); len(got) != 4 {
+		t.Fatalf("no limit: %+v", got)
+	}
 }
 
 func TestForgetThread(t *testing.T) {
@@ -167,5 +171,109 @@ func TestDividerWidthsClamp(t *testing.T) {
 	}
 	if got := clampf(300, 190, 420); got != 300 {
 		t.Fatalf("inside: %v", got)
+	}
+}
+
+// waitState waits for the writer to put something the test expects on disk.
+func waitState(t *testing.T, want func(state) bool) state {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := loadState(); want(st) {
+			return st
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	st := loadState()
+	t.Fatalf("state never settled: %+v", st)
+	return st
+}
+
+func TestStateRoundTrip(t *testing.T) {
+	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
+	a := New()
+	a.projectTabs = map[string]projectTabs{}
+	a.pinned = map[string]bool{}
+	a.removed = map[string]bool{}
+	dir := t.TempDir()
+	s := &Session{Info: codex.SessionInfo{ID: "t1", CWD: dir, Name: "One"}}
+	a.sessions = map[string]*Session{"t1": s}
+	a.cwd = dir
+	a.tabs = []Tab{{Kind: TabThread, S: s}}
+	a.tabIndex = 0
+	a.current = s
+	a.sideW = 300
+	a.pinned["t1"] = true
+	a.pinProject(dir)
+	a.saveState()
+
+	st := waitState(t, func(st state) bool { return st.SidebarWidth == 300 })
+	got, ok := st.Projects[dir]
+	if !ok || len(got.Tabs) != 1 || got.Tabs[0].ID != "t1" || got.Index != 0 {
+		t.Fatalf("the strip on disk: %+v", got)
+	}
+	if st.LastThread != "t1" || st.Workspace != dir {
+		t.Fatalf("thread and workspace: %q %q", st.LastThread, st.Workspace)
+	}
+	if len(st.PinnedThreads) != 1 || len(st.PinnedProjects) != 1 {
+		t.Fatalf("pins: %+v %+v", st.PinnedThreads, st.PinnedProjects)
+	}
+	// The file is replaced whole, never left half written.
+	if raw, err := os.ReadFile(os.Getenv("MYCODEX_STATE")); err != nil || len(raw) == 0 {
+		t.Fatalf("read the state: %v", err)
+	}
+}
+
+// A project entered for the first time must not inherit the strip of the
+// one the window walked in with.
+func TestSwitchProjectSavesItsOwnStrip(t *testing.T) {
+	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
+	a := New()
+	a.projectTabs = map[string]projectTabs{}
+	a.pinned = map[string]bool{}
+	a.removed = map[string]bool{}
+	home := t.TempDir()
+	away := t.TempDir()
+	file := filepath.Join(home, "x.go")
+	if err := os.WriteFile(file, []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{Info: codex.SessionInfo{ID: "a1", CWD: home}}
+	a.sessions = map[string]*Session{"a1": s}
+	a.cwd = home
+	a.tabs = []Tab{{Kind: TabThread, S: s}, {Kind: TabFile, Path: file, Wrap: true}}
+	a.tabIndex = 0
+	a.removed[away] = true
+
+	a.openProject(away)
+	if a.removed[away] {
+		t.Fatal("entering a project puts it back in the sidebar")
+	}
+	st := waitState(t, func(st state) bool { return st.Workspace == away })
+	if got := st.Projects[away]; len(got.Tabs) != 0 || got.Index != -1 {
+		t.Fatalf("an empty project took the old strip: %+v", got)
+	}
+	if got := st.Projects[home]; len(got.Tabs) != 2 || got.Index != 0 {
+		t.Fatalf("the project left behind: %+v", got)
+	}
+}
+
+func TestForgetNeverLoadedThreadKeepsThePage(t *testing.T) {
+	a := New()
+	a.sessions = map[string]*Session{}
+	a.order = nil
+	a.pinned = map[string]bool{}
+	a.archived = []codex.SessionInfo{{ID: "gone", CWD: "/proj/a", Archived: true}}
+	a.tabs = []Tab{{Kind: TabFile, Path: "/tmp/x.go", Wrap: true}}
+	a.tabIndex = 0
+	a.current = nil
+	a.page = PageChat
+
+	a.forgetThread("gone")
+	if a.tabIndex != 0 || a.page != PageChat {
+		t.Fatalf("deleting another thread must not leave the page: index=%d page=%v", a.tabIndex, a.page)
+	}
+	if len(a.archived) != 0 {
+		t.Fatalf("the archive keeps it: %+v", a.archived)
 	}
 }

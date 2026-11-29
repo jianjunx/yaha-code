@@ -105,14 +105,19 @@ func (a *App) restoreTabs(key string) {
 // project's strip and leaving the one on screen in its place.
 func (a *App) openProject(path string) {
 	path = projectKey(path)
+	// Entering a folder is also how a removed project comes back — even the
+	// one already on screen, whose strip is left alone below.
+	delete(a.removed, path)
 	if path == projectKey(a.cwd) {
 		return
 	}
 	a.stashTabs()
 	a.cwd = path
 	a.cwdChosen = true
-	a.saveState()
 	a.restoreTabs(path)
+	// After the restore, so the state carries this project's own strip
+	// rather than the one the window walked in with.
+	a.saveState()
 	a.syncWorkspace()
 	// Findings belong to the folder that was searched.
 	a.findRes = workspace.Result{}
@@ -276,7 +281,7 @@ func (a *App) forgetThread(id string) {
 		}
 	}
 	a.archived = kept
-	if lost || a.current == s {
+	if lost {
 		a.current = nil
 		a.tabIndex = -1
 		a.page = PageHome
@@ -286,7 +291,8 @@ func (a *App) forgetThread(id string) {
 }
 
 // recentThreads are the conversations 最近 lists: every project's, newest
-// first, with the archived ones only when asked for.
+// first, with the archived ones only when asked for. A limit of zero keeps
+// them all, so the row can count what it does not show.
 func (a *App) recentThreads(limit int) []codex.SessionInfo {
 	var all []codex.SessionInfo
 	for _, id := range a.order {
@@ -300,7 +306,7 @@ func (a *App) recentThreads(limit int) []codex.SessionInfo {
 	sort.SliceStable(all, func(i, j int) bool {
 		return all[i].UpdatedAt.After(all[j].UpdatedAt)
 	})
-	if len(all) > limit {
+	if limit > 0 && len(all) > limit {
 		all = all[:limit]
 	}
 	return all
