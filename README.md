@@ -1,4 +1,4 @@
-# My Codex
+# Yaha Code
 
 一个用 **MyGo 原生 UI**（Go，无 webview）写的 Codex 桌面客户端。核心不是重新实现一个
 agent，而是把本机的 `codex app-server` 当作引擎，通过 stdio 上的 JSON-RPC 与它对话，
@@ -7,7 +7,7 @@ agent，而是把本机的 `codex app-server` 当作引擎，通过 stdio 上的
 
 界面按 Beautiful UI 的气质手写：克制的调色板、hairline 边框、短促的动效，没有一层网页。
 
-![My Codex 打开一个真实会话](docs/screenshot.png)
+![Yaha Code 打开一个真实会话](docs/screenshot.png)
 
 ![首页：问候、Prompt Bar 与建议卡片](docs/home.png)
 
@@ -217,7 +217,7 @@ Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机
 
 ```sh
 go tool mygo dev     # 开发：改 .go 文件会重新构建并重启
-go tool mygo build   # 打包：build/darwin-arm64/My Codex.app 与 dmg
+go tool mygo build   # 打包：build/darwin-arm64/Yaha Code.app 与 dmg
 ```
 
 需要本机已经安装并登录 Codex CLI（`codex --version`）。找不到时应用会在首页给出错误横幅和重试；

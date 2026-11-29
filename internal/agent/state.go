@@ -54,9 +54,20 @@ type state struct {
 	GitHistoryOpen bool    `json:"gitHistoryOpen"`
 }
 
+// The state lives under the app's own name. The app used to be called
+// My Codex, so the folder it left behind is still read once, and the
+// window the user had comes back with the new name.
+const (
+	stateDir  = "yaha-code"
+	legacyDir = "my-codex"
+)
+
 func statePath() string {
-	// MYCODEX_STATE pins the file, so a test run does not overwrite the
-	// state of the app the user is running.
+	// YAHA_CODE_STATE pins the file, so a test run does not overwrite the
+	// state of the app the user is running. The old name still works.
+	if p := os.Getenv("YAHA_CODE_STATE"); p != "" {
+		return p
+	}
 	if p := os.Getenv("MYCODEX_STATE"); p != "" {
 		return p
 	}
@@ -64,7 +75,41 @@ func statePath() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "my-codex", "state.json")
+	return filepath.Join(dir, stateDir, "state.json")
+}
+
+// migrateState brings the state of the old name along, the first time the
+// new name runs: a state file that is already there wins, and the old one
+// is left where it is, so nothing is thrown away. A pinned path — a test
+// run, a second copy — is left alone.
+func migrateState() {
+	if os.Getenv("YAHA_CODE_STATE") != "" || os.Getenv("MYCODEX_STATE") != "" {
+		return
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return
+	}
+	newPath := filepath.Join(dir, stateDir, "state.json")
+	if _, err := os.Stat(newPath); err == nil {
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(dir, legacyDir, "state.json"))
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(newPath), 0o755); err != nil {
+		return
+	}
+	// The file is written to a temporary name and renamed into place, so
+	// a crash halfway leaves nothing half-written.
+	tmp := newPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, newPath); err != nil {
+		_ = os.Remove(tmp)
+	}
 }
 
 func loadState() state {
@@ -82,6 +127,7 @@ func loadState() state {
 	if path == "" {
 		return st
 	}
+	migrateState()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return st

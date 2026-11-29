@@ -1,4 +1,4 @@
-# My Codex 设计语言
+# Yaha Code 设计语言
 
 这套界面按 [Beautiful UI](https://www.beautifului.dev/) 的**组件**来做，而不是照着它的网站配色：
 颜色、字体、圆角、阴影、动效都从它的 CSS token 与组件截图里取值，再在 `internal/design`

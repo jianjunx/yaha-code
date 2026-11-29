@@ -453,10 +453,10 @@ func (a *App) workspaceSettings(c *ui.Context) {
 func (a *App) aboutSettings(c *ui.Context) {
 	settingsCard(c, kit.Book, "关于", nil, func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "My Codex").FontSize(13).FontWeight(600).TextColor(design.Ink)
+			ui.Text(c, "Yaha Code").FontSize(13).FontWeight(600).TextColor(design.Ink)
 			kit.Tag(c, "v"+appVersion, design.Ink2, design.Inset)
 		})
-		ui.Text(c, "Codex 的桌面客户端：界面是 MyGo 原生 UI，引擎是 codex app-server，中间没有浏览器。").
+		ui.Text(c, "Yaha Code 是 Codex 的桌面客户端：界面是 MyGo 原生 UI，引擎是 codex app-server，中间没有浏览器。").
 			FontSize(11.8).TextColor(design.Ink2)
 		if a.signedIn && a.account.Email != "" {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(2, 0, 0, 0).Children(func() {

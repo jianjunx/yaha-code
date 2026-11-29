@@ -1,6 +1,6 @@
 {
-  "name": "My Codex",
-  "identifier": "com.example.mycodex",
+  "name": "Yaha Code",
+  "identifier": "com.yaha.code",
   "version": "0.1.0",
   "out": "build",
   "macos": {

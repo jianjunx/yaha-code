@@ -37,7 +37,7 @@ func (c *Client) Initialize(ctx context.Context, info ClientInfo) (InitializeRes
 		info.Name = "my_codex"
 	}
 	if info.Title == "" {
-		info.Title = "My Codex"
+		info.Title = "Yaha Code"
 	}
 	if info.Version == "" {
 		info.Version = "0.1.0"

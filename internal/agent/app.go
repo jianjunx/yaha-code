@@ -432,7 +432,7 @@ func Run() error {
 	mygo.App.WhenReady(func() {
 		a.mu.Lock()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:           "My Codex",
+			Title:           "Yaha Code",
 			Width:           1180,
 			Height:          820,
 			MinWidth:        960,
@@ -492,7 +492,7 @@ func (a *App) connect() {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		if _, err := cli.Initialize(ctx, codex.ClientInfo{Name: "my_codex", Title: "My Codex"}); err != nil {
+		if _, err := cli.Initialize(ctx, codex.ClientInfo{Name: "yaha_code", Title: "Yaha Code"}); err != nil {
 			a.update(func() {
 				a.conn = ConnFailed
 				a.errText = err.Error()

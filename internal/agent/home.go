@@ -266,7 +266,7 @@ func (a *App) pasteImage() {
 		a.setNotice("剪贴板里没有图片")
 		return
 	}
-	path := filepath.Join(os.TempDir(), fmt.Sprintf("my-codex-paste-%d.png", time.Now().UnixNano()))
+	path := filepath.Join(os.TempDir(), fmt.Sprintf("yaha-code-paste-%d.png", time.Now().UnixNano()))
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		a.setNotice("写入临时文件失败：" + err.Error())
 		return
