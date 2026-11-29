@@ -419,10 +419,11 @@ const (
 	tabButton = 26
 	tabGap    = 8
 	tabEnd    = tabInset + tabButton + tabGap + tabButton
-	// tabLane is the strip of the indicator above the tabs; tabMark is the
-	// width the icon, the dot and the close button all take, so hovering a
-	// tab does not widen it.
-	tabLane = 6
+	// tabLane is the strip of the indicator above the tabs: just enough for
+	// its hairline, so the tabs sit near the window's top edge rather than
+	// under a band of empty bar. tabMark is the width the icon, the dot and
+	// the close button all take, so hovering a tab does not widen it.
+	tabLane = 4
 	tabMark = 15
 )
 
@@ -474,7 +475,9 @@ func (a *App) tabScrollbar(c *ui.Context) ui.Element {
 		h := float32(3)
 		col := design.Ink3
 		if a.tabGrabbing || lane.Hovered() {
-			h, col = 5, design.Ink2
+			// The lane is four DIP; the thicker bar fills it instead of
+			// spilling over the tabs below.
+			h, col = tabLane, design.Ink2
 		}
 		p.Fill(ui.Rect{X: r.X + at, Y: r.Y + (r.H-h)/2, W: thumb, H: h}, col, h/2)
 	})
@@ -509,9 +512,10 @@ func (a *App) tabWheel(ev ui.InputEvent) bool {
 	return true
 }
 
-// barHeight is the window bar's own height: the title bar's room for the
-// window controls, and the strip of tabs below it.
-func barHeight(bar ui.TitleBar) float32 { return maxf(bar.Bottom, 34) + 9 }
+// barHeight is the window bar's own height: the room the window controls
+// take, the indicator's lane and the tabs themselves, with a little air
+// under them. The tabs ride high in it, the way a title bar's do.
+func barHeight(bar ui.TitleBar) float32 { return maxf(bar.Bottom, 34) + 4 }
 
 // tabDrag is what a tab hands a drop target: the key of the tab it moves,
 // so a drop lands on a position rather than on a frame's index.
