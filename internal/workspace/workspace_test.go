@@ -221,6 +221,62 @@ func TestStatusOfTempRepo(t *testing.T) {
 	}
 }
 
+func TestPaste(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	dst := filepath.Join(dir, "dst")
+	for _, d := range []string{src, dst} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(t, filepath.Join(src, "a.txt"), "one\n")
+	if err := os.MkdirAll(filepath.Join(src, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(src, "nested", "b.txt"), "two\n")
+
+	// A copy leaves the original and keeps the folder's shape.
+	path, err := Paste(src, dst, false)
+	if err != nil || path != filepath.Join(dst, "src") {
+		t.Fatalf("copy: %v %q", err, path)
+	}
+	if mustRead(t, filepath.Join(dst, "src", "nested", "b.txt")) != "two\n" {
+		t.Fatal("copy lost a nested file")
+	}
+	if mustRead(t, filepath.Join(src, "a.txt")) != "one\n" {
+		t.Fatal("copy moved the original")
+	}
+	// Pasting the same name again is refused rather than replacing.
+	if _, err := Paste(src, dst, false); err == nil {
+		t.Fatal("paste replaced an existing folder")
+	}
+	// A cut moves it.
+	other := filepath.Join(dir, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Paste(src, other, true); err != nil {
+		t.Fatalf("cut: %v", err)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatal("cut left the original")
+	}
+	// A folder cannot be pasted into itself.
+	if _, err := Paste(dst, filepath.Join(dst, "src"), false); err == nil {
+		t.Fatal("pasted a folder into itself")
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func mustWrite(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {

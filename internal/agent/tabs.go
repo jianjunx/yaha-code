@@ -103,7 +103,7 @@ func (t Tab) icon() *ui.SVG {
 	case TabThread:
 		return kit.Chat
 	case TabFile:
-		return fileIcon(filepath.Base(t.Path))
+		return kit.FileText
 	case TabDiff:
 		return kit.GitCompare
 	default:
@@ -329,29 +329,67 @@ func (a *App) closeTabsUnder(path string) {
 
 // tabBar is the shared strip: conversations and files, in the order they
 // were opened.
-func (a *App) tabBar(c *ui.Context) {
-	row := ui.Row(c).Height(38).FillWidth().Background(design.Page).
+// tabBar is the window's top row: the open tabs, and the window's own
+// controls at the right. There is no address bar above it; a tab already
+// says where you are.
+func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
+	row := ui.Row(c).Height(maxf(bar.Bottom, 34)+9).FillWidth().Background(design.Surface).
 		BorderWidth(0, 0, 1, 0).BorderColor(design.Line).
-		Padding(0, 8).Gap(6).AlignItems(ui.Center)
+		Padding(0, 10, 0, 8).Gap(6).AlignItems(ui.Center)
+	row.DragWindow()
 	row.Children(func() {
-		strip := ui.ScrollHorizontal(c).Grow(1).Height(38).PaddingY(5).Gap(4).AlignItems(ui.Center)
+		if a.collapsed {
+			kit.IconButton(c, kit.PanelLeft, "展开侧栏", a.toggleSidebar)
+		}
+		strip := ui.ScrollHorizontal(c).Grow(1).Height(32).Gap(3).AlignItems(ui.Center)
 		strip.Children(func() {
 			for i := range a.tabs {
 				a.tabItem(c, i)
 			}
+			kit.IconButtonSized(c, kit.Plus, 26, 13, design.Ink3, "新会话  ⌘N", a.newThread)
 		})
-		if t := a.activeTab(); t != nil && t.Kind == TabThread && t.S != nil && t.S.Usage.Total() > 0 {
-			ui.Textf(c, "%s tokens", t.S.Usage.String()).Font(design.Mono).
-				FontSize(10).TextColor(design.Faint).SingleLine()
-			ui.Box(c).Width(2)
+		if t := a.activeTab(); t != nil && t.Kind == TabThread && t.S != nil {
+			switch {
+			case t.S.Active:
+				a.runningPill(c)
+			case t.S.Usage.Total() > 0:
+				ui.Textf(c, "%s tokens", t.S.Usage.String()).Font(design.Mono).
+					FontSize(10).TextColor(design.Faint).SingleLine()
+			}
 		}
-		kit.IconButtonSized(c, kit.Plus, 26, 13, design.Ink3, "新会话  ⌘N", a.newThread)
-		term := kit.IconButtonSized(c, kit.Terminal, 26, 13.5, design.Ink3, "终端  ⌘J", a.toggleTerminal)
+		kit.VRule(c, 16)
+		appearance := kit.IconButtonSized(c, appearanceIcon(a.darkAppearance()), 26, 14,
+			design.Ink3, "外观  ⇧⌘L", nil)
+		a.appearanceMenu(appearance)
+		grid := kit.IconButtonSized(c, kit.Files, 26, 14, design.Ink3, "资源管理器  ⌘B", func() {
+			a.togglePanel(PanelExplorer)
+		})
+		if a.panel != PanelNone {
+			grid.Background(design.Field)
+		}
+		term := kit.IconButtonSized(c, kit.Terminal, 26, 14, design.Ink3, "终端  ⌘J", a.toggleTerminal)
 		if a.termOpen {
 			term.Background(design.Field)
 		}
-		stack := kit.IconButtonSized(c, kit.More, 26, 13.5, design.Ink3, "标签操作", nil)
-		stack.PopoverMenu(func(m *ui.Menu) {
+		a.tabMenu(c)
+	})
+}
+
+// runningPill says the open thread is working.
+func (a *App) runningPill(c *ui.Context) {
+	ui.Row(c).Gap(6).Height(24).PaddingX(9).Radius(design.RadiusPill).
+		Background(design.AccentTint).AlignItems(ui.Center).Children(func() {
+		kit.StatusDot(c, design.Accent, true)
+		ui.Text(c, "运行中").FontSize(11).FontWeight(500).TextColor(design.AccentInk)
+	})
+}
+
+// tabMenu is the "..." at the row's end: the tab actions, the working
+// directory, and the settings page.
+func (a *App) tabMenu(c *ui.Context) {
+	btn := kit.IconButtonSized(c, kit.More, 26, 14, design.Ink3, "更多", nil)
+	btn.PopoverMenu(func(m *ui.Menu) {
+		if t := a.activeTab(); t != nil {
 			if m.Item("关闭标签").Shortcut(ui.Cmd, ui.KeyW).Chosen() {
 				a.closeTab(a.tabIndex)
 			}
@@ -361,20 +399,29 @@ func (a *App) tabBar(c *ui.Context) {
 			if m.Item("关闭全部标签").Chosen() {
 				a.closeAllTabs()
 			}
-			if t := a.activeTab(); t != nil && (t.Kind == TabFile || t.Kind == TabDiff) {
+			if (t.Kind == TabFile || t.Kind == TabDiff) && t.Path != "" {
 				m.Separator()
 				if m.Item("复制路径").Chosen() {
-					if err := a.clipboard(t.Path); err != nil {
-						a.setNotice("复制失败：" + err.Error())
-					} else {
-						a.setNotice("已复制路径")
-					}
+					a.copyToClipboard(t.Path, "已复制路径")
 				}
 				if m.Item("在 Finder 中显示").Chosen() {
 					a.revealInFinder(a.absPath(t.Path))
 				}
 			}
-		})
+			if t.Kind == TabThread {
+				m.Separator()
+				if m.Item("复制对话").Chosen() {
+					a.copyTranscript()
+				}
+			}
+			m.Separator()
+		}
+		if m.Item("切换工作目录…").Chosen() {
+			a.pickFolder()
+		}
+		if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
+			a.showPage(PageCustomizations)
+		}
 	})
 }
 
@@ -399,9 +446,12 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		if active {
 			color, ink, weight = design.Accent, design.Ink, 600
 		}
-		if t.Kind == TabThread && t.S != nil && t.S.Active {
+		switch {
+		case t.Kind == TabThread && t.S != nil && t.S.Active:
 			kit.StatusDot(c, design.Accent, true)
-		} else {
+		case t.Kind == TabFile:
+			ui.Image(c, kit.FileGlyph(filepath.Base(t.Path))).Size(14, 14).Shrink(0)
+		default:
 			ui.Icon(c, t.icon()).FontSize(12.5).TextColor(color)
 		}
 		ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(ink).

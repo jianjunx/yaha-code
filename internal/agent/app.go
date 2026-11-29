@@ -28,7 +28,6 @@ type Page int
 const (
 	PageHome Page = iota
 	PageChat
-	PageAutomations
 	PageCustomizations
 )
 
@@ -183,6 +182,10 @@ type App struct {
 	selPath    string
 	treeEdit   *treeEdit
 	showHidden bool
+	// treeOpen folds the whole tree from its root row; fileClip is the
+	// tree's own cut/copy buffer.
+	treeOpen bool
+	fileClip *fileClip
 
 	// term is the shell that runs under the conversation.
 	termOpen   bool
@@ -233,6 +236,8 @@ func New() *App {
 		gitMarks:       map[string]workspace.Change{},
 		fileScroll:     map[string]*ui.ScrollState{},
 		gitHistoryOpen: true,
+		treeOpen:       true,
+		showHidden:     true,
 		findFolded:     map[string]bool{},
 		tabIndex:       -1,
 		termHeight:     250,
@@ -1439,6 +1444,9 @@ func (a *App) view(c *ui.Context) {
 	c.OnShortcut(ui.Cmd, ui.KeyJ, a.toggleTerminal)
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyL, a.toggleAppearance)
 	c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.closeTab(a.tabIndex) })
+	// The bar has no arrows any more; the two brackets still walk history.
+	c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
+	c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.forward)
 	if c.Vibrancy() {
 		c.Root().Background(design.Surface)
 	}
@@ -1461,10 +1469,7 @@ func (a *App) view(c *ui.Context) {
 		// surface is not painted: the home screen and the panel gutters.
 		kit.Striped(content)
 		content.Children(func() {
-			a.topBar(c, bar)
-			if len(a.tabs) > 0 {
-				a.tabBar(c)
-			}
+			a.tabBar(c, bar)
 			ui.Column(c).Grow(1).Children(func() {
 				if a.tabIndex >= 0 {
 					a.tabContent(c)
@@ -1473,8 +1478,6 @@ func (a *App) view(c *ui.Context) {
 				switch a.page {
 				case PageChat:
 					a.chat(c)
-				case PageAutomations:
-					a.placeholder(c, "Automations", "把重复的事情交给 Codex：定时任务、监听仓库变化、按计划跑一次审查。", kit.Clock)
 				case PageCustomizations:
 					a.customizations(c)
 				default:

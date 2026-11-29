@@ -57,8 +57,6 @@ func (a *App) railCard(c *ui.Context) {
 		ui.Spacer(c).Grow(1)
 		ui.Box(c).Width(18).Height(1).Background(design.Line).Margin(0, 0, 7, 0)
 		a.railAction(c, kit.Terminal, "终端  ⌘J", a.termOpen, a.toggleTerminal)
-		a.railAction(c, kit.Copy, "复制会话", false, a.copyTranscript)
-		a.railAction(c, kit.Plus, "新会话  ⌘N", false, a.newThread)
 	})
 }
 
@@ -118,7 +116,6 @@ func (a *App) panelCard(c *ui.Context) {
 	})
 	card.Children(func() {
 		a.panelHeader(c)
-		kit.Hairline(c)
 		switch a.panel {
 		case PanelExplorer:
 			a.explorerBody(c)
@@ -130,6 +127,8 @@ func (a *App) panelCard(c *ui.Context) {
 	})
 }
 
+// panelHeader is the panel's one quiet line: its name and a menu. The rail
+// beside it already closes the panel, so there is no second close button.
 func (a *App) panelHeader(c *ui.Context) {
 	title := ""
 	switch a.panel {
@@ -140,22 +139,43 @@ func (a *App) panelHeader(c *ui.Context) {
 	case PanelGit:
 		title = "源代码管理"
 	}
-	ui.Row(c).Height(38).Padding(0, 6, 0, 12).Gap(2).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(design.Ink).
-			PaddingX(6).Grow(1).SingleLine()
-		switch a.panel {
-		case PanelExplorer:
-			kit.IconButtonSized(c, kit.Refresh, 22, 12.5, design.Muted, "刷新", func() {
-				a.refreshTree(a.workdir())
-			})
-			kit.IconButtonSized(c, kit.FolderOpen, 22, 12.5, design.Muted, "在 Finder 中显示", func() {
-				a.revealInFinder(a.workdir())
-			})
-		case PanelGit:
-			kit.IconButtonSized(c, kit.Refresh, 22, 12.5, design.Muted, "刷新", a.refreshGit)
-		}
-		kit.IconButtonSized(c, kit.X, 22, 12, design.Faint, "收起面板", func() {
-			a.panel = PanelNone
+	ui.Row(c).Height(34).Padding(0, 8, 0, 12).Gap(2).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, title).FontSize(12.2).FontWeight(600).TextColor(design.Ink).
+			PaddingX(4).Grow(1).SingleLine()
+		menu := kit.IconButtonSized(c, kit.More, 22, 13, design.Ink3, "面板操作", nil)
+		menu.PopoverMenu(func(m *ui.Menu) {
+			switch a.panel {
+			case PanelExplorer:
+				if m.Item("刷新").Chosen() {
+					a.refreshTree(a.workdir())
+				}
+				if m.Item("在 Finder 中显示").Chosen() {
+					a.revealInFinder(a.workdir())
+				}
+				m.Separator()
+				if m.Item("显示隐藏文件").Checked(a.showHidden).Chosen() {
+					a.showHidden = !a.showHidden
+				}
+				if m.Item("折叠全部").Chosen() {
+					a.collapseAll()
+				}
+				m.Separator()
+				if m.Item("切换工作目录…").Chosen() {
+					a.pickFolder()
+				}
+			case PanelSearch:
+				if m.Item("重新搜索").Chosen() {
+					a.runFind()
+				}
+			case PanelGit:
+				if m.Item("刷新").Chosen() {
+					a.refreshGit()
+				}
+			}
+			m.Separator()
+			if m.Item("收起面板").Chosen() {
+				a.panel = PanelNone
+			}
 		})
 	})
 }

@@ -64,6 +64,8 @@ var (
 	FolderOpen        = icon(`<path d="M3 8V7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v1"/><path d="M3 8h17.2a1 1 0 0 1 1 1.2l-1.7 8A2 2 0 0 1 17.5 19H4.8a1 1 0 0 1-1-1.2z"/>`)
 	FileCode          = icon(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M10 12.5l-1.5 2L10 16.5M14 12.5l1.5 2L14 16.5"/>`)
 	FileData          = icon(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M10.5 12.5c-1 0-1 .8-1 1.4s-1.3.6-1.3 1.1 1.3.6 1.3 1.1 0 1.4 1 1.4M13.5 12.5c1 0 1 .8 1 1.4s1.3.6 1.3 1.1-1.3.6-1.3 1.1 0 1.4-1 1.4"/>`)
+	FilePlus          = icon(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6"/><path d="M14 3v5h5v3.5"/><path d="M17.5 14v6M14.5 17h6"/>`)
+	CollapseAll       = icon(`<path d="M6 14l6-5 6 5M6 20l6-5 6 5"/>`)
 	FileImage         = icon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16.5l-4.8-4.8-3.7 3.7-2-2L3 20"/>`)
 	FileConfig        = icon(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><circle cx="12" cy="14" r="2"/><path d="M12 10.8v1.2M12 16v1.2M9.2 12.4l1 .6M13.8 15l1 .6M14.8 12.4l-1 .6M10.2 15l-1 .6"/>`)
 	GitCommit         = icon(`<circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/>`)

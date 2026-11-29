@@ -311,7 +311,7 @@ func (a *App) findResults(c *ui.Context) {
 			if !folded {
 				chev.Rotate(90)
 			}
-			ui.Icon(c, fileIcon(group.path)).FontSize(11.5).TextColor(design.AccentInk)
+			ui.Image(c, kit.FileGlyph(group.path)).Size(14, 14).Shrink(0)
 			ui.Text(c, group.path).Font(design.Mono).FontSize(10.6).
 				FontWeight(500).TextColor(design.Text).SingleLine().Ellipsis("…").Grow(1)
 			kit.Tag(c, fmt.Sprint(len(group.hits)), design.Ink3, design.Inset)

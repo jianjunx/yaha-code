@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -20,7 +21,6 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	col.Children(func() {
 		// The window controls float above the sidebar; leave room for them.
 		ui.Row(c).Height(maxf(bar.Bottom+5, 27)).FillWidth()
-		a.sideHeader(c)
 		a.sideActions(c)
 
 		// Sessions header.
@@ -36,9 +36,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 				kit.IconButtonSized(c, kit.Search, 20, 11.5, design.Ink3, "搜索会话  ⌘K", func() {
 					a.searching = true
 				})
-				kit.IconButtonSized(c, kit.More, 20, 12, design.Ink3, "更多", func() {
-					a.setNotice("更多会话操作即将到来")
-				})
+				a.sideMoreMenu(c)
 			}
 		})
 
@@ -57,29 +55,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	})
 }
 
-// sideHeader is the project switcher at the top of the sidebar: the name of
-// the folder every new session starts in.
-func (a *App) sideHeader(c *ui.Context) {
-	row := ui.ButtonBase(c).Height(30).PaddingX(6).Gap(8).Radius(design.RadiusControl).
-		Margin(0, 8, 0, 8).FillWidth().Cursor(ui.CursorPointer)
-	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
-	row.Children(func() {
-		mark := ui.Box(c).Size(20, 20).Radius(design.RadiusChip).Background(design.AccentTint).
-			AlignItems(ui.Center).Justify(ui.Center)
-		mark.Children(func() {
-			ui.Icon(c, kit.Folder).FontSize(11.5).TextColor(design.AccentInk)
-		})
-		ui.Text(c, a.projectName()).FontSize(12.5).FontWeight(600).TextColor(design.Ink).
-			SingleLine().Ellipsis("…").Grow(1)
-		ui.Icon(c, kit.ChevronDown).FontSize(11).TextColor(design.Ink3)
-	})
-	row.Label("切换工作目录")
-	row.Tooltip(a.workdir())
-	a.workspaceMenu(row)
-}
-
-// sideActions is the three rows above the session list: a new session, and
-// the two settings pages.
+// sideActions is the new-session button, the first thing in the sidebar.
 func (a *App) sideActions(c *ui.Context) {
 	ui.Column(c).PaddingX(8).Gap(1).Children(func() {
 		newBtn := ui.ButtonBase(c).Height(30).PaddingX(8).Gap(8).Radius(design.RadiusControl).
@@ -94,32 +70,35 @@ func (a *App) sideActions(c *ui.Context) {
 		})
 		newBtn.Label("新会话")
 		newBtn.OnClick(a.newThread)
-
-		ui.Box(c).Height(4)
-		a.sideRow(c, kit.Clock, "Automations", a.page == PageAutomations, func() { a.showPage(PageAutomations) })
-		a.sideRow(c, kit.Sliders, "Customizations", a.page == PageCustomizations, func() {
-			a.showPage(PageCustomizations)
-		})
 		ui.Box(c).Height(6)
 	})
 }
 
-// sideRow is one of the quiet navigation rows.
-func (a *App) sideRow(c *ui.Context, ic *ui.SVG, label string, active bool, fn func()) {
-	b := ui.ButtonBase(c).Height(29).PaddingX(7).Gap(9).Radius(design.RadiusControl).
-		FillWidth().Cursor(ui.CursorPointer)
-	rest := ui.Transparent
-	glyph, ink := design.Ink3, design.Ink2
-	if active {
-		rest, glyph, ink = design.Field, design.Ink2, design.Ink
-	}
-	hoverSurface(b, rest, design.Hover, design.Hover2)
-	b.Children(func() {
-		ui.Icon(c, ic).FontSize(13.5).TextColor(glyph)
-		ui.Text(c, label).FontSize(12.5).TextColor(ink).Grow(1)
+// sideMoreMenu holds what the sidebar's top row used to: the working
+// directory, a new session, and the settings page.
+func (a *App) sideMoreMenu(c *ui.Context) {
+	btn := kit.IconButtonSized(c, kit.More, 20, 12, design.Ink3, "更多", nil)
+	btn.PopoverMenu(func(m *ui.Menu) {
+		if m.Item("新会话").Shortcut(ui.Cmd, ui.KeyN).Chosen() {
+			a.newThread()
+		}
+		m.Separator()
+		if m.Item("切换工作目录…").Chosen() {
+			a.pickFolder()
+		}
+		for _, dir := range a.recentDirs() {
+			d := dir
+			item := m.Item(filepath.Base(d)).Radio(d == a.workdir())
+			item.Subtitle(shortPath(filepath.Dir(d)))
+			if item.Chosen() {
+				a.switchWorkspace(d)
+			}
+		}
+		m.Separator()
+		if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
+			a.showPage(PageCustomizations)
+		}
 	})
-	b.Label(label)
-	b.OnClick(fn)
 }
 
 // filterButton narrows the list to running sessions or to this folder.
@@ -437,84 +416,6 @@ func (a *App) plan() string {
 func (a *App) toggleSidebar() {
 	a.collapsed = !a.collapsed
 	a.saveState()
-}
-
-func (a *App) topBar(c *ui.Context, bar ui.TitleBar) {
-	ui.Column(c).Background(design.Surface).Children(func() {
-		row := ui.Row(c).Height(maxf(bar.Bottom, 34)+10).Padding(0, 12, 0, 10).
-			AlignItems(ui.Center).Gap(2)
-		row.DragWindow()
-		row.Children(func() {
-			if a.collapsed {
-				kit.IconButton(c, kit.PanelLeft, "展开侧栏", a.toggleSidebar)
-			}
-			backColor, forwardColor := design.Faint, design.Faint
-			if a.canBack() {
-				backColor = design.Ink2
-			}
-			if a.canForward() {
-				forwardColor = design.Ink2
-			}
-			kit.IconButtonSized(c, kit.ArrowLeft, 24, 13, backColor, "后退", a.back)
-			kit.IconButtonSized(c, kit.ArrowRight, 24, 13, forwardColor, "前进", a.forward)
-
-			ui.Box(c).Width(6)
-			a.breadcrumb(c)
-			ui.Spacer(c).Grow(1)
-			if a.page == PageChat && a.current != nil && a.current.Active {
-				ui.Row(c).Gap(6).Height(24).PaddingX(9).Radius(design.RadiusPill).
-					Background(design.AccentTint).AlignItems(ui.Center).Children(func() {
-					kit.StatusDot(c, design.Accent, true)
-					ui.Text(c, "运行中").FontSize(11).FontWeight(500).TextColor(design.AccentInk)
-				})
-				ui.Box(c).Width(4)
-			}
-			kit.VRule(c, 16)
-			appearance := kit.IconButtonSized(c, appearanceIcon(a.darkAppearance()), 26, 14,
-				design.Ink3, "外观  ⇧⌘L", nil)
-			a.appearanceMenu(appearance)
-			grid := kit.IconButtonSized(c, kit.Files, 26, 14, design.Ink3, "资源管理器  ⌘B", func() {
-				a.togglePanel(PanelExplorer)
-			})
-			if a.panel != PanelNone {
-				grid.Background(design.Field)
-			}
-			term := kit.IconButtonSized(c, kit.Terminal, 26, 14, design.Ink3, "终端  ⌘J", a.toggleTerminal)
-			if a.termOpen {
-				term.Background(design.Field)
-			}
-			kit.IconButtonSized(c, kit.More, 26, 14, design.Ink3, "更多", func() {
-				a.showPage(PageCustomizations)
-			})
-		})
-		kit.Hairline(c)
-	})
-}
-
-func (a *App) breadcrumb(c *ui.Context) {
-	b := ui.ButtonBase(c).Height(26).PaddingX(7).Gap(6).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
-	b.Children(func() {
-		ui.Icon(c, kit.Folder).FontSize(12.5).TextColor(design.Ink3)
-		ui.Text(c, a.projectName()).FontSize(12.2).FontWeight(500).TextColor(design.Ink).SingleLine()
-		if br := a.branch(); br != "" {
-			ui.Box(c).Width(2)
-			ui.Icon(c, kit.GitBranch).FontSize(10.5).TextColor(design.Ink3)
-			ui.Text(c, br).Font(design.Mono).FontSize(10).TextColor(design.Ink3).SingleLine()
-		}
-		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
-	})
-	b.Tooltip(a.workdir())
-	a.workspaceMenu(b)
-}
-
-// placeholder is a quiet page for sections not built yet.
-func (a *App) placeholder(c *ui.Context, title, body string, ic *ui.SVG) {
-	ui.Column(c).Fill().Justify(ui.Center).AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Icon(c, ic).FontSize(26).TextColor(design.Faint)
-		ui.Text(c, title).FontSize(20).FontWeight(600).TextColor(design.Text)
-		ui.Text(c, body).FontSize(12.5).TextColor(design.Muted).MaxWidth(420).TextAlign(ui.Center).Balance()
-	})
 }
 
 func relativeTime(t time.Time) string {

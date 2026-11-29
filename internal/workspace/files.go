@@ -3,6 +3,7 @@
 package workspace
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -111,6 +112,40 @@ func Trash(path string) error {
 		return err
 	}
 	return os.RemoveAll(path)
+}
+
+// Paste puts src into dir under its own name, refusing to replace what is
+// already there; a cut moves it instead of copying it. It returns the new
+// path.
+func Paste(src, dir string, cut bool) (string, error) {
+	dest := filepath.Join(dir, filepath.Base(src))
+	if dir == src || insidePath(src, dir) {
+		return "", fmt.Errorf("不能把 %s 放进它自己里面", filepath.Base(src))
+	}
+	if _, err := os.Lstat(dest); err == nil {
+		return "", fmt.Errorf("%s 已经存在", filepath.Base(dest))
+	}
+	if cut {
+		if err := os.Rename(src, dest); err == nil {
+			return dest, nil
+		}
+		if err := copyPath(src, dest); err != nil {
+			_ = os.RemoveAll(dest)
+			return "", err
+		}
+		return dest, os.RemoveAll(src)
+	}
+	if err := copyPath(src, dest); err != nil {
+		_ = os.RemoveAll(dest)
+		return "", err
+	}
+	return dest, nil
+}
+
+// insidePath reports whether path sits under parent.
+func insidePath(parent, path string) bool {
+	rel, err := filepath.Rel(parent, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // copyPath duplicates a file, a folder or a link, keeping its mode.

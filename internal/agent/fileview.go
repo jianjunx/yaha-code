@@ -369,7 +369,7 @@ func (a *App) fileBar(c *ui.Context, t *Tab) {
 	name := filepath.Base(rel)
 	dir := filepath.Dir(rel)
 	ui.Row(c).Height(36).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, fileIcon(name)).FontSize(12.5).TextColor(design.Ink3)
+		ui.Image(c, kit.FileGlyph(name)).Size(15, 15).Shrink(0)
 		if dir != "." && dir != "" {
 			ui.Text(c, dir+"/").Font(design.Mono).FontSize(10.5).
 				TextColor(design.Faint).SingleLine().Ellipsis("…").Shrink(1)
@@ -583,7 +583,7 @@ func (a *App) commitFile(c *ui.Context, t *Tab, f editor.FilePatch, d *editor.Di
 	}
 	rel := a.fileRel(filepath.Join(a.git.Root, name))
 	ui.Row(c).Height(32).Padding(4, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, fileIcon(filepath.Base(name))).FontSize(12).TextColor(design.Ink3)
+		ui.Image(c, kit.FileGlyph(filepath.Base(name))).Size(14, 14).Shrink(0)
 		ui.Text(c, rel).Font(design.Mono).FontSize(11).TextColor(design.Ink2).
 			SingleLine().Ellipsis("…").Shrink(1)
 		ui.Spacer(c).Grow(1)

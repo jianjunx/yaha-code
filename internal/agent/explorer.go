@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"my-codex/internal/design"
@@ -15,6 +16,13 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
+// The tree's metrics: a row of text with room for a 16-point mark, and one
+// indent step per folder level.
+const (
+	treeRowH   float32 = 27
+	treeIndent float32 = 11
+)
+
 // treeEdit is the row a folder shows while it is being named: a new file or
 // folder, or a rename.
 type treeEdit struct {
@@ -22,6 +30,13 @@ type treeEdit struct {
 	parent string // the folder a new entry goes in
 	target string // the path being renamed
 	name   string
+}
+
+// fileClip is the tree's own clipboard: paths cut or copied, and whether a
+// paste moves them.
+type fileClip struct {
+	paths []string
+	cut   bool
 }
 
 // ensureTree loads a folder's rows once, off the UI thread.
@@ -94,57 +109,74 @@ func (a *App) explorerBody(c *ui.Context) {
 	a.ensureTree(root)
 	ui.Column(c).Grow(1).Children(func() {
 		a.explorerHead(c, root)
-		kit.Hairline(c)
-		ui.Scroll(c).Grow(1).Padding(4, 6, 10, 6).Children(func() {
+		if !a.treeOpen {
+			return
+		}
+		ui.Scroll(c).Grow(1).Padding(0, 0, 10, 0).Children(func() {
 			a.treeRows(c, root, 0)
 		})
 	})
 }
 
-// explorerHead is the repository row: its name, branch, and the actions the
-// editor puts on the explorer's title.
+// explorerHead is the repository row: its name, and the four actions an
+// editor puts there — new file, new folder, refresh, collapse all.
 func (a *App) explorerHead(c *ui.Context, root string) {
-	row := ui.Row(c).Height(32).Padding(0, 9, 0, 11).Gap(6).AlignItems(ui.Center)
+	row := ui.Row(c).Height(30).Padding(0, 6, 0, 4).Gap(2).AlignItems(ui.Center)
 	row.Children(func() {
-		ui.Icon(c, kit.FolderOpen).FontSize(13).TextColor(design.AccentInk)
-		ui.Text(c, filepath.Base(root)).FontSize(12).FontWeight(600).
-			TextColor(design.Text).SingleLine().Grow(1)
-		if br := a.branch(); br != "" {
-			ui.Text(c, br).Font(design.Mono).FontSize(9.8).TextColor(design.Ink3).
-				SingleLine().MaxWidth(70).Ellipsis("…")
-		}
-		kit.IconButtonSized(c, kit.FileText, 22, 12, design.Ink3, "新建文件", func() {
+		chev := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
+		hoverSurface(chev, ui.Transparent, design.Hover, design.Hover2)
+		chev.Children(func() {
+			ic := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Ink3)
+			if a.treeOpen {
+				ic.Rotate(90)
+			}
+		})
+		chev.OnClick(func() { a.treeOpen = !a.treeOpen })
+
+		ui.Text(c, filepath.Base(root)).FontSize(12.4).FontWeight(600).TextColor(design.Ink).
+			PaddingX(3).SingleLine().Ellipsis("…").Grow(1)
+		kit.IconButtonSized(c, kit.FilePlus, 22, 12.5, design.Ink2, "新建文件", func() {
 			a.beginCreate(root, "file")
 		})
-		kit.IconButtonSized(c, kit.FolderPlus, 22, 12, design.Ink3, "新建文件夹", func() {
+		kit.IconButtonSized(c, kit.FolderPlus, 22, 12.5, design.Ink2, "新建文件夹", func() {
 			a.beginCreate(root, "dir")
 		})
-		kit.IconButtonSized(c, kit.ChevronUp, 22, 12, design.Ink3, "折叠全部", a.collapseAll)
+		kit.IconButtonSized(c, kit.Refresh, 22, 12.5, design.Ink2, "刷新", func() {
+			a.refreshTree(root)
+		})
+		kit.IconButtonSized(c, kit.CollapseAll, 22, 12.5, design.Ink2, "折叠全部", a.collapseAll)
 	})
 	row.Tooltip(root)
-	row.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("新建文件").Chosen() {
-			a.beginCreate(root, "file")
+	a.rowMenu(row, workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}, true)
+}
+
+// guides draws the vertical lines that tie a row to the folders above it.
+// They sit in one fixed column, so every row of a depth starts at the same x.
+func (a *App) guides(c *ui.Context, depth int) {
+	if depth <= 0 {
+		return
+	}
+	col := ui.Row(c).Width(float32(depth) * treeIndent).Height(treeRowH).Shrink(0)
+	col.Children(func() {
+		for i := 0; i < depth; i++ {
+			cell := ui.Box(c).Width(treeIndent).Height(treeRowH).AlignItems(ui.Center).Justify(ui.Center)
+			cell.Children(func() {
+				ui.Box(c).Width(1).Height(treeRowH).Background(design.Line)
+			})
 		}
-		if m.Item("新建文件夹").Chosen() {
-			a.beginCreate(root, "dir")
+	})
+}
+
+// chevron is the fold arrow in its own column, so files and folders line up.
+func (a *App) chevron(c *ui.Context, open, show bool) {
+	box := ui.Box(c).Width(12).Height(treeRowH).AlignItems(ui.Center).Justify(ui.Center)
+	box.Children(func() {
+		if !show {
+			return
 		}
-		if m.Item("刷新").Chosen() {
-			a.refreshTree(root)
-		}
-		m.Separator()
-		if m.Item("显示隐藏文件").Checked(a.showHidden).Chosen() {
-			a.showHidden = !a.showHidden
-		}
-		if m.Item("折叠全部").Chosen() {
-			a.collapseAll()
-		}
-		m.Separator()
-		if m.Item("在 Finder 中显示").Chosen() {
-			a.revealInFinder(root)
-		}
-		if m.Item("复制路径").Chosen() {
-			a.copyToClipboard(root, "已复制路径")
+		ic := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Ink3)
+		if open {
+			ic.Rotate(90)
 		}
 	})
 }
@@ -153,12 +185,13 @@ func (a *App) explorerHead(c *ui.Context, root string) {
 func (a *App) treeRows(c *ui.Context, dir string, depth int) {
 	if err := a.treeErr[dir]; err != "" {
 		ui.Text(c, shortErr(err)).FontSize(10.8).TextColor(design.Red).
-			Padding(2, float32(depth*12+8)).MaxLines(4)
+			Padding(2, float32(depth)*treeIndent+30).MaxLines(4)
 		return
 	}
 	entries, ok := a.tree[dir]
 	if !ok {
-		ui.Row(c).Gap(6).Padding(3, float32(depth*12+10)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(6).Height(treeRowH).Padding(0, float32(depth)*treeIndent+26).
+			AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c).FontSize(10).TextColor(design.Faint)
 			ui.Text(c, "正在读取…").FontSize(10.8).TextColor(design.Faint)
 		})
@@ -184,8 +217,7 @@ func (a *App) treeRows(c *ui.Context, dir string, depth int) {
 	}
 	if shown == 0 && a.treeEdit == nil {
 		ui.Text(c, "空文件夹").FontSize(10.8).TextColor(design.Faint).
-			Padding(2, float32(depth*12+22))
-		return
+			Padding(2, float32(depth)*treeIndent+30)
 	}
 }
 
@@ -195,40 +227,30 @@ func (a *App) dirRow(c *ui.Context, e workspace.Entry, depth int) {
 		return
 	}
 	open := a.expanded[e.Path]
-	selected := a.selPath == e.Path
-	row := ui.ButtonBase(c).Height(25).FillWidth().Radius(design.RadiusControl).
-		Padding(0, 7, 0, float32(depth*10+3)).Gap(5).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-	rest := ui.Transparent
-	if selected {
-		rest = design.Field
-	}
-	hoverSurface(row, rest, design.Hover, design.Hover2)
+	row := a.rowShell(c, e, depth, true)
 	row.Children(func() {
-		chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
-		if open {
-			chev.Rotate(90)
-		}
-		ic := kit.Folder
-		if open {
-			ic = kit.FolderOpen
-		}
-		color := design.Faint
-		name := design.Text
+		a.guides(c, depth)
+		a.chevron(c, open, true)
+		ui.Image(c, kit.FolderGlyph(e.Name, open)).Size(16, 16).Shrink(0)
+		ui.Box(c).Width(6)
+		nameColor := design.Text
 		if e.Hidden {
-			color, name = design.Faint, design.Muted
+			nameColor = design.Muted
 		}
-		ui.Icon(c, ic).FontSize(12.5).TextColor(color)
-		ui.Text(c, e.Name).FontSize(11.8).TextColor(name).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Text(c, e.Name).FontSize(12.3).TextColor(nameColor).SingleLine().Ellipsis("…").Shrink(1)
 		if a.dirChanged(e.Path) {
-			ui.Box(c).Size(5, 5).Radius(999).Background(design.Orange).Shrink(0)
+			ui.Box(c).Size(5, 5).Radius(999).Background(design.Orange).Shrink(0).Margin(0, 0, 0, 5)
 		}
 	})
 	row.Label(e.Name)
 	row.OnClick(func() {
+		if a.clickGuarded() {
+			return
+		}
 		a.selPath = e.Path
 		a.toggleDir(e.Path)
 	})
-	a.explorerMenu(row, e)
+	a.rowMenu(row, e, false)
 }
 
 func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
@@ -236,32 +258,28 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 		a.editRow(c, depth)
 		return
 	}
-	selected := a.selPath == e.Path
-	row := ui.ButtonBase(c).Height(25).FillWidth().Radius(design.RadiusControl).
-		Padding(0, 7, 0, float32(depth*10+14)).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-	rest := ui.Transparent
-	if selected {
-		rest = design.Field
-	}
-	hoverSurface(row, rest, design.Hover, design.Hover2)
 	mark, changed := a.gitMarks[e.Path]
+	row := a.rowShell(c, e, depth, false)
 	row.Children(func() {
-		iconColor := design.Faint
+		a.guides(c, depth)
+		a.chevron(c, false, false)
+		ui.Image(c, kit.FileGlyph(e.Name)).Size(16, 16).Shrink(0)
+		ui.Box(c).Width(6)
 		nameColor := design.Text
 		if changed {
-			iconColor = changeColor(mark)
 			if mark.Untracked {
 				nameColor = design.Green
+			} else if strings.Contains(mark.XY, "D") || mark.Conflict {
+				nameColor = design.Red
 			}
 		}
 		if e.Hidden {
 			nameColor = design.Muted
 		}
-		ui.Icon(c, fileIcon(e.Name)).FontSize(12).TextColor(iconColor)
-		ui.Text(c, e.Name).FontSize(11.8).TextColor(nameColor).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Text(c, e.Name).FontSize(12.3).TextColor(nameColor).SingleLine().Ellipsis("…").Shrink(1)
 		if changed {
 			ui.Text(c, mark.Letter()).Font(design.Mono).FontSize(9.5).
-				FontWeight(600).TextColor(changeColor(mark)).Shrink(0)
+				FontWeight(600).TextColor(changeColor(mark)).Shrink(0).Margin(0, 0, 0, 6)
 		}
 	})
 	row.Label(e.Name)
@@ -270,18 +288,32 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 		a.selPath = e.Path
 		a.openFileTab(e.Path, 0)
 	})
-	a.explorerMenu(row, e)
+	a.rowMenu(row, e, false)
 }
 
-// explorerMenu is the right-click menu of a row.
-func (a *App) explorerMenu(row ui.Element, e workspace.Entry) {
+// rowShell is the row a folder or file draws itself in: full width, with the
+// selected one painted like a list row.
+func (a *App) rowShell(c *ui.Context, e workspace.Entry, depth int, dir bool) ui.Element {
+	// A button centres what it holds; a tree row starts at its left edge.
+	row := ui.ButtonBase(c).Height(treeRowH).FillWidth().Radius(design.RadiusChip).
+		Padding(0, 6, 0, 10).Gap(0).Cursor(ui.CursorPointer).
+		AlignItems(ui.Center).Justify(ui.Start)
+	rest := ui.Transparent
+	if a.selPath == e.Path {
+		rest = design.Field
+	}
+	hoverSurface(row, rest, design.Hover, design.Hover2)
+	return row
+}
+
+// rowMenu is the right-click menu of a row, with the shortcuts an editor's
+// explorer lists: rename, cut and paste of whole paths, and the search
+// scoped to a folder.
+func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 	row.PopoverMenu(func(m *ui.Menu) {
-		if !e.Dir {
+		if !root && !e.Dir {
 			if m.Item("打开").Chosen() {
 				a.openFileTab(e.Path, 0)
-			}
-			if m.Item("加入输入框").Chosen() {
-				a.mention(e.Path)
 			}
 			if m.Item("用默认程序打开").Chosen() {
 				a.openPath(e.Path)
@@ -289,36 +321,83 @@ func (a *App) explorerMenu(row ui.Element, e workspace.Entry) {
 			m.Separator()
 		}
 		if e.Dir {
-			if m.Item("新建文件").Chosen() {
+			if m.Item("新建文件…").Chosen() {
 				a.beginCreate(e.Path, "file")
 			}
-			if m.Item("新建文件夹").Chosen() {
+			if m.Item("新建文件夹…").Chosen() {
 				a.beginCreate(e.Path, "dir")
 			}
-			if m.Item("展开").Chosen() {
-				a.expanded[e.Path] = true
-				a.ensureTree(e.Path)
+			if !root {
+				m.Separator()
 			}
-			if m.Item("折叠").Chosen() {
-				delete(a.expanded, e.Path)
-			}
-			m.Separator()
 		}
-		if m.Item("重命名").Chosen() {
-			a.beginRename(e)
-		}
-		if m.Item("删除…").Chosen() {
-			a.deleteEntry(e)
-		}
-		m.Separator()
-		if m.Item("在 Finder 中显示").Chosen() {
+		if m.Item("在 Finder 中显示").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Chosen() {
 			a.revealInFinder(e.Path)
 		}
-		if m.Item("复制路径").Chosen() {
+		if e.Dir && m.Item("在终端中打开").Chosen() {
+			a.openInTerminal(e.Path)
+		}
+		m.Separator()
+		if e.Dir {
+			if m.Item("在文件夹中查找…").Shortcut(ui.Cmd|ui.Alt, ui.KeyF).Chosen() {
+				a.findIn(e.Path)
+			}
+		}
+		what := "文件"
+		if e.Dir {
+			what = "文件夹"
+		}
+		if m.Item("将" + what + "添加到聊天").Chosen() {
+			a.mention(e.Path)
+		}
+		m.Separator()
+		if m.Item("剪切").Shortcut(ui.Cmd, ui.KeyX).Chosen() {
+			a.copyFiles(e, true)
+		}
+		if m.Item("复制").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+			a.copyFiles(e, false)
+		}
+		paste := m.Item("粘贴").Shortcut(ui.Cmd, ui.KeyV)
+		if a.fileClip == nil {
+			paste.Disabled(true)
+		} else if paste.Chosen() {
+			a.pasteFiles(e)
+		}
+		m.Separator()
+		if m.Item("复制路径").Shortcut(ui.Cmd|ui.Alt, ui.KeyC).Chosen() {
 			a.copyToClipboard(e.Path, "已复制路径")
 		}
-		if !e.Dir && m.Item("复制相对路径").Chosen() {
-			a.copyToClipboard(workspace.Rel(a.workdir(), e.Path), "已复制相对路径")
+		if m.Item("复制相对路径").Shortcut(ui.Cmd|ui.Alt|ui.Shift, ui.KeyC).Chosen() {
+			rel := workspace.Rel(a.workdir(), e.Path)
+			if rel == "." {
+				rel = filepath.Base(e.Path)
+			}
+			a.copyToClipboard(rel, "已复制相对路径")
+		}
+		if !root {
+			m.Separator()
+			if m.Item("重命名…").Shortcut(0, ui.KeyEnter).Chosen() {
+				a.beginRename(e)
+			}
+			if m.Item("删除").Shortcut(ui.Cmd, ui.KeyBackspace).Danger().Chosen() {
+				a.deleteEntry(e)
+			}
+		}
+		if root {
+			m.Separator()
+			if m.Item("刷新").Chosen() {
+				a.refreshTree(e.Path)
+			}
+			if m.Item("折叠全部").Chosen() {
+				a.collapseAll()
+			}
+			if m.Item("显示隐藏文件").Checked(a.showHidden).Chosen() {
+				a.showHidden = !a.showHidden
+			}
+			m.Separator()
+			if m.Item("切换工作目录…").Chosen() {
+				a.pickFolder()
+			}
 		}
 	})
 }
@@ -329,6 +408,7 @@ func (a *App) beginCreate(parent, kind string) {
 		a.expanded[parent] = true
 		a.ensureTree(parent)
 	}
+	a.treeOpen = true
 	a.selPath = parent
 	a.treeEdit = &treeEdit{kind: kind, parent: parent, name: ""}
 }
@@ -343,9 +423,9 @@ func (a *App) editRow(c *ui.Context, depth int) {
 	if edit == nil {
 		return
 	}
-	ui.Row(c).Key("tree-edit:"+edit.kind).Height(25).FillWidth().
-		Padding(0, 6, 0, float32(depth*10+14)).Children(func() {
-		field := ui.TextInput(c, &a.treeEdit.name).FontSize(11.8).Height(21).PaddingX(6).
+	ui.Row(c).Key("tree-edit:"+edit.kind).Height(treeRowH).FillWidth().
+		Padding(0, 4, 0, float32(depth)*treeIndent+24).Children(func() {
+		field := ui.TextInput(c, &a.treeEdit.name).FontSize(12).Height(22).PaddingX(6).
 			Radius(design.RadiusChip).Background(design.Surface).
 			Border(1, design.Accent).TextColor(design.Text)
 		field.AutoFocus()
@@ -504,6 +584,86 @@ func (a *App) deleteEntry(e workspace.Entry) {
 	}()
 }
 
+// copyFiles puts paths on the tree's clipboard.
+func (a *App) copyFiles(e workspace.Entry, cut bool) {
+	a.fileClip = &fileClip{paths: []string{e.Path}, cut: cut}
+	verb := "已复制"
+	if cut {
+		verb = "已剪切"
+	}
+	a.setNotice(verb + "：" + e.Name)
+}
+
+// pasteFiles copies or moves the clipboard's paths into a folder.
+func (a *App) pasteFiles(e workspace.Entry) {
+	clip := a.fileClip
+	if clip == nil {
+		return
+	}
+	dir := e.Path
+	if !e.Dir {
+		dir = filepath.Dir(e.Path)
+	}
+	paths := append([]string(nil), clip.paths...)
+	cut := clip.cut
+	go func() {
+		var done int
+		var errText string
+		for _, src := range paths {
+			if _, err := workspace.Paste(src, dir, cut); err != nil {
+				errText = err.Error()
+				continue
+			}
+			done++
+		}
+		a.update(func() {
+			if errText != "" {
+				a.setNotice("粘贴失败：" + shortErr(errText))
+			} else {
+				a.setNotice("已粘贴 " + strconv.Itoa(done) + " 项")
+			}
+			if cut {
+				a.fileClip = nil
+			}
+			a.selPath = dir
+			a.reloadDir(dir)
+			a.refreshGit()
+		})
+	}()
+}
+
+// findIn opens the search panel scoped to a folder.
+func (a *App) findIn(dir string) {
+	rel := workspace.Rel(a.workdir(), dir)
+	if rel == "." {
+		rel = ""
+	}
+	if rel != "" {
+		a.findOpts.Include = rel + "/**"
+	}
+	a.findFiltersOpen = a.findOpts.Include != ""
+	a.panel = PanelSearch
+	if strings.TrimSpace(a.findQuery) != "" {
+		a.runFind()
+	}
+}
+
+// openInTerminal drops the terminal into a folder.
+func (a *App) openInTerminal(dir string) {
+	if !a.termOpen {
+		a.toggleTerminal()
+	}
+	if a.term == nil {
+		return
+	}
+	a.term.Run("cd " + shellQuote(dir))
+}
+
+// shellQuote wraps a path in single quotes, the way a shell reads it.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // dirChanged reports whether anything under a folder has uncommitted work,
 // which paints the folder's dot.
 func (a *App) dirChanged(dir string) bool {
@@ -527,6 +687,9 @@ func (a *App) copyToClipboard(text, notice string) {
 // mention puts a path into the composer as a mention the agent resolves.
 func (a *App) mention(path string) {
 	rel := workspace.Rel(a.workdir(), path)
+	if rel == "." {
+		rel = filepath.Base(path)
+	}
 	if strings.Contains(rel, " ") {
 		rel = "\"" + rel + "\""
 	}
@@ -553,23 +716,6 @@ func (a *App) revealInFinder(path string) {
 	if err := exec.Command("open", "-R", path).Start(); err != nil {
 		a.setNotice("打不开 Finder：" + err.Error())
 	}
-}
-
-// fileIcon picks a glyph from the extension.
-func fileIcon(name string) *ui.SVG {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".py",
-		".rb", ".c", ".h", ".cc", ".cpp", ".hpp", ".java", ".kt", ".swift",
-		".sh", ".zsh", ".bash", ".lua", ".sql", ".css", ".scss", ".html":
-		return kit.FileCode
-	case ".json", ".yaml", ".yml", ".toml", ".ini", ".conf", ".env", ".plist":
-		return kit.FileConfig
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".heic":
-		return kit.FileImage
-	case ".md", ".mdx", ".txt", ".log", ".csv":
-		return kit.FileText
-	}
-	return kit.FileText
 }
 
 // changeColor is the color a file's name takes for its Git state.

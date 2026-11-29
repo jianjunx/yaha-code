@@ -11,7 +11,7 @@ agent，而是把本机的 `codex app-server` 当作引擎，通过 stdio 上的
 
 ![首页：问候、Prompt Bar 与建议卡片](docs/home.png)
 
-浅色和深色是同一套 token 的两套值，`⇧⌘L` 或顶栏的太阳／月亮随时切换：
+浅色和深色是同一套 token 的两套值，`⇧⌘L` 或窗口栏右端的太阳／月亮随时切换：
 
 ![深色主题](docs/screenshot-dark.png)
 
@@ -37,12 +37,13 @@ agent，而是把本机的 `codex app-server` 当作引擎，通过 stdio 上的
 | Tool Chips | `compactChip` — 贴合内容的命令/改动/调用芯片，尾部等宽耗时与状态 |
 | Thinking | `a.thinkingRow` — 一行折叠轨迹，展开为左侧缩进线的正文 |
 | Task Rows | `a.planRow` — 计划卡：34 头部 + 32 行 + 状态标签 |
-| Tab Strip | `a.tabBar` — 会话/文件/diff/提交共用一条，激活标签浮起 + 强调色图标 |
+| Tab Strip | `a.tabBar` — 窗口栏就是标签栏（红绿灯 + 标签 + 右端动作），会话/文件/diff/提交共用一条 |
 | File Viewer | `a.fileView` — MyGo 的 `ui/editor`（只读、语法高亮、行号、折叠），我们的配色与折行开关 |
 | Diff Viewer | `a.diffTab` / `a.commitTab` — MyGo 的 `ui/editor.DiffView`，整篇文件对比 + 我们的折叠条 |
 | Approval Card | `a.approvalCard` — 图标底板 + 标题、命令块、pill 决策按钮 |
 | Search | `a.findBody` — 分组结果、等宽行号、分组头底色 |
-| Sidebar Nav | `a.sidebar` — 项目切换行、单行会话索引、150ms 悬停 |
+| Sidebar Nav | `a.sidebar` — 新会话按钮 + 单行会话索引、150ms 悬停，工作目录与设置收进「…」 |
+| File Tree | `a.explorerBody` — 27 行高、11 缩进、连续缩进线、Material 彩色图标、行内改名 |
 | Recommendation Card | `a.suggestions` — 首页三张建议卡，悬停才出现箭头 |
 | Context Cards | `a.contextStrip` / `kit.StatusTag` — 来源与状态标签 |
 | Diff Table | `a.diffBody` — 对话里的 60 行 diff 卡片（标签里的完整 diff 走 `editor.DiffView`） |
@@ -94,20 +95,24 @@ Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机
 
 **工作区**
 
-- 输入框上方的目录 chip 和顶部面包屑都能切换工作目录：选一个文件夹，整个窗口就搬过去
-  ——之后的消息在新目录里开线程，文件树、Git、终端都跟着走
+- 输入框上方的目录 chip、侧栏「…」菜单、资源管理器根行的右键菜单都能切换工作目录：
+  选一个文件夹，整个窗口就搬过去——之后的消息在新目录里开线程，文件树、Git、终端都跟着走
 - 目录菜单里列出最近用过的仓库，切换记在 `state.json`，下次启动还在原处
 
-**标签栏：会话和文件共用一条**
+**窗口栏就是标签栏**
 
 ![文件和会话并排在标签栏里](docs/panel-file.png)
 
-中间一栏的标题栏换成了标签栏。会话、文件、改动 diff、单次提交都开在同一排标签里：
-点开一个文件是多开一页，对话还在原来的标签里，来回切不丢上下文。
+中间一栏原来那条 44 高的顶栏撤掉了，标题栏换成一排标签，红绿灯、拖拽区、标签都在同一层。
+没有地址栏，也没有文件夹面包屑——当前仓库名就在资源管理器根行上。会话、文件、改动 diff、
+单次提交都开在同一排标签里：点开一个文件是多开一页，对话还在原来的标签里，来回切不丢上下文。
+左端的 `+` 开新会话，右端依次是运行中的轮次、token 用量、外观开关、资源管理器、终端与「…」；
+`⌘[` / `⌘]` 前后翻标签，翻到头就停在那儿。
 
 - 标签 28 高，激活的那一格是白纸 + 发丝线 + 一级阴影，图标用强调色；运行中的会话标签
   显示脉冲点而不是图标
-- 文件标签按扩展名给图标，右侧有折行、复制路径、Finder、外部打开；Markdown 还能切预览
+- 文件标签用跟资源管理器同一套 Material 彩色图标，右侧有折行、复制路径、Finder、外部打开；
+  Markdown 还能切预览
 - 源码用的是 MyGo 自带的 **代码编辑器**（`ui/editor`，只读模式）：语法高亮、行号、缩进参考线、
   折叠、多光标选区、`⌘F` 查找，百万行也只排版视口内的行；配色换成我们自己的 token
 - 改动用 **差异查看器**（`ui/editor.DiffView`）：整篇文件对比、行内改动按词高亮、未改动行折叠成
@@ -120,10 +125,14 @@ Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机
 
 ![资源管理器：文件树与 Git 状态](docs/panel-files.png)
 
-- **资源管理器**：按真实目录懒加载文件树，文件夹可折叠、可一键全折叠、可显示隐藏文件；
+- **资源管理器**：按真实目录懒加载文件树，行高 27、每层缩进 11，缩进线连通到上一层；
+  图标是 Material Icon Theme 那一套（`.gitignore`、`go.mod`、`Dockerfile` 各有自己的图标，
+  文件夹按名字变成蓝色 `docs`、粉色 `build`、开口的 `test`），彩色原样嵌入，不跟着明暗改色。
   点文件在标签里打开，选中行有底色，改动的文件在名字右侧标出 Git 字母（`M/A/D/U/!`）。
-  头部三个按钮是新建文件、新建文件夹、折叠全部，新建与重命名都是行内输入框；
-  删除会先进确认框再移到废纸篓
+  根行右侧四个按钮是新建文件、新建文件夹、刷新、折叠全部；新建与重命名都是行内输入框，
+  删除会先进确认框再移到废纸篓。行上右键是完整的菜单：打开、用默认程序打开、新建、在 Finder
+  中显示、在终端中打开、在文件夹中查找、添加到聊天、剪切 / 复制 / 粘贴、复制路径、重命名、删除，
+  根行另加刷新、折叠全部、显示隐藏文件、切换工作目录
 - **搜索**：`⇧⌘F` 打开，边输入边搜（280ms 防抖），用本机的 `rg`（没有就退回 `grep`）；
   支持大小写、全字、正则，以及「包含 / 排除」glob；结果按文件分组、可折叠，命中词单独染色，
   点一条就在标签里打开并定位到那一行。展开替换后可以一次替换整个仓库（先确认）
@@ -136,9 +145,12 @@ Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机
 
 ![源代码管理：分组、悬停操作、最近提交](docs/panel-git.png)
 
+![深色下的资源管理器：彩色图标照旧](docs/panel-files-dark.png)
+
 ![diff 在标签里打开](docs/panel-diff.png)
 
-三个面板的视觉：搜索按文件分组、Git 按状态分组，都共用活动栏与 306 宽的白卡。
+三个面板的视觉：搜索按文件分组、Git 按状态分组，都共用活动栏与 306 宽的白卡。面板头只有
+34 高——一个标题加一个「…」，刷新、折叠全部这些动作都收进菜单里，不再摆一排按钮。
 完整的尺寸、色值、组件结构见 [设计语言](docs/design-language.md)。
 
 **终端**
@@ -193,11 +205,12 @@ main.go                   启动
 internal/codex            app-server 的传输与协议：JSON-RPC、线程/轮次、条目解析、审批
 internal/design           两套调色板、圆角、动效时长、MyGo 主题
 internal/kit              按钮、chip、卡片、图标等原语，Beautiful UI 的味道都在这里
+internal/kit/treeicons    Material Icon Theme（MIT）里裁出来的一套文件/文件夹图标
 internal/agent            窗口：状态、事件、侧栏、对话、输入框、审批卡片
 internal/agent/tabs.go    标签栏：会话/文件/diff/提交共用一条，开关与切换
 internal/agent/fileview.go 文件视图：行号、折行、图片、Markdown 预览、提交 patch
-internal/agent/panel.go   右侧栏的外壳：图标栏、面板标题、视图切换
-internal/agent/explorer.go 文件树：懒加载、选中、新建/重命名/删除、Git 装饰
+internal/agent/panel.go   右侧栏的外壳：活动栏、34 高的面板头与「…」菜单、视图切换
+internal/agent/explorer.go 文件树：懒加载、行内新建/重命名、剪切复制粘贴、右键菜单、Git 装饰
 internal/agent/finder.go  仓库搜索：防抖、选项与过滤、分组、替换
 internal/agent/gitpanel.go 源码管理：分支、分组、暂存/丢弃、diff、提交、历史
 internal/agent/theme.go   外观：三种模式、窗口 chrome、切换入口
@@ -219,6 +232,7 @@ internal/workspace        目录、搜索、Git 的只读封装，不依赖 UI
 | `⇧⌘F` | 仓库搜索 |
 | `⌘J` | 终端 |
 | `⌘W` | 关闭当前标签 |
+| `⌘[` / `⌘]` | 上一个 / 下一个标签 |
 | `⇧⌘L` | 浅色 / 深色 |
 | `⌘↵` | 提交（提交信息框内） |
 
