@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,7 +134,12 @@ func (a *App) collapseAll() {
 func (a *App) explorerBody(c *ui.Context) {
 	root := a.workdir()
 	a.ensureTree(root)
-	ui.Column(c).Grow(1).Children(func() {
+	tree := ui.Column(c).Grow(1)
+	// The keys of the tree live here, in its own subtree: they act on the
+	// selected row while it holds the keyboard, and leave the rest of the
+	// page alone — a ⌘C in the conversation still copies text.
+	a.treeKeys(tree)
+	tree.Children(func() {
 		a.explorerHead(c, root)
 		if !a.treeOpen {
 			return
@@ -142,6 +148,80 @@ func (a *App) explorerBody(c *ui.Context) {
 			a.treeRows(c, root, 0)
 		})
 	})
+}
+
+// treeKeys is the explorer's share of the keyboard: the clipboard, the
+// path copies, the rename and the delete of the selected row, as the row's
+// menu lists them. A naming field takes its own keys first, so typing a
+// name is never interrupted.
+func (a *App) treeKeys(t ui.Element) {
+	cut := func() {
+		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+			a.copyFiles(e, true)
+		}
+	}
+	keep := func() {
+		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+			a.copyFiles(e, false)
+		}
+	}
+	paste := func() {
+		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+			a.pasteFiles(e)
+		}
+	}
+	del := func() {
+		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+			a.deleteEntry(e)
+		}
+	}
+	abs := func() {
+		if e, ok := a.selEntry(); ok {
+			a.copyToClipboard(e.Path, "已复制路径")
+		}
+	}
+	rel := func() {
+		e, ok := a.selEntry()
+		if !ok {
+			return
+		}
+		r := workspace.Rel(a.workdir(), e.Path)
+		if r == "." {
+			r = filepath.Base(e.Path)
+		}
+		a.copyToClipboard(r, "已复制相对路径")
+	}
+	rename := func() {
+		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+			a.beginRename(e)
+		}
+	}
+	t.OnShortcut(ui.Cmd, ui.KeyC, keep)
+	t.OnShortcut(ui.Cmd, ui.KeyX, cut)
+	t.OnShortcut(ui.Cmd, ui.KeyV, paste)
+	t.OnShortcut(ui.Cmd, ui.KeyBackspace, del)
+	t.OnShortcut(ui.Cmd|ui.Alt, ui.KeyC, abs)
+	t.OnShortcut(ui.Cmd|ui.Alt|ui.Shift, ui.KeyC, rel)
+	t.OnShortcut(0, ui.KeyF2, rename)
+}
+
+// selEntry is the row the tree's keys act on: the selected entry, or the
+// folder itself when nothing is picked. It reads the loaded rows first and
+// asks the disk only when the folder is not in memory.
+func (a *App) selEntry() (workspace.Entry, bool) {
+	root := a.workdir()
+	if a.selPath == "" || a.selPath == root {
+		return workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}, true
+	}
+	for _, e := range a.tree[filepath.Dir(a.selPath)] {
+		if e.Path == a.selPath {
+			return e, true
+		}
+	}
+	if info, err := os.Stat(a.selPath); err == nil {
+		return workspace.Entry{Name: filepath.Base(a.selPath), Path: a.selPath, Dir: info.IsDir()}, true
+	}
+	return workspace.Entry{}, false
 }
 
 // explorerHead is the repository row: its name, and the four actions an
@@ -177,6 +257,13 @@ func (a *App) explorerHead(c *ui.Context, root string) {
 	})
 	row.Tooltip(root)
 	a.rowMenu(row, workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}, true)
+	// The root row takes drops too: a row let go here goes back to the top
+	// of the tree, and a file dragged in lands beside it.
+	rootEntry := workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}
+	if _, over := ui.DragOver[treeDrag](row); over || row.FileDragOver() {
+		row.Background(design.Field)
+	}
+	a.dropInto(row, rootEntry)
 }
 
 // guides draws the vertical lines that tie a row to the folders above it.
@@ -283,6 +370,7 @@ func (a *App) dirRow(c *ui.Context, e workspace.Entry, depth int) {
 		a.toggleDir(e.Path)
 	})
 	a.rowMenu(row, e, false)
+	a.dropInto(row, e)
 }
 
 func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
@@ -330,10 +418,12 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 		a.openFileTab(e.Path, 0)
 	}
 	a.rowMenu(row, e, false)
+	a.dropInto(row, e)
 }
 
 // rowShell is the row a folder or file draws itself in: full width, with the
-// selected one painted like a list row.
+// selected one painted like a list row. A row drags to another folder, and
+// one that would take a drop says so with the selected row's ground.
 func (a *App) rowShell(c *ui.Context, e workspace.Entry, depth int, dir bool) ui.Element {
 	// A button centres what it holds; a tree row starts at its left edge.
 	row := ui.ButtonBase(c).Height(treeRowH).FillWidth().Radius(design.RadiusChip).
@@ -344,6 +434,13 @@ func (a *App) rowShell(c *ui.Context, e workspace.Entry, depth int, dir bool) ui
 		rest = design.Field
 	}
 	hoverSurface(row, rest, design.Hover, design.Hover2)
+	if _, over := ui.DragOver[treeDrag](row); over || row.FileDragOver() {
+		row.Background(design.Field)
+	}
+	row.Drag(treeDrag{path: e.Path})
+	if row.Dragging() {
+		row.Opacity(.55)
+	}
 	return row
 }
 
@@ -417,7 +514,7 @@ func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 		}
 		if !root {
 			m.Separator()
-			if m.Item("重命名…").Shortcut(0, ui.KeyEnter).Chosen() {
+			if m.Item("重命名…").Shortcut(0, ui.KeyF2).Chosen() {
 				a.beginRename(e)
 			}
 			if m.Item("删除").Shortcut(ui.Cmd, ui.KeyBackspace).Danger().Chosen() {
@@ -459,15 +556,18 @@ func (a *App) beginRename(e workspace.Entry) {
 	a.treeEdit = &treeEdit{kind: "rename", parent: filepath.Dir(e.Path), target: e.Path, name: e.Name}
 }
 
-// editRow is the inline name field.
+// editRow is the inline name field. Its left edge sits on the column the
+// sibling names start at — the guides, the chevron and the icon of a row —
+// so the field reads as that row rather than a box floating over the tree.
 func (a *App) editRow(c *ui.Context, depth int) {
 	edit := a.treeEdit
 	if edit == nil {
 		return
 	}
 	ui.Row(c).Key("tree-edit:"+edit.kind).Height(treeRowH).FillWidth().
-		Padding(0, 4, 0, float32(depth)*treeIndent+24).Children(func() {
-		field := ui.TextInput(c, &a.treeEdit.name).FontSize(12).Height(22).PaddingX(6).
+		Padding(0, 6, 0, rowTextX(depth)).AlignItems(ui.Center).Children(func() {
+		field := ui.TextInput(c, &a.treeEdit.name).FontSize(12).Height(22).
+			Grow(1).PaddingX(6).
 			Radius(design.RadiusChip).Background(design.Surface).
 			Border(1, design.Accent).TextColor(design.Text)
 		field.AutoFocus()
@@ -483,6 +583,123 @@ func (a *App) editRow(c *ui.Context, depth int) {
 			return false
 		})
 	})
+}
+
+// treeDrag is what a row drags: the path it moves.
+type treeDrag struct{ path string }
+
+// treeDrop is a row let go on another, kept until the next frame for the
+// reason a tab drop is: the tree builds its rows in a loop, and moving a
+// file in the middle of it would draw one twice and lose another.
+type treeDrop struct{ from, onto string }
+
+// fsDrop is what another app dropped on the tree: the paths, and the
+// folder that takes them.
+type fsDrop struct {
+	dir   string
+	paths []string
+}
+
+// applyTreeDrop applies what the last frame gathered: a row moved within
+// the tree, or files dragged in from Finder.
+func (a *App) applyTreeDrop() {
+	if d := a.treeDrop; d != nil {
+		a.treeDrop = nil
+		a.moveEntry(d.from, d.onto)
+	}
+	if d := a.fsDrop; d != nil {
+		a.fsDrop = nil
+		a.importFiles(d.dir, d.paths)
+	}
+}
+
+// moveEntry moves a file or folder into the folder it was dropped on — a
+// file counts as its parent, the way an editor drops between rows. A
+// folder refuses its own insides.
+func (a *App) moveEntry(from, onto string) {
+	dir := onto
+	if info, err := os.Stat(onto); err != nil || !info.IsDir() {
+		dir = filepath.Dir(onto)
+	}
+	if dir == from || dir == filepath.Dir(from) || inside(from, dir) {
+		return
+	}
+	dest := filepath.Join(dir, filepath.Base(from))
+	if _, err := os.Lstat(dest); err == nil {
+		a.setNotice("已经有一个同名文件：" + filepath.Base(from))
+		return
+	}
+	if err := os.Rename(from, dest); err != nil {
+		a.setNotice("移动失败：" + shortErr(err.Error()))
+		return
+	}
+	a.renameTabPath(from, dest)
+	// The folders the tree kept open follow their new names, so the moved
+	// subtree unfolds again.
+	for p, open := range maps.Clone(a.expanded) {
+		if p == from || strings.HasPrefix(p, from+"/") {
+			delete(a.expanded, p)
+			if open {
+				a.expanded[dest+strings.TrimPrefix(p, from)] = true
+				a.ensureTree(dest + strings.TrimPrefix(p, from))
+			}
+		}
+	}
+	if strings.HasPrefix(a.selPath, from) {
+		a.selPath = dest + strings.TrimPrefix(a.selPath, from)
+	}
+	a.reloadDir(filepath.Dir(from))
+	a.reloadDir(dir)
+	a.refreshGit()
+	a.setNotice("已移动到 " + workspace.Rel(a.workdir(), dir))
+}
+
+// importFiles copies what another app dropped into a folder of the tree,
+// under names that are free.
+func (a *App) importFiles(dir string, paths []string) {
+	go func() {
+		var done int
+		var errText string
+		for _, src := range paths {
+			if _, err := workspace.Import(src, dir); err != nil {
+				errText = err.Error()
+				continue
+			}
+			done++
+		}
+		a.update(func() {
+			if errText != "" {
+				a.setNotice("导入失败：" + shortErr(errText))
+			} else {
+				a.setNotice("已导入 " + strconv.Itoa(done) + " 项")
+			}
+			a.reloadDir(dir)
+			a.refreshGit()
+		})
+	}()
+}
+
+// dropInto wires the drops of a row: a row of the tree let go moves its
+// file into e's folder, and a file dragged in from another app imports
+// there. It paints the row while either is over it, so the target says
+// itself before the drop.
+func (a *App) dropInto(row ui.Element, e workspace.Entry) {
+	dir := e.Path
+	if !e.Dir {
+		dir = filepath.Dir(e.Path)
+	}
+	if from, ok := ui.Drop[treeDrag](row); ok {
+		a.treeDrop = &treeDrop{from: from.path, onto: dir}
+	}
+	if paths := row.DroppedFiles(); len(paths) > 0 {
+		a.fsDrop = &fsDrop{dir: dir, paths: paths}
+	}
+}
+
+// rowTextX is where a row's name starts: the row's own inset, then one
+// indent step per level, the chevron's column and the icon.
+func rowTextX(depth int) float32 {
+	return 10 + float32(depth)*treeIndent + 12 + 16 + 6
 }
 
 // commitEdit writes the new file or folder, or renames the target. The field

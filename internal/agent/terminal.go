@@ -485,7 +485,10 @@ func (a *App) termField(c *ui.Context, t *termTab, height float32) {
 	// and comes back to it if a rebuild took it away while output arrived.
 	// It never takes the keyboard from something that takes text (the
 	// conversation's input, an open editor), so clicking there still works.
-	if t.Hold && c.WindowActive() && !field.Focused() && !c.FocusTakesText() {
+	// A source editor is read-only, so it does not "take text"; yield to it
+	// explicitly while its tab is on screen, or the two would fight over
+	// the focus every frame.
+	if t.Hold && c.WindowActive() && !field.Focused() && !c.FocusTakesText() && !a.codeTabActive() {
 		field.Focus()
 	}
 }

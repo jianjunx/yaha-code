@@ -140,6 +140,10 @@ type App struct {
 	// the page; tabIndex is the one on screen, or -1 for a page.
 	tabs     []Tab
 	tabIndex int
+	// focusCode is the key of the file tab whose editor should take the
+	// keyboard on its next frame. It waits through the load, then is
+	// consumed once, so clicking elsewhere afterwards keeps the focus.
+	focusCode string
 	// projectTabs are the strips of the projects that are not on screen,
 	// so each folder keeps its own tabs.
 	projectTabs map[string]projectTabs
@@ -160,6 +164,11 @@ type App struct {
 	// strip: moving a tab while the loop that draws it runs would draw one
 	// twice and leave another out.
 	drop *tabDrop
+	// treeDrop is a row of the file tree dropped on another, and fsDrop a
+	// file dragged in from another app. Both wait for the next frame for
+	// the reason the tab drop does.
+	treeDrop *treeDrop
+	fsDrop   *fsDrop
 	// tabScroll keeps the tab strip's place, so the hairline above it can
 	// show where the strip is, and tabReveal the tab the strip last
 	// scrolled to. tabHover shows that hairline while the pointer is on the
@@ -380,6 +389,14 @@ func Run() error {
 	// The appearance goes to the app before its first window, so the title
 	// bar and menus open in the mode the page draws.
 	mygo.Theme.SetSource(themeSource(a.themeMode))
+	// Our own menu, without the default File menu: its Close item answers
+	// ⌘W with performClose:, which would close the window — and with it
+	// the whole app — instead of closing the tab the strip shows. The Edit
+	// menu stays, for the standard commands of a text field.
+	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Role: mygo.RoleEditMenu},
+	}))
 	// Ending the window ends the server too: it has no other client.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		// The snapshot is taken while the page still exists, and written
@@ -1542,13 +1559,20 @@ func (a *App) view(c *ui.Context) {
 	design.SetMode(dark)
 	c.SetTheme(design.Theme())
 	a.applyDrop()
+	a.applyTreeDrop()
 	c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
-	c.OnShortcut(ui.Cmd, ui.KeyK, func() { a.searching = true })
 	c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
 	c.OnShortcut(ui.Cmd, ui.KeyJ, a.toggleTerminal)
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyL, a.toggleAppearance)
 	c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.closeTab(a.tabIndex) })
+	// VSCode owns these two while the source editor has the keyboard:
+	// ⌘K opens a chord (⌘K ⌘0 folds all), ⌘⇧L selects every match. A
+	// window shortcut would claim the key before the editor saw it.
+	// Everywhere else they stay the app's search and appearance toggle.
+	if !a.codeEditorFocused() {
+		c.OnShortcut(ui.Cmd, ui.KeyK, func() { a.searching = true })
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyL, a.toggleAppearance)
+	}
 	// The bar has no arrows any more; the two brackets still walk history.
 	c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
 	c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.forward)

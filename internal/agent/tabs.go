@@ -139,6 +139,26 @@ func (a *App) activeTab() *Tab {
 	return &a.tabs[a.tabIndex]
 }
 
+// codeTabActive is whether the tab on screen is a source editor. The
+// read-only editor does not "take text" the way an input does, so without
+// this the terminal would pull the keyboard back from it every frame.
+// The conditions mirror the order of fileView's switch, so a loading file,
+// an error, a picture or a Markdown preview is not counted as an editor.
+func (a *App) codeTabActive() bool {
+	t := a.activeTab()
+	return t != nil && t.Kind == TabFile && t.Ed != nil &&
+		!t.Loading && t.Err == "" && t.Image == nil &&
+		!(t.Preview && isMarkdownPath(t.Path))
+}
+
+// codeEditorFocused is whether that editor holds the keyboard right now.
+// The editor records its focus as it builds, so this reads one frame behind
+// — fine for shortcut registration, which is rebuilt every frame too.
+func (a *App) codeEditorFocused() bool {
+	t := a.activeTab()
+	return t != nil && t.Kind == TabFile && t.Ed != nil && t.Ed.Focused()
+}
+
 // threadTab focuses the tab of a conversation, adding it when it is new.
 func (a *App) threadTab(s *Session) {
 	if s == nil {
@@ -195,14 +215,19 @@ func (a *App) openFile(path string, line int, pin bool) {
 			// second one, and drops what the old file held.
 			old := a.tabs[i]
 			delete(a.fileScroll, old.Path)
-			a.tabs[i] = Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: true, Temp: true}
+			a.tabs[i] = Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Temp: true}
 			a.activateTab(i)
 			return
 		}
 	}
-	a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: true, Temp: !pin})
+	a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Temp: !pin})
 	a.activateTab(len(a.tabs) - 1)
 }
+
+// defaultWrap folds prose and lets code run: a long line of code goes off
+// past the editor's edge into the horizontal scroll, the way an editor
+// reads it, while a Markdown file folds at the page's width.
+func defaultWrap(path string) bool { return isMarkdownPath(path) }
 
 // previewIndex is the temporary tab, or -1.
 func (a *App) previewIndex() int {
@@ -250,6 +275,13 @@ func (a *App) activateTab(i int) {
 	}
 	a.tabIndex = i
 	t := &a.tabs[i]
+	// VSCode opens a file with its editor focused. The request is kept by
+	// key, not by tab address: the strip is a slice, and a load finishing
+	// or a tab closing would otherwise move the tab out from under it.
+	a.focusCode = ""
+	if t.Kind == TabFile {
+		a.focusCode = t.key()
+	}
 	switch t.Kind {
 	case TabThread:
 		a.current = t.S

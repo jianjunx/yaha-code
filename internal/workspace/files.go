@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -140,6 +141,42 @@ func Paste(src, dir string, cut bool) (string, error) {
 		return "", err
 	}
 	return dest, nil
+}
+
+// Import copies a file or folder from another app into dir, under a name
+// that is free: a second one of the same name is "name 2", the way a
+// Finder drop lands beside what is already there. Importing a folder into
+// itself does nothing.
+func Import(src, dir string) (string, error) {
+	if _, err := os.Lstat(src); err != nil {
+		return "", err
+	}
+	if insidePath(src, dir) || filepath.Dir(src) == dir {
+		return src, nil
+	}
+	name, ext := splitExt(filepath.Base(src))
+	for i := 1; ; i++ {
+		cand := name
+		if i > 1 {
+			cand = name + " " + strconv.Itoa(i)
+		}
+		dest := filepath.Join(dir, cand+ext)
+		if _, err := os.Lstat(dest); err != nil {
+			if err := copyPath(src, dest); err != nil {
+				// A half-copied folder is worse than nothing.
+				_ = os.RemoveAll(dest)
+				return "", err
+			}
+			return dest, nil
+		}
+	}
+}
+
+// splitExt cuts a name into its stem and its extension, so " 2" lands
+// between them: "report 2.md", not "report.md 2".
+func splitExt(name string) (stem, ext string) {
+	ext = filepath.Ext(name)
+	return strings.TrimSuffix(name, ext), ext
 }
 
 // insidePath reports whether path sits under parent.

@@ -339,7 +339,15 @@ func (a *App) fileView(c *ui.Context, t *Tab) {
 			})
 		case t.Ed != nil:
 			a.prepCode(t)
-			editor.View(c, t.Ed).Grow(1)
+			view := editor.View(c, t.Ed).Grow(1)
+			// The editor takes the keyboard when its file comes on screen,
+			// as VSCode does: ⌘A, ⌘F and the rest of its bindings work
+			// without a click first. The request is consumed once, so a
+			// click into the terminal afterwards keeps the focus there.
+			if a.focusCode == t.key() {
+				a.focusCode = ""
+				view.Focus()
+			}
 		default:
 			a.busy(c, "没有可显示的内容")
 		}
