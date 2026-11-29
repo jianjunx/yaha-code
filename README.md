@@ -1,0 +1,235 @@
+# My Codex
+
+一个用 **MyGo 原生 UI**（Go，无 webview）写的 Codex 桌面客户端。核心不是重新实现一个
+agent，而是把本机的 `codex app-server` 当作引擎，通过 stdio 上的 JSON-RPC 与它对话，
+再把 Codex 的会话原样画出来：流式的回答、思考过程、命令执行、文件改动 diff、计划、
+审批、token 统计，都是 app-server 直接给的事件。
+
+界面按 Beautiful UI 的气质手写：克制的调色板、hairline 边框、短促的动效，没有一层网页。
+
+![My Codex 打开一个真实会话](docs/screenshot.png)
+
+![首页：问候、Prompt Bar 与建议卡片](docs/home.png)
+
+浅色和深色是同一套 token 的两套值，`⇧⌘L` 或顶栏的太阳／月亮随时切换：
+
+![深色主题](docs/screenshot-dark.png)
+
+## 设计语言
+
+这一版不是「照着网站调个色」，而是把 [beautifului.dev](https://www.beautifului.dev/) 的
+组件逐个用 MyGo 原生 UI 复刻成 `internal/kit` 里的原语，再用这些原语拼界面。
+完整的 token、组件规格与反例清单在 **[docs/design-language.md](docs/design-language.md)**。
+
+五条原则：一个强调色；纸浮在斜纹地上；用发丝线与轻阴影而不是重投影；机器文本用等宽；
+外壳紧凑、正文舒展。
+
+![Customizations：三张预览卡选外观](docs/settings.png)
+
+调色板分浅色与深色两套，名字完全相同，`design.SetMode` 在**建帧之前**原地换掉 token，
+所以页面代码里没有一处 `if dark`。外观有三种模式 —— 跟随系统、浅色、深色 —— 记在 `state.json`，
+并能把外观交给 AppKit，让红绿灯、菜单跟着变；`Customizations` 页里三张预览卡各自用目标
+调色板画出小窗口，选主题是看图，而不是读选项。深色里加黑阴影、把斜纹换成 3% 白。
+
+| Beautiful UI 组件 | 项目里的对应 |
+|---|---|
+| Prompt Bar | `a.composer` — 16 圆角白卡、来源行、模型/审批控件、蓝色发送 |
+| Tool Chips | `compactChip` — 贴合内容的命令/改动/调用芯片，尾部等宽耗时与状态 |
+| Thinking | `a.thinkingRow` — 一行折叠轨迹，展开为左侧缩进线的正文 |
+| Task Rows | `a.planRow` — 计划卡：34 头部 + 32 行 + 状态标签 |
+| Tab Strip | `a.tabBar` — 会话/文件/diff/提交共用一条，激活标签浮起 + 强调色图标 |
+| File Viewer | `a.fileView` — MyGo 的 `ui/editor`（只读、语法高亮、行号、折叠），我们的配色与折行开关 |
+| Diff Viewer | `a.diffTab` / `a.commitTab` — MyGo 的 `ui/editor.DiffView`，整篇文件对比 + 我们的折叠条 |
+| Approval Card | `a.approvalCard` — 图标底板 + 标题、命令块、pill 决策按钮 |
+| Search | `a.findBody` — 分组结果、等宽行号、分组头底色 |
+| Sidebar Nav | `a.sidebar` — 项目切换行、单行会话索引、150ms 悬停 |
+| Recommendation Card | `a.suggestions` — 首页三张建议卡，悬停才出现箭头 |
+| Context Cards | `a.contextStrip` / `kit.StatusTag` — 来源与状态标签 |
+| Diff Table | `a.diffBody` — 对话里的 60 行 diff 卡片（标签里的完整 diff 走 `editor.DiffView`） |
+| Chat / Streaming Text | `a.userRow` + `markdown.View/Stream` — Inter 正文、JetBrains Mono 代码 |
+| Loading State | `kit.StatusDot` / `kit.Dots` — 1.1s pulse 与三点 loader |
+| Code Block | markdown 代码块 + `Inset` 底、10 圆角、发丝描边 |
+
+Token 集中在 `internal/design/design.go`：`page / ground / canvas / surface / surface-hi /
+elevated / inset / field / bubble / ink / ink-2 / ink-3 / line / line-strong`、唯一强调色
+（浅色 `#0285ff`、深色 `#1f8af7`）与 `accent-tint`、`green / orange / red` 及各自的 tint 与 ink、
+圆角（chip 6 / control 8 / card 12 / window 16）、`ease-out` 与 `ease-out-strong` 曲线、
+`Shadow(level)` 的四级分层阴影（深色自动换成更深的黑）。
+页面底是 45°、间距 8.5 DIP 的斜纹（浅色 4% 黑、深色 3% 白），由 `kit.Striped` 用旋转矩形 + `Clip` 画在容器自身；
+Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机器上装没装。
+
+## 它现在能做什么
+
+**会话**
+
+- 侧栏按仓库分组列出真实的历史会话（`thread/list`），归档的会话收在 Done 里，可展开
+- 点开任意会话即 `thread/resume` 恢复上下文，历史轮次从 `thread/turns/list` 读回
+- 右键行可以重命名（`thread/name/set`）、归档（`thread/archive`）、复制会话 ID、中断运行中的一轮
+- 顶部的前进／后退按钮走真实的浏览历史
+
+**对话**
+
+- 输入框回车发送，首条消息自动开新线程（`thread/start`），带上当前模型、推理强度、
+  审批策略和沙盒
+- 助手回答逐字流式渲染 Markdown（`item/agentMessage/delta`），代码块、列表、表格、引用都能画
+- 思考摘要可折叠（`item/reasoning/summaryTextDelta`）
+- 命令执行显示成终端卡片，输出可展开（`item/commandExecution/outputDelta`）
+- 文件改动用 diff 卡片，按行着色并统计 +/−
+- 计划清单随 `turn/plan/updated` 更新，每项勾选状态与进行中的高亮
+- MCP 工具调用、网页搜索、上下文压缩等条目有统一的行样式
+- 底部实时显示 token 用量与上下文窗口
+
+**审批与中断**
+
+- 命令、文件改动、额外权限、需要你选一个选项的问题，都会浮出审批卡片
+- 按钮由服务端返回的 `availableDecisions` 决定，不会给出服务端会拒绝的选项
+- 审批策略（交互式／步步确认／出错时才问／自动执行）与沙盒（工作区可写／只读／完全访问）
+  就在输入框上方，随下一次 turn 生效并记忆
+- 运行中可以发新消息 —— 走 `turn/steer` 并入当前这一轮；也可以按停止按钮 `turn/interrupt`
+
+**附件**
+
+- `+` 可以选文件或图片，也可以把剪贴板里的截图贴进来；图片作为 `localImage` 输入发给模型，
+  其他文件以 `@路径` 的形式带进消息
+
+**工作区**
+
+- 输入框上方的目录 chip 和顶部面包屑都能切换工作目录：选一个文件夹，整个窗口就搬过去
+  ——之后的消息在新目录里开线程，文件树、Git、终端都跟着走
+- 目录菜单里列出最近用过的仓库，切换记在 `state.json`，下次启动还在原处
+
+**标签栏：会话和文件共用一条**
+
+![文件和会话并排在标签栏里](docs/panel-file.png)
+
+中间一栏的标题栏换成了标签栏。会话、文件、改动 diff、单次提交都开在同一排标签里：
+点开一个文件是多开一页，对话还在原来的标签里，来回切不丢上下文。
+
+- 标签 28 高，激活的那一格是白纸 + 发丝线 + 一级阴影，图标用强调色；运行中的会话标签
+  显示脉冲点而不是图标
+- 文件标签按扩展名给图标，右侧有折行、复制路径、Finder、外部打开；Markdown 还能切预览
+- 源码用的是 MyGo 自带的 **代码编辑器**（`ui/editor`，只读模式）：语法高亮、行号、缩进参考线、
+  折叠、多光标选区、`⌘F` 查找，百万行也只排版视口内的行；配色换成我们自己的 token
+- 改动用 **差异查看器**（`ui/editor.DiffView`）：整篇文件对比、行内改动按词高亮、未改动行折叠成
+  我们样式的胶囊条，还能切成左右并排
+- 关闭按钮只在激活或悬停时出现，标签多了横向滚动，不压缩标题；`⌘W` 关当前标签，
+  右键标签可以「关闭其他 / 关闭全部」
+- 打开文件的位置会带过去：搜索命中跳行、diff 从 Git 面板打开，都在标签里定位到对应行
+
+**右侧栏：资源管理器 / 搜索 / 源代码管理**
+
+![资源管理器：文件树与 Git 状态](docs/panel-files.png)
+
+- **资源管理器**：按真实目录懒加载文件树，文件夹可折叠、可一键全折叠、可显示隐藏文件；
+  点文件在标签里打开，选中行有底色，改动的文件在名字右侧标出 Git 字母（`M/A/D/U/!`）。
+  头部三个按钮是新建文件、新建文件夹、折叠全部，新建与重命名都是行内输入框；
+  删除会先进确认框再移到废纸篓
+- **搜索**：`⇧⌘F` 打开，边输入边搜（280ms 防抖），用本机的 `rg`（没有就退回 `grep`）；
+  支持大小写、全字、正则，以及「包含 / 排除」glob；结果按文件分组、可折叠，命中词单独染色，
+  点一条就在标签里打开并定位到那一行。展开替换后可以一次替换整个仓库（先确认）
+- **源代码管理**：分支行可以切换本地分支，显示 ahead/behind 与脏点；暂存／未暂存／未跟踪
+  三组改动，行内是 +/− 行数，悬停换成暂存与丢弃按钮，组头可以整组暂存或取消；
+  点一行在标签里打开 diff（可暂存/取消暂存/打开文件）；下面还有最近提交，点开是这次提交的 patch，
+  底部提交框 `⌘↵` 提交
+
+![搜索：命中词高亮、按文件分组](docs/panel-search.png)
+
+![源代码管理：分组、悬停操作、最近提交](docs/panel-git.png)
+
+![diff 在标签里打开](docs/panel-diff.png)
+
+三个面板的视觉：搜索按文件分组、Git 按状态分组，都共用活动栏与 306 宽的白卡。
+完整的尺寸、色值、组件结构见 [设计语言](docs/design-language.md)。
+
+**终端**
+
+![终端](docs/terminal.png)
+
+- `⌘J` 在对话底部开一个真正的终端：`creack/pty` 起用户的 `$SHELL -l`，程序看到的是 TTY，
+  所以颜色、进度条、`git status` 的着色都对
+- 输出走一个小型 VT 解析器（SGR 颜色、`\r` 覆盖、擦除、光标回退），能跟上 zsh 的
+  提示符重绘；命令在上方的输入行里敲，回车送进 shell，`↑`／`↓` 取历史
+- 透明操作：清屏、复制全部输出、`Ctrl-C` 中断、重启，拖动上边缘可以调高度
+- 工作目录一换，终端就在新目录里重开
+
+## 跑起来
+
+```sh
+go tool mygo dev     # 开发：改 .go 文件会重新构建并重启
+go tool mygo build   # 打包：build/darwin-arm64/My Codex.app 与 dmg
+```
+
+需要本机已经安装并登录 Codex CLI（`codex --version`）。找不到时应用会在首页给出错误横幅和重试；
+也可以用 `CODEX_PATH` 指定可执行文件。
+
+## 测试
+
+```sh
+go test ./...                        # 单元测试，用一个假 app-server 驱动协议
+go tool mygo vet .                   # 检查原生 UI 的构建生命周期
+```
+
+终端与仓库读取各有自己的单元测试：`internal/shell` 用喂进解析器的字节流钉住提示符、
+覆盖写、擦除与配色，`internal/workspace` 用临时目录和临时仓库钉住文件树、搜索与
+`git status` 的解析。
+
+真实 CLI 的集成测试默认跳过，打开后会真的花一点额度：
+
+```sh
+MYCODEX_REAL=1 go test ./internal/codex -run TestRealServer -v          # 只读：线程、模型、账号
+MYCODEX_REAL_TURN=1 go test ./internal/codex -run TestLiveApproval -v   # 审批 → 执行 → 归档
+MYCODEX_REAL_TURN=1 go test ./internal/codex -run TestLiveInterrupt -v  # 中断与 steer
+MYCODEX_REAL_TURN=1 go test ./internal/codex -run TestLiveImageInput -v # 图片输入
+```
+
+视觉回归不用开窗口：`MYCODEX_RENDER=/tmp/shots go test ./internal/agent -run TestRenderScreens`
+会把首页、对话、标签页、文件视图、diff、三个面板、审批、问题卡片、错误态渲染成 2x PNG，
+浅色与深色各一份（`*-dark.png`）。
+
+## 代码在哪
+
+```
+main.go                   启动
+internal/codex            app-server 的传输与协议：JSON-RPC、线程/轮次、条目解析、审批
+internal/design           两套调色板、圆角、动效时长、MyGo 主题
+internal/kit              按钮、chip、卡片、图标等原语，Beautiful UI 的味道都在这里
+internal/agent            窗口：状态、事件、侧栏、对话、输入框、审批卡片
+internal/agent/tabs.go    标签栏：会话/文件/diff/提交共用一条，开关与切换
+internal/agent/fileview.go 文件视图：行号、折行、图片、Markdown 预览、提交 patch
+internal/agent/panel.go   右侧栏的外壳：图标栏、面板标题、视图切换
+internal/agent/explorer.go 文件树：懒加载、选中、新建/重命名/删除、Git 装饰
+internal/agent/finder.go  仓库搜索：防抖、选项与过滤、分组、替换
+internal/agent/gitpanel.go 源码管理：分支、分组、暂存/丢弃、diff、提交、历史
+internal/agent/theme.go   外观：三种模式、窗口 chrome、切换入口
+internal/agent/settings.go Customizations 页：预览磁贴、工作区
+internal/agent/terminal.go 终端抽屉
+internal/shell            pty 上的 shell 与 VT 行缓冲
+internal/workspace        目录、搜索、Git 的只读封装，不依赖 UI
+```
+
+`internal/codex` 不依赖 UI，可以单独拿来当 Codex app-server 的 Go 客户端用。
+
+## 快捷键
+
+| 键 | 作用 |
+|---|---|
+| `⌘N` | 新会话 |
+| `⌘K` | 搜索会话 |
+| `⌘B` | 资源管理器 |
+| `⇧⌘F` | 仓库搜索 |
+| `⌘J` | 终端 |
+| `⌘W` | 关闭当前标签 |
+| `⇧⌘L` | 浅色 / 深色 |
+| `⌘↵` | 提交（提交信息框内） |
+
+## 一些实现上的取舍
+
+- 界面状态只有一份 `App`，服务端的事件通过 `win.Update` 回到 UI 线程，所以没有锁竞争
+- 用户消息先本地插入（`local-*` id），服务端确认后由真实条目替换，输入不会闪
+- 审批请求的回包形状由协议决定（命令与文件改动是 `{"decision": ...}`，问题是按 question id
+  组织答案），这几处都用真实 CLI 的集成测试钉住了
+- 终端没有假装自己是 xterm：它只实现行内需要的 VT 子集（颜色、回车覆盖、擦除），
+  所以 `vim`、`htop` 这类直接寻址屏幕的程序不保证能画；普通命令、`go test`、`git` 都正常
+- 右侧栏的工作目录跟着会话走：打开哪个会话，资源管理器就显示那个仓库
+- 外观切换不动组件代码：`design.SetMode` 在 `view()` 最前面换 token，markdown 主题按模式重建，
+  窗口底色与 AppKit 外观同步，系统换肤时也会跟着重画

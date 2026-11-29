@@ -1,0 +1,240 @@
+package codex
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sync"
+	"testing"
+	"time"
+)
+
+// TestMain lets the test binary act as a fake app-server when re-executed.
+func TestMain(m *testing.M) {
+	if os.Getenv("MYCODEX_FAKE_SERVER") == "1" {
+		fakeServer()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func fakeServer() {
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	out := bufio.NewWriter(os.Stdout)
+	send := func(v any) {
+		b, _ := json.Marshal(v)
+		out.Write(b)
+		out.WriteByte('\n')
+		out.Flush()
+	}
+	notify := func(method string, params any) {
+		send(map[string]any{"method": method, "params": params})
+	}
+	for in.Scan() {
+		var msg struct {
+			ID     *int64          `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
+		}
+		if err := json.Unmarshal(in.Bytes(), &msg); err != nil {
+			continue
+		}
+		switch msg.Method {
+		case "initialize":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{
+				"userAgent": "fake", "platformFamily": "unix", "platformOs": "macos",
+			}})
+		case "thread/start":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{
+				"thread": map[string]any{
+					"id": "thr_1", "sessionId": "thr_1", "preview": "hello",
+					"cwd": "/tmp/project", "createdAt": 1700000000, "updatedAt": 1700000000,
+					"status":  map[string]any{"type": "idle"},
+					"gitInfo": map[string]any{"branch": "main"},
+				},
+			}})
+			notify("thread/started", map[string]any{"thread": map[string]any{"id": "thr_1"}})
+		case "turn/start":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{
+				"turn": map[string]any{"id": "turn_1", "status": "inProgress"},
+			}})
+			go func() {
+				time.Sleep(10 * time.Millisecond)
+				notify("turn/started", map[string]any{"threadId": "thr_1", "turn": map[string]any{"id": "turn_1"}})
+				notify("item/started", map[string]any{
+					"threadId": "thr_1", "turnId": "turn_1",
+					"item": map[string]any{"type": "agentMessage", "id": "item_1", "text": ""},
+				})
+				notify("item/agentMessage/delta", map[string]any{
+					"threadId": "thr_1", "turnId": "turn_1", "itemId": "item_1", "delta": "Hi ",
+				})
+				notify("item/agentMessage/delta", map[string]any{
+					"threadId": "thr_1", "turnId": "turn_1", "itemId": "item_1", "delta": "there",
+				})
+				// An approval request the client must answer.
+				send(map[string]any{"id": 900, "method": "item/commandExecution/requestApproval", "params": map[string]any{
+					"threadId": "thr_1", "turnId": "turn_1", "itemId": "cmd_1",
+					"command": "rm -rf build", "kind": "command",
+				}})
+				if d := <-approved; d != `"accept"` {
+					os.Exit(3)
+				}
+				notify("serverRequest/resolved", map[string]any{"threadId": "thr_1", "requestId": 900})
+				notify("item/completed", map[string]any{
+					"threadId": "thr_1", "turnId": "turn_1",
+					"item": map[string]any{
+						"type": "commandExecution", "id": "cmd_1", "command": "rm -rf build",
+						"cwd": "/tmp/project", "status": "completed", "exitCode": 0,
+						"aggregatedOutput": "done\n", "durationMs": 1200,
+					},
+				})
+				notify("turn/completed", map[string]any{
+					"threadId": "thr_1",
+					"turn":     map[string]any{"id": "turn_1", "status": "completed", "items": []any{}},
+				})
+			}()
+		case "turn/interrupt":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{}})
+		case "model/list":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{"data": []any{
+				map[string]any{"id": "m1", "model": "gpt-test", "displayName": "GPT Test", "isDefault": true},
+			}}})
+		default:
+			if msg.ID != nil {
+				if msg.Method == "" {
+					// a response to our approval request
+					select {
+					case approved <- string(msg.Result):
+					default:
+					}
+					continue
+				}
+				send(map[string]any{"id": *msg.ID, "result": map[string]any{}})
+			}
+		}
+	}
+}
+
+var approved = make(chan string, 1)
+
+func TestClientLifecycle(t *testing.T) {
+	t.Setenv("MYCODEX_FAKE_SERVER", "1")
+	c, err := Start(Options{Path: os.Args[0]})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, err := c.Initialize(ctx, ClientInfo{Name: "test"}); err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+	thread, err := c.StartThread(ctx, ThreadOptions{CWD: "/tmp/project"})
+	if err != nil {
+		t.Fatalf("start thread: %v", err)
+	}
+	if thread.ID != "thr_1" || thread.Branch != "main" {
+		t.Fatalf("unexpected thread: %+v", thread)
+	}
+
+	var gotMu sync.Mutex
+	var got []string
+	events := make(chan string, 64)
+	approvals := make(chan ServerRequest, 1)
+	c.Notify = func(method string, params json.RawMessage) {
+		gotMu.Lock()
+		got = append(got, method)
+		gotMu.Unlock()
+		events <- method
+	}
+	c.Request = func(req ServerRequest) {
+		approvals <- req
+	}
+
+	turnID, err := c.StartTurn(ctx, thread.ID, "hello", TurnOptions{})
+	if err != nil {
+		t.Fatalf("start turn: %v", err)
+	}
+	if turnID != "turn_1" {
+		t.Fatalf("turn id = %q", turnID)
+	}
+	select {
+	case req := <-approvals:
+		if req.Method != "item/commandExecution/requestApproval" {
+			t.Fatalf("approval method = %s", req.Method)
+		}
+		if err := c.Respond(req.ID, "accept"); err != nil {
+			t.Fatalf("respond: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no approval request")
+	}
+	waitFor := func(want string) {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case m := <-events:
+				if m == want {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("no %q; saw %v", want, got)
+			}
+		}
+	}
+	waitFor("turn/completed")
+	gotMu.Lock()
+	n := len(got)
+	gotMu.Unlock()
+	if n < 5 {
+		t.Fatalf("too few notifications: %d", n)
+	}
+
+	models, err := c.ListModels(ctx)
+	if err != nil {
+		t.Fatalf("models: %v", err)
+	}
+	if len(models) != 1 || models[0].DisplayName != "GPT Test" {
+		t.Fatalf("models = %+v", models)
+	}
+}
+
+func TestParseItem(t *testing.T) {
+	raw := json.RawMessage(`{"type":"commandExecution","id":"c1","command":"go test ./...","cwd":"/tmp/x","status":"completed","aggregatedOutput":"ok\n","exitCode":0,"durationMs":2500}`)
+	it := ParseItem(raw)
+	if it == nil || it.Kind != KindCommand || it.Command != "go test ./..." || it.Duration != 2500*time.Millisecond {
+		t.Fatalf("parsed = %+v", it)
+	}
+	if got := it.Title(); got != "go test ./..." {
+		t.Fatalf("title = %q", got)
+	}
+
+	raw = json.RawMessage(`{"type":"userMessage","id":"u1","content":[{"type":"text","text":"hi"}]}`)
+	it = ParseItem(raw)
+	if it.Text != "hi" {
+		t.Fatalf("user text = %q", it.Text)
+	}
+
+	raw = json.RawMessage(`{"type":"fileChange","id":"f1","changes":[{"path":"/tmp/x/a.go","kind":"update","diff":"@@\n+one\n-two\n"}],"status":"completed"}`)
+	it = ParseItem(raw)
+	if len(it.Changes) != 1 || it.Changes[0].Additions() != 1 || it.Changes[0].Deletions() != 1 {
+		t.Fatalf("change = %+v", it.Changes)
+	}
+	if got := it.Changes[0].RelativePath("/tmp/x"); got != "a.go" {
+		t.Fatalf("relative = %q", got)
+	}
+
+	it = &Item{Kind: KindReasoning}
+	it.AppendDelta("reasoning", "a", 0)
+	it.AppendDelta("reasoning", "b", 1)
+	if fmt.Sprint(it.Summary) != "[a b]" {
+		t.Fatalf("summary = %v", it.Summary)
+	}
+}

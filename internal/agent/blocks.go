@@ -1,0 +1,438 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"my-codex/internal/codex"
+	"my-codex/internal/design"
+	"my-codex/internal/kit"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+// mdTheme is the Markdown palette: Inter for prose, JetBrains Mono for
+// code, with the palette's hairlines and tints.
+func (a *App) mdTheme() *markdown.Theme {
+	return &markdown.Theme{
+		Font:                design.Sans,
+		CodeFont:            design.Mono,
+		FontSize:            13.5,
+		LineHeight:          1.62,
+		CodeLineHeight:      1.4,
+		Text:                design.Ink,
+		Muted:               design.Ink2,
+		Link:                design.AccentInk,
+		Strong:              design.Ink,
+		StrongWeight:        600,
+		LinkWeight:          500,
+		Code:                design.CodeInk,
+		CodeBackground:      design.Inset,
+		CodeSize:            0.875,
+		Rule:                design.Line,
+		QuoteBar:            design.LineStrong,
+		QuoteText:           design.Ink2,
+		QuoteBarWidth:       3,
+		CodeBlockBackground: design.Inset,
+		CodeBlockBorder:     design.Line,
+		CodeBlockRadius:     design.RadiusChip + 4,
+		CodeBlockPadding:    0.9,
+		TableBorder:         design.Line,
+		TableHeader:         design.Inset,
+		TableStripe:         design.Surface,
+		TableCellPadding:    [2]float32{0.7, 0.45},
+		Mark:                design.Accent.Alpha(0.22),
+		Checkbox:            design.Accent,
+		BlockSpacing:        0.75,
+	}
+}
+
+// mdOptions is the Streaming Text component's options for a conversation.
+func (a *App) mdOptions(s *Session, c *ui.Context) *markdown.Options {
+	if s.md.Theme == nil || s.mdDark != design.DarkMode() {
+		s.mdDark = design.DarkMode()
+		s.md.Theme = a.mdTheme()
+		s.md.Reveal = &markdown.Reveal{Unit: markdown.ByWord, CatchUp: 260e6, Fade: 240e6}
+	}
+	return &s.md
+}
+
+func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
+	text := strings.TrimSpace(it.Text)
+	if text == "" && len(it.Inputs) == 0 {
+		return
+	}
+	ui.Row(c).Children(func() {
+		ui.Spacer(c)
+		bubble := ui.Column(c).MaxWidth(548).Padding(9, 13).Radius(14).
+			Background(design.Bubble)
+		bubble.Transition(ui.ElementTransition{
+			Animation: &design.EaseOutStrong,
+			Enter:     &ui.Motion{Y: 8, Opacity: 0, Scale: .98},
+			Exit:      &ui.Motion{Opacity: 1},
+		})
+		bubble.Children(func() {
+			if text != "" {
+				ui.Text(c, text).FontSize(13.4).TextColor(design.Text).LineHeight(1.55).Selectable()
+			}
+			media := 0
+			for _, p := range it.Inputs {
+				if p.Type == "localImage" || p.Type == "image" {
+					media++
+				}
+			}
+			if media > 0 {
+				ui.Row(c).Gap(5).Margin(5, 0, 0, 0).Children(func() {
+					ui.Icon(c, kit.Layers).FontSize(11).TextColor(design.Ink3)
+					ui.Textf(c, "%d 个附件", media).FontSize(11).TextColor(design.Ink2)
+				})
+			}
+		})
+	})
+}
+
+func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
+	if strings.TrimSpace(it.Text) == "" {
+		return
+	}
+	col := ui.Column(c).Padding(0, 3)
+	col.Transition(ui.ElementTransition{
+		Ease:     ui.CubicBezier(0, 0, .2, 1),
+		Duration: design.Base * time.Millisecond,
+		Enter:    &ui.Motion{Y: 8, Opacity: 0},
+		Exit:     &ui.Motion{},
+	})
+	col.Children(func() {
+		if it.Complete {
+			markdown.View(c, it.Text, a.mdOptions(s, c))
+		} else {
+			markdown.Stream(c, it.Text, a.mdOptions(s, c))
+		}
+	})
+}
+
+// thinkingRow is the Thinking component: one muted line while the trace is
+// folded, and the trace itself behind a hairline when it is open. It has no
+// card of its own, so a long turn reads as a sequence of steps rather than
+// a stack of boxes.
+func (a *App) thinkingRow(c *ui.Context, s *Session, it *codex.Item) {
+	body := strings.TrimSpace(strings.Join(it.Summary, "\n\n"))
+	if body == "" {
+		body = strings.TrimSpace(strings.Join(it.Detail, "\n\n"))
+	}
+	open := s.thinking[it.ID]
+	ui.Column(c).FillWidth().Children(func() {
+		head := ui.ButtonBase(c).FillWidth().Height(28).Padding(0, 6).Gap(7).
+			Radius(design.RadiusChip).Cursor(ui.CursorPointer)
+		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+		head.Children(func() {
+			ui.Icon(c, kit.Sparkle).FontSize(12).TextColor(design.Accent)
+			ui.Text(c, "思考").FontSize(12).FontWeight(500).TextColor(design.Ink)
+			preview := firstLineOf(body)
+			if !open && preview != "" {
+				ui.Text(c, preview).FontSize(11.5).TextColor(design.Ink3).
+					SingleLine().Ellipsis("…").Shrink(1).Grow(1).Margin(0, 0, 0, 4)
+			} else {
+				ui.Spacer(c).Grow(1)
+			}
+			if !it.Complete {
+				kit.Dots(c)
+			}
+			chev := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Faint)
+			if open {
+				chev.Rotate(90)
+			}
+		})
+		head.OnClick(func() { s.thinking[it.ID] = !open })
+
+		if open && body != "" {
+			trace := ui.Column(c).Padding(0, 34, 8, 8).Gap(4).
+				BorderWidth(0, 0, 0, 1).BorderColor(design.Line)
+			trace.Children(func() {
+				ui.Text(c, body).FontSize(12.4).TextColor(design.Ink2).LineHeight(1.65).
+					Selectable().MaxLines(48)
+			})
+		}
+	})
+}
+
+// compactChip is the Tool Chips primitive: a white hairline chip sized to
+// its content, with a monospaced label, an optional muted meta pill, and a
+// trailing status slot. Chips hug their text so a run of tool calls reads as
+// a paragraph of actions rather than a column of bars.
+func compactChip(c *ui.Context, ic *ui.SVG, label, detail string, trailing func()) ui.Element {
+	b := ui.Row(c).Height(26).PaddingX(8).Gap(6).Radius(design.RadiusChip).
+		Background(design.Surface).AlignItems(ui.Center).AlignSelf(ui.Start).MaxWidthPercent(100)
+	b = design.Shadow(b, 1)
+	hoverSurface(b, design.Surface, design.Surface, design.Hover)
+	b.Children(func() {
+		if ic != nil {
+			ui.Icon(c, ic).FontSize(11.5).TextColor(design.Ink3)
+		}
+		ui.Text(c, label).Font(design.Mono).FontSize(11).TextColor(design.Ink).
+			SingleLine().Ellipsis("…").Shrink(1)
+		if detail != "" {
+			kit.Meta(c, detail)
+		}
+		if trailing != nil {
+			trailing()
+		}
+	})
+	return b
+}
+
+// commandRow is a Tool Chip for one shell command, expandable to its output.
+func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
+	open := s.output[it.ID]
+	col := ui.Column(c).Gap(0).FillWidth()
+	col.Transition(ui.ElementTransition{
+		Animation: &design.EaseOutStrong,
+		Height:    true,
+		Enter:     &ui.Motion{Y: 6, Opacity: 0},
+		Exit:      &ui.Motion{},
+	})
+	col.Children(func() {
+		head := compactChip(c, kit.Terminal, it.Title(), "", func() {
+			a.statusBadge(c, it)
+			if it.Output != "" {
+				chev := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Faint)
+				if open {
+					chev.Rotate(90)
+				}
+			}
+		})
+		head = kit.Pressable(head, it.Title(), func() {
+			if it.Output != "" {
+				s.output[it.ID] = !open
+			}
+		})
+		if open && it.Output != "" {
+			ui.Box(c).Height(6)
+			out := ui.Column(c).Radius(design.RadiusChip+4).Background(design.Inset).
+				Border(1, design.Line).Clip().Padding(10, 12)
+			out.Children(func() {
+				ui.Scroll(c).MaxHeight(260).Children(func() {
+					ui.Text(c, strings.TrimRight(it.Output, "\n")).Font(design.Mono).FontSize(11.2).
+						TextColor(design.Ink2).LineHeight(1.6).Selectable().NoWrap()
+				})
+			})
+		}
+	})
+}
+
+func (a *App) statusBadge(c *ui.Context, it *codex.Item) {
+	switch it.Status {
+	case "inProgress", "":
+		if !it.Complete {
+			ui.Spinner(c).FontSize(11).TextColor(design.Accent)
+			return
+		}
+		ui.Icon(c, kit.Check).FontSize(11.5).TextColor(design.Green)
+	case "completed":
+		if it.Duration > 0 {
+			ui.Text(c, humanDuration(it.Duration)).Font(design.Mono).FontSize(10.5).TextColor(design.Ink3)
+		}
+		ui.Icon(c, kit.Check).FontSize(11.5).TextColor(design.Green)
+	case "failed":
+		kit.StatusTag(c, "失败", "red")
+	case "declined":
+		kit.StatusTag(c, "已拒绝", "")
+	default:
+		kit.StatusTag(c, it.Status, "")
+	}
+}
+
+// changeRow shows a patch as a Tool Chip with +/− counts and a Diff Table.
+func (a *App) changeRow(c *ui.Context, s *Session, it *codex.Item) {
+	if len(it.Changes) == 0 {
+		return
+	}
+	open := s.output[it.ID]
+	adds, dels := 0, 0
+	for _, ch := range it.Changes {
+		adds += ch.Additions()
+		dels += ch.Deletions()
+	}
+	col := ui.Column(c).Gap(0).FillWidth()
+	col.Transition(ui.ElementTransition{
+		Animation: &design.EaseOutStrong,
+		Height:    true,
+		Enter:     &ui.Motion{Y: 6, Opacity: 0},
+		Exit:      &ui.Motion{},
+	})
+	col.Children(func() {
+		name := it.Changes[0].RelativePath(s.Info.CWD)
+		head := compactChip(c, kit.FileText, name, "", func() {
+			if adds > 0 {
+				ui.Textf(c, "+%d", adds).Font(design.Mono).FontSize(10.5).
+					FontWeight(500).TextColor(design.Green)
+			}
+			if dels > 0 {
+				ui.Textf(c, "-%d", dels).Font(design.Mono).FontSize(10.5).
+					FontWeight(500).TextColor(design.Red)
+			}
+			if len(it.Changes) > 1 {
+				kit.Meta(c, fmt.Sprintf("+%d", len(it.Changes)-1))
+			}
+			chev := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Faint)
+			if open {
+				chev.Rotate(90)
+			}
+		})
+		head = kit.Pressable(head, name, func() { s.output[it.ID] = !open })
+		if open {
+			ui.Box(c).Height(6)
+			out := ui.Column(c).Radius(design.RadiusChip+4).Background(design.Surface).
+				Border(1, design.Line).Clip().Padding(2, 0, 4, 0)
+			out = design.Shadow(out, 2)
+			out.Children(func() {
+				for _, ch := range it.Changes {
+					a.diffBody(c, ch.Diff)
+				}
+			})
+		}
+	})
+}
+
+// diffBody is the Diff Table's rows: pale green additions, pale red
+// removals, hairline separators and JetBrains Mono throughout.
+func (a *App) diffBody(c *ui.Context, diff string) {
+	lines := strings.Split(strings.TrimRight(diff, "\n"), "\n")
+	limit := len(lines)
+	truncated := false
+	if limit > 60 {
+		limit, truncated = 60, true
+	}
+	ui.Column(c).Children(func() {
+		for _, line := range lines[:limit] {
+			switch {
+			case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"),
+				strings.HasPrefix(line, "diff --git"), strings.HasPrefix(line, "index "):
+				continue
+			}
+			bg := ui.Transparent
+			color := design.Ink2
+			switch {
+			case strings.HasPrefix(line, "+"):
+				bg, color = design.GreenTint, design.GreenInk
+			case strings.HasPrefix(line, "-"):
+				bg, color = design.RedTint, design.RedInk
+			case strings.HasPrefix(line, "@@"):
+				color, bg = design.AccentInk, design.AccentTint
+			}
+			ui.Text(c, line).Font(design.Mono).FontSize(11).TextColor(color).
+				Background(bg).Padding(1, 11).NoWrap().Selectable()
+		}
+		if truncated {
+			ui.Textf(c, "还有 %d 行…", len(lines)-limit).FontSize(10.5).
+				TextColor(design.Ink3).Padding(4, 11)
+		}
+	})
+}
+
+// planRow is the Task Rows component: a card of checklist rows, each with a
+// state dot, the step, and a tinted state tag.
+func (a *App) planRow(c *ui.Context, s *Session, it *codex.Item) {
+	steps := it.Plan
+	if len(steps) == 0 {
+		steps = s.Plan
+	}
+	if len(steps) == 0 {
+		return
+	}
+	done := 0
+	for _, st := range steps {
+		if strings.EqualFold(st.Status, "completed") {
+			done++
+		}
+	}
+	card := ui.Column(c).Radius(design.RadiusCard).Background(design.Surface).
+		Border(1, design.Line).Clip()
+	card = design.Shadow(card, 1)
+	card.Transition(ui.ElementTransition{
+		Animation: &design.EaseOutStrong,
+		Enter:     &ui.Motion{Y: 8, Opacity: 0},
+		Exit:      &ui.Motion{},
+	})
+	card.Children(func() {
+		ui.Row(c).Height(34).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, kit.Layers).FontSize(12).TextColor(design.Ink3)
+			ui.Text(c, "计划").FontSize(12).FontWeight(600).TextColor(design.Ink).Grow(1)
+			ui.Textf(c, "%d/%d", done, len(steps)).Font(design.Mono).FontSize(10).
+				TextColor(design.Ink3)
+		})
+		for _, st := range steps {
+			status := strings.ToLower(st.Status)
+			tag, kind := "待办", ""
+			switch status {
+			case "completed":
+				tag, kind = "完成", "green"
+			case "inprogress":
+				tag, kind = "进行中", "blue"
+			}
+			kit.Hairline(c)
+			ui.Row(c).Height(32).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+				switch status {
+				case "completed":
+					ui.Icon(c, kit.Check).FontSize(12).TextColor(design.Green)
+				case "inprogress":
+					kit.StatusDot(c, design.Accent, true)
+				default:
+					ui.Box(c).Size(7, 7).Radius(999).Border(1, design.LineStrong)
+				}
+				ui.Text(c, st.Step).FontSize(12.2).TextColor(design.Ink).Grow(1).SingleLine().Ellipsis("…")
+				kit.StatusTag(c, tag, kind)
+			})
+		}
+	})
+}
+
+// toolRow is a one-line Tool Chip for web searches, MCP calls and the like.
+func (a *App) toolRow(c *ui.Context, s *Session, it *codex.Item) {
+	ic := kit.Globe
+	label := it.Title()
+	switch it.Kind {
+	case codex.KindMCPTool:
+		ic = kit.Wrench
+	case codex.KindWebSearch:
+		ic = kit.Search
+		label = "搜索 " + label
+	case codex.KindImageView:
+		ic = kit.Layers
+		label = "查看图片"
+	case codex.KindCompaction:
+		ic = kit.Archive
+	}
+	compactChip(c, ic, label, "", func() {
+		if it.Status != "" {
+			kit.StatusTag(c, it.Status, "")
+		}
+	})
+}
+
+func firstLineOf(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if i := strings.IndexByte(s, '\n'); i > 0 {
+		return strings.TrimSpace(s[:i])
+	}
+	if len(s) > 110 {
+		return s[:110] + "…"
+	}
+	return s
+}
+
+func humanDuration(d time.Duration) string {
+	switch {
+	case d < time.Second:
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	case d < time.Minute:
+		return trimZero(fmt.Sprintf("%.1fs", d.Seconds()))
+	default:
+		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+}

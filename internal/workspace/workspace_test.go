@@ -1,0 +1,237 @@
+package workspace
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestReadDir(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "b.txt"), "b")
+	mustWrite(t, filepath.Join(dir, "a.md"), "a")
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("got %d entries", len(entries))
+	}
+	if !entries[0].Dir || entries[0].Name != "sub" {
+		t.Fatalf("folders come first: %+v", entries[0])
+	}
+	if entries[1].Name != "a.md" {
+		t.Fatalf("then files by name: %+v", entries[1])
+	}
+}
+
+func TestSearchFindsLines(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "one.go"), "package one\nfunc hello() {}\n")
+	mustWrite(t, filepath.Join(dir, "two.md"), "# doc\nfunc hello again\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	res := Search(ctx, dir, "func hello", SearchOptions{}, 50)
+	if res.Err != "" {
+		t.Fatalf("search: %s", res.Err)
+	}
+	if len(res.Hits) != 2 || res.Files != 2 {
+		t.Fatalf("hits %d files %d: %+v", len(res.Hits), res.Files, res.Hits)
+	}
+	if res.Hits[0].Line != 2 {
+		t.Fatalf("line number %d", res.Hits[0].Line)
+	}
+	if !strings.Contains(res.Hits[0].Text, "func hello") {
+		t.Fatalf("text %q", res.Hits[0].Text)
+	}
+}
+
+func TestSearchFilters(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "one.go"), "package one\nHello there\n")
+	mustWrite(t, filepath.Join(dir, "two.md"), "hello again\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// Case-sensitive: only the lower-case line remains.
+	res := Search(ctx, dir, "hello", SearchOptions{CaseSensitive: true}, 50)
+	if len(res.Hits) != 1 || res.Hits[0].Path != "two.md" {
+		t.Fatalf("case: %+v", res.Hits)
+	}
+	// Include: only Go files.
+	res = Search(ctx, dir, "hello", SearchOptions{Include: "*.go"}, 50)
+	if len(res.Hits) != 1 || res.Hits[0].Path != "one.go" {
+		t.Fatalf("include: %+v", res.Hits)
+	}
+	// Regex, whole word.
+	res = Search(ctx, dir, "hel+o", SearchOptions{Regex: true, WholeWord: true}, 50)
+	if len(res.Hits) != 2 {
+		t.Fatalf("regex: %+v", res.Hits)
+	}
+}
+
+func TestGlobFilter(t *testing.T) {
+	f := compileFilter([]string{"src/**", "*.go"}, []string{"gen"})
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"src/util/io.go", true}, // ** reaches into folders
+		{"src/top.go", true},
+		{"src/readme.md", true}, // src/** keeps every file under src
+		{"main.go", true},       // *.go names a file wherever it sits
+		{"main.md", false},
+		{"gen/deep/x.go", false}, // gen excludes the folder it names
+	}
+	for _, c := range cases {
+		if got := f.match(c.path); got != c.want {
+			t.Errorf("match(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+	// "**/" also stands for no folder at all, so a file at the top of the
+	// tree is found.
+	deep := compileFilter([]string{"**/*.go"}, nil)
+	if !deep.match("main.go") || !deep.match("a/b/main.go") {
+		t.Errorf("**/*.go: %v %v", deep.match("main.go"), deep.match("a/b/main.go"))
+	}
+	if deep.match("main.md") {
+		t.Error("**/*.go matched a .md file")
+	}
+}
+
+func TestReplace(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "one.go"), "foo bar foo\n")
+	mustWrite(t, filepath.Join(dir, "two.md"), "FOO\n")
+
+	res := Replace(context.Background(), dir, "foo", "baz", SearchOptions{CaseSensitive: true})
+	if res.Err != "" || res.Count != 2 || res.Files != 1 {
+		t.Fatalf("replace: %+v", res)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "one.go"))
+	if string(data) != "baz bar baz\n" {
+		t.Fatalf("body %q", data)
+	}
+	// Regex keeps groups.
+	res = Replace(context.Background(), dir, "(b)az", "${1}anana", SearchOptions{Regex: true})
+	if res.Err != "" || res.Count != 2 {
+		t.Fatalf("regex replace: %+v", res)
+	}
+	data, _ = os.ReadFile(filepath.Join(dir, "one.go"))
+	if string(data) != "banana bar banana\n" {
+		t.Fatalf("body %q", data)
+	}
+	// An include with a folder in it means the same thing to a replace as
+	// it did to the search: "src/**" reaches into src/util, and leaves the
+	// file beside the folder alone.
+	sub := filepath.Join(dir, "src", "util")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(sub, "io.go"), "needle\n")
+	mustWrite(t, filepath.Join(dir, "top.md"), "needle\n")
+	res = Replace(context.Background(), dir, "needle", "pin", SearchOptions{Include: "src/**"})
+	if res.Err != "" || res.Count != 1 || res.Files != 1 {
+		t.Fatalf("filtered replace: %+v", res)
+	}
+	if data, _ := os.ReadFile(filepath.Join(sub, "io.go")); string(data) != "pin\n" {
+		t.Fatalf("inside src: %q", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "top.md")); string(data) != "needle\n" {
+		t.Fatalf("outside src: %q", data)
+	}
+}
+
+func TestStatusOfTempRepo(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "git", "init", "-q")
+	run(t, dir, "git", "symbolic-ref", "HEAD", "refs/heads/main")
+	mustWrite(t, filepath.Join(dir, "a.txt"), "one\n")
+	run(t, dir, "git", "add", "a.txt")
+	run(t, dir, "git", "-c", "user.email=t@t", "-c", "user.name=T", "commit", "-qm", "first")
+	mustWrite(t, filepath.Join(dir, "a.txt"), "one\ntwo\n")
+	mustWrite(t, filepath.Join(dir, "b.txt"), "new\n")
+	run(t, dir, "git", "add", "b.txt")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	st := ReadStatus(ctx, dir)
+	if !st.Repo {
+		t.Fatalf("not a repo: %+v", st)
+	}
+	if st.Branch != "main" {
+		t.Fatalf("branch %q", st.Branch)
+	}
+	if len(st.Staged) != 1 || st.Staged[0].Path != "b.txt" {
+		t.Fatalf("staged %+v", st.Staged)
+	}
+	if len(st.Changed) != 1 || st.Changed[0].Path != "a.txt" || st.Changed[0].Adds != 1 {
+		t.Fatalf("changed %+v", st.Changed)
+	}
+	diff, err := Diff(ctx, st, "a.txt", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diff, "+two") {
+		t.Fatalf("diff %q", diff)
+	}
+	if _, err := Commit(ctx, st, "second"); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	commits, err := Log(ctx, dir, 5)
+	if err != nil || len(commits) != 2 || commits[0].Subject != "second" {
+		t.Fatalf("log: %v %+v", err, commits)
+	}
+	patch, err := Show(ctx, dir, commits[0].Hash)
+	if err != nil || !strings.Contains(patch, "diff --git") {
+		t.Fatalf("show: %v %q", err, patch)
+	}
+	names, err := Branches(ctx, dir)
+	if err != nil || len(names) != 1 || names[0] != "main" {
+		t.Fatalf("branches: %v %+v", err, names)
+	}
+
+	// The two sides of a change: the index against the working tree, then
+	// HEAD against the index once it is staged.
+	mustWrite(t, filepath.Join(dir, "a.txt"), "one\ntwo\nthree\n")
+	old, nw, err := Sides(ctx, st, "a.txt", false, false)
+	if err != nil || old != "one\n" || nw != "one\ntwo\nthree\n" {
+		t.Fatalf("sides: %v %q %q", err, old, nw)
+	}
+	run(t, dir, "git", "add", "a.txt")
+	if old, nw, err = Sides(ctx, st, "a.txt", true, false); err != nil || old != "one\n" || nw != "one\ntwo\nthree\n" {
+		t.Fatalf("staged sides: %v %q %q", err, old, nw)
+	}
+	if old, nw, err = Sides(ctx, st, "c.txt", false, true); err != nil || old != "" || nw != "" {
+		t.Fatalf("untracked sides: %v %q %q", err, old, nw)
+	}
+	// A new binary file reads as a binary change, not as a page of
+	// replacement characters.
+	mustWrite(t, filepath.Join(dir, "blob.bin"), "\x89PNG\x00\x01binary")
+	untracked, err := Diff(ctx, st, "blob.bin", false, true)
+	if err != nil || !strings.Contains(untracked, "Binary files") {
+		t.Fatalf("untracked binary: %v %q", err, untracked)
+	}
+}
+
+func mustWrite(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func run(t *testing.T, dir string, name string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(name, append([]string{"-C", dir}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+}

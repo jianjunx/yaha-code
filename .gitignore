@@ -1,0 +1,11 @@
+node_modules/
+/dist/
+/build/
+/.mygo/
+mygo_windows_*.syso
+
+# macOS
+.DS_Store
+
+# 本地工作记录（会话记忆、临时笔记）
+/.workbuddy/
