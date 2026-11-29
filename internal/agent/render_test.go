@@ -154,6 +154,13 @@ func TestRenderScreens(t *testing.T) {
 	s.started = time.Now().Add(-8 * time.Second)
 	s.Usage = codex.TokenUsage{InputTokens: 17149, OutputTokens: 429, ContextWindow: 475_000}
 
+	// 最近 unfolded, with the archive showing.
+	a.recentOpen = true
+	a.recentArchived = true
+	write("recent.png", 1180, 820)
+	a.recentOpen = false
+	a.recentArchived = false
+
 	write("chat.png", 1180, 820)
 	write("chat-tall.png", 1180, 1500)
 	writeDark("chat-dark.png", 1180, 820)

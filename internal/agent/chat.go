@@ -33,7 +33,7 @@ func (a *App) chat(c *ui.Context) {
 				if len(s.Items) == 0 && s.Loading {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).FillWidth().Padding(0, 0, 40, 0).Children(func() {
 						ui.Spinner(c).FontSize(13).TextColor(design.Faint)
-						ui.Text(c, "正在载入会话…").FontSize(12).TextColor(design.Muted)
+						ui.Text(c, "正在载入任务…").FontSize(12).TextColor(design.Muted)
 					})
 				}
 			})
@@ -50,7 +50,7 @@ func (a *App) chat(c *ui.Context) {
 // the pane allows.
 func (a *App) contentWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	w -= 244 + a.sideWidth()
+	w -= a.sideW + a.sideWidth()
 	if w > 796 {
 		return 796
 	}
@@ -136,7 +136,7 @@ func (a *App) copyTranscript() {
 		a.setNotice("复制失败：" + err.Error())
 		return
 	}
-	a.setNotice("已复制会话")
+	a.setNotice("已复制对话")
 }
 
 func (a *App) clipboard(s string) error {

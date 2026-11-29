@@ -1,0 +1,171 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"my-codex/internal/codex"
+)
+
+// TestMain keeps the suite off the state file of the app the user runs.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "my-codex-test")
+	if err == nil {
+		_ = os.Setenv("MYCODEX_STATE", filepath.Join(dir, "state.json"))
+	}
+	code := m.Run()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+	os.Exit(code)
+}
+
+func TestProjectTabsFollowTheFolder(t *testing.T) {
+	a := New()
+	a.projectTabs = map[string]projectTabs{}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "x.go")
+	if err := os.WriteFile(file, []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := &Session{Info: codex.SessionInfo{ID: "a1", CWD: dir}}
+	away := &Session{Info: codex.SessionInfo{ID: "b1", CWD: t.TempDir()}}
+	a.sessions = map[string]*Session{"a1": home, "b1": away}
+	a.cwd = dir
+	a.tabs = []Tab{{Kind: TabThread, S: home}, {Kind: TabFile, Path: file, Wrap: true}}
+	a.tabIndex = 0
+
+	// Leaving puts the strip away under the folder it belonged to.
+	a.openProject(away.Info.CWD)
+	if len(a.tabs) != 0 || a.tabIndex != -1 {
+		t.Fatalf("a new project starts on its own page: %+v index=%d", a.tabs, a.tabIndex)
+	}
+	if saved, ok := a.projectTabs[dir]; !ok || len(saved.Tabs) != 2 || saved.Index != 0 {
+		t.Fatalf("the strip left behind: %+v", a.projectTabs)
+	}
+
+	// Opening a conversation elsewhere takes the window to its project and
+	// brings back that project's strip.
+	a.tabs = []Tab{{Kind: TabThread, S: away}}
+	a.tabIndex = 0
+	a.openProject(dir)
+	if len(a.tabs) != 2 || a.tabIndex != 0 || a.tabs[0].S != home {
+		t.Fatalf("back home: %+v index=%d", a.tabs, a.tabIndex)
+	}
+	if a.tabs[1].Path != file || !a.tabs[1].Wrap {
+		t.Fatalf("the file came back as it was: %+v", a.tabs[1])
+	}
+	if a.cwd != dir {
+		t.Fatalf("the window is in %s", a.cwd)
+	}
+}
+
+func TestGroupsPinAndRemove(t *testing.T) {
+	a := New()
+	a.pinned = map[string]bool{}
+	a.removed = map[string]bool{}
+	a.pinnedProjects = nil
+	a.sessions = map[string]*Session{}
+	a.order = nil
+	a.search = ""
+	a.onlyActive, a.onlyHere = false, false
+	now := time.Now()
+	for _, info := range []codex.SessionInfo{
+		{ID: "a1", CWD: "/proj/a", Name: "A one", UpdatedAt: now},
+		{ID: "b1", CWD: "/proj/b", Name: "B one", UpdatedAt: now.Add(-time.Hour)},
+		{ID: "a2", CWD: "/proj/a", Name: "A two", UpdatedAt: now.Add(-2 * time.Hour)},
+		{ID: "c1", CWD: "/proj/c", Name: "C one", UpdatedAt: now.Add(-3 * time.Hour)},
+	} {
+		a.ensureSession(info)
+		a.order = append(a.order, info.ID)
+	}
+
+	groups := a.groups()
+	if len(groups) != 3 || groups[0].path != "/proj/a" || groups[0].name != "a" {
+		t.Fatalf("projects by recency: %+v", groups)
+	}
+
+	// A pinned conversation rises to the top of its project.
+	a.pinned["a2"] = true
+	if g := a.groups(); g[0].items[0] != "a2" || g[0].items[1] != "a1" {
+		t.Fatalf("pinned thread first: %+v", g[0].items)
+	}
+
+	// A pinned project rises above the others, count intact.
+	a.pinnedProjects = []string{"/proj/c"}
+	g := a.groups()
+	if g[0].path != "/proj/c" || len(g[0].items) != 1 || g[1].path != "/proj/a" {
+		t.Fatalf("pinned project first: %+v", g)
+	}
+
+	// Removing a project takes only its group out.
+	a.removed["/proj/c"] = true
+	if g := a.groups(); len(g) != 2 {
+		t.Fatalf("a removed project is out: %+v", g)
+	}
+}
+
+func TestRecentThreadsAreNewestFirst(t *testing.T) {
+	a := New()
+	a.sessions = map[string]*Session{}
+	a.order = nil
+	now := time.Now()
+	for _, info := range []codex.SessionInfo{
+		{ID: "old", CWD: "/proj/a", Name: "Old", UpdatedAt: now.Add(-48 * time.Hour)},
+		{ID: "new", CWD: "/proj/b", Name: "New", UpdatedAt: now},
+		{ID: "mid", CWD: "/proj/a", Name: "Mid", UpdatedAt: now.Add(-2 * time.Hour)},
+	} {
+		a.ensureSession(info)
+		a.order = append(a.order, info.ID)
+	}
+	a.archived = []codex.SessionInfo{
+		{ID: "gone", CWD: "/proj/a", Name: "Gone", Archived: true, UpdatedAt: now.Add(-time.Hour)},
+	}
+	a.recentArchived = false
+
+	got := a.recentThreads(10)
+	if len(got) != 3 || got[0].ID != "new" || got[1].ID != "mid" || got[2].ID != "old" {
+		t.Fatalf("recent: %+v", got)
+	}
+	// The archive joins in only when asked for.
+	a.recentArchived = true
+	if got := a.recentThreads(10); len(got) != 4 || got[1].ID != "gone" {
+		t.Fatalf("recent with archive: %+v", got)
+	}
+	if got := a.recentThreads(2); len(got) != 2 {
+		t.Fatalf("limit: %+v", got)
+	}
+}
+
+func TestForgetThread(t *testing.T) {
+	a := New()
+	a.sessions = map[string]*Session{}
+	s := a.ensureSession(codex.SessionInfo{ID: "t1", CWD: "/proj/a", Name: "One"})
+	a.order = []string{"t1"}
+	a.pinned = map[string]bool{"t1": true}
+	a.tabs = []Tab{{Kind: TabThread, S: s}}
+	a.tabIndex = 0
+	a.current = s
+
+	a.forgetThread("t1")
+	if len(a.sessions) != 0 || len(a.order) != 0 || len(a.tabs) != 0 {
+		t.Fatalf("forgotten: %+v %+v %+v", a.sessions, a.order, a.tabs)
+	}
+	if a.pinned["t1"] || a.current != nil || a.page != PageHome {
+		t.Fatalf("pinned/current/page: %v %v %v", a.pinned["t1"], a.current, a.page)
+	}
+}
+
+func TestDividerWidthsClamp(t *testing.T) {
+	if got := clampf(100, 190, 420); got != 190 {
+		t.Fatalf("low: %v", got)
+	}
+	if got := clampf(900, 190, 420); got != 420 {
+		t.Fatalf("high: %v", got)
+	}
+	if got := clampf(300, 190, 420); got != 300 {
+		t.Fatalf("inside: %v", got)
+	}
+}

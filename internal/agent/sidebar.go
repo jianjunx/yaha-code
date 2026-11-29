@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,9 +15,12 @@ import (
 )
 
 func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
-	col := ui.Column(c).Width(244).FillHeight().Background(design.Surface).
-		BorderWidth(0, 1, 0, 0).BorderColor(design.Line).
-		Transition(ui.ElementTransition{Size: true, Animation: &design.EaseOutStrong})
+	col := ui.Column(c).Width(a.sideW).MinWidth(a.sideW).MaxWidth(a.sideW).Shrink(0).
+		FillHeight().Background(design.Surface)
+	if !a.resizing {
+		// Collapsing the sidebar glides; a drag follows the pointer.
+		col.Transition(ui.ElementTransition{Size: true, Animation: &design.EaseOutStrong})
+	}
 	col.DragWindow()
 	col.Children(func() {
 		// The window controls float above the sidebar; leave room for them.
@@ -25,7 +29,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 
 		// Sessions header.
 		ui.Row(c).Padding(10, 2, 6, 12).AlignItems(ui.Center).Children(func() {
-			kit.SectionLabel(c, "会话").Grow(1)
+			kit.SectionLabel(c, "项目").Grow(1)
 			if a.searching {
 				kit.IconButtonSized(c, kit.X, 20, 11, design.Muted, "关闭搜索", func() {
 					a.searching = false
@@ -33,7 +37,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 				})
 			} else {
 				a.filterButton(c)
-				kit.IconButtonSized(c, kit.Search, 20, 11.5, design.Ink3, "搜索会话  ⌘K", func() {
+				kit.IconButtonSized(c, kit.Search, 20, 11.5, design.Ink3, "搜索任务  ⌘K", func() {
 					a.searching = true
 				})
 				a.sideMoreMenu(c)
@@ -41,7 +45,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 		})
 
 		if a.searching {
-			field := ui.TextInput(c, &a.search).Placeholder("搜索会话…").FontSize(12).Height(26).
+			field := ui.TextInput(c, &a.search).Placeholder("搜索任务…").FontSize(12).Height(26).
 				PaddingX(8).Radius(design.RadiusControl).Background(design.Inset).
 				Border(1, design.Line)
 			field.Margin(0, 8, 8, 8).AutoFocus()
@@ -64,10 +68,10 @@ func (a *App) sideActions(c *ui.Context) {
 		hoverSurface(newBtn, design.Field, design.Hover2, design.Hover2)
 		newBtn.Children(func() {
 			ui.Icon(c, kit.Plus).FontSize(13.5).TextColor(design.Accent)
-			ui.Text(c, "新会话").FontSize(12.5).FontWeight(500).TextColor(design.Ink).Grow(1)
+			ui.Text(c, "新建任务").FontSize(12.5).FontWeight(500).TextColor(design.Ink).Grow(1)
 			kit.Key(c, "⌘N")
 		})
-		newBtn.Label("新会话")
+		newBtn.Label("新建任务")
 		newBtn.OnClick(a.newThread)
 		ui.Box(c).Height(8)
 	})
@@ -78,11 +82,11 @@ func (a *App) sideActions(c *ui.Context) {
 func (a *App) sideMoreMenu(c *ui.Context) {
 	btn := kit.IconButtonSized(c, kit.More, 20, 12, design.Ink3, "更多", nil)
 	btn.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("新会话").Shortcut(ui.Cmd, ui.KeyN).Chosen() {
+		if m.Item("新建任务").Shortcut(ui.Cmd, ui.KeyN).Chosen() {
 			a.newThread()
 		}
 		m.Separator()
-		if m.Item("切换工作目录…").Chosen() {
+		if m.Item("切换项目…").Chosen() {
 			a.pickFolder()
 		}
 		for _, dir := range a.recentDirs() {
@@ -148,14 +152,15 @@ type projectGroup struct {
 	items []string
 }
 
-// sessionList draws the sessions grouped by project, then the archived
-// threads. Rows are single lines: the list is a navigation index, not a
-// dashboard, so only the title earns space.
+// sessionList draws the projects, then 最近: the conversations of every
+// project, newest first, folded away until asked for. Rows are single
+// lines: the list is a navigation index, not a dashboard.
 func (a *App) sessionList(c *ui.Context) {
 	groups := a.groups()
 	for _, g := range groups {
 		group := g
 		folded := a.folded[group.path]
+		pinned := a.projectPinned(group.path)
 		head := ui.ButtonBase(c).Height(26).Padding(0, 6).Gap(6).Radius(design.RadiusChip).
 			FillWidth().Cursor(ui.CursorPointer).Key("group:" + group.path)
 		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
@@ -166,11 +171,15 @@ func (a *App) sessionList(c *ui.Context) {
 			}
 			ui.Text(c, group.name).FontSize(12).FontWeight(500).TextColor(design.Ink2).
 				SingleLine().Ellipsis("…").Grow(1)
+			if pinned {
+				ui.Icon(c, kit.Pin).FontSize(10.5).TextColor(design.Ink3)
+			}
 			ui.Text(c, fmt.Sprint(len(group.items))).Font(design.Mono).
 				FontSize(9.8).TextColor(design.Faint)
 		})
 		head.OnClick(func() { a.folded[group.path] = !folded })
 		head.Tooltip(group.path)
+		a.projectMenu(head, group, pinned)
 
 		ui.Column(c).Key("group-body:" + group.path).Gap(1).Children(func() {
 			if folded {
@@ -183,36 +192,106 @@ func (a *App) sessionList(c *ui.Context) {
 		})
 	}
 
-	if len(a.archived) > 0 {
-		row := ui.ButtonBase(c).Height(28).Padding(0, 6).Gap(6).Radius(design.RadiusChip).
-			FillWidth().Cursor(ui.CursorPointer)
-		hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
-		row.Children(func() {
-			ui.Icon(c, kit.Archive).FontSize(12.5).TextColor(design.Ink3)
-			ui.Text(c, "Done").FontSize(12.5).TextColor(design.Ink2).Grow(1)
-			ui.Text(c, fmt.Sprint(len(a.archived))).Font(design.Mono).FontSize(9.8).TextColor(design.Faint)
-			chev := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Ink3)
-			if a.showDone {
-				chev.Rotate(90)
-			}
-		})
-		row.OnClick(func() { a.showDone = !a.showDone })
-		if a.showDone {
-			for _, info := range a.archived {
-				a.archivedRow(c, info)
-			}
-		}
-	}
+	a.recentSection(c)
 
-	if len(groups) == 0 && len(a.archived) == 0 && a.conn == ConnReady {
-		msg := "还没有会话，从上方开始。"
+	if len(groups) == 0 && !a.recentOpen && a.conn == ConnReady {
+		msg := "还没有任务，从上方开始。"
 		if a.search != "" {
-			msg = "没有匹配的会话。"
+			msg = "没有匹配的任务。"
 		} else if a.onlyActive || a.onlyHere {
-			msg = "筛选之后没有会话。"
+			msg = "筛选之后没有任务。"
 		}
 		ui.Text(c, msg).FontSize(11.5).TextColor(design.Faint).Padding(6, 6)
 	}
+}
+
+// projectMenu is a project row's right-click menu: pin it, look at the
+// folder, archive its conversations, or take it out of the sidebar.
+func (a *App) projectMenu(head ui.Element, g projectGroup, pinned bool) {
+	head.PopoverMenu(func(m *ui.Menu) {
+		label := "置顶项目"
+		if pinned {
+			label = "取消置顶"
+		}
+		if m.Item(label).Chosen() {
+			if pinned {
+				a.unpinProject(g.path)
+			} else {
+				a.pinProject(g.path)
+			}
+			a.saveState()
+		}
+		if m.Item("在 Finder 中打开").Chosen() {
+			a.revealInFinder(g.path)
+		}
+		m.Separator()
+		if m.Item("归档聊天").Chosen() {
+			a.archiveProject(g)
+		}
+		if m.Item("移除项目").Danger().Chosen() {
+			a.removeProject(g.path)
+		}
+	})
+}
+
+// recentSection is 最近: the last conversations of every project, with the
+// archived ones behind the same row.
+func (a *App) recentSection(c *ui.Context) {
+	rows := a.recentThreads(10)
+	row := ui.ButtonBase(c).Height(28).Padding(0, 6).Gap(6).Radius(design.RadiusChip).
+		FillWidth().Cursor(ui.CursorPointer).Key("recent")
+	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
+	row.Children(func() {
+		ui.Icon(c, kit.Clock).FontSize(12.5).TextColor(design.Ink3)
+		ui.Text(c, "最近").FontSize(12.5).TextColor(design.Ink2).Grow(1)
+		ui.Text(c, fmt.Sprint(len(rows))).Font(design.Mono).FontSize(9.8).TextColor(design.Faint)
+		chev := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Ink3)
+		if a.recentOpen {
+			chev.Rotate(90)
+		}
+	})
+	row.Label("最近")
+	row.OnClick(func() {
+		a.recentOpen = !a.recentOpen
+		a.saveState()
+	})
+	row.PopoverMenu(func(m *ui.Menu) {
+		if m.Item("显示已归档任务").Checked(a.recentArchived).Chosen() {
+			a.recentArchived = !a.recentArchived
+			a.saveState()
+		}
+	})
+	if !a.recentOpen {
+		return
+	}
+	ui.Column(c).Gap(1).Children(func() {
+		if len(rows) == 0 {
+			ui.Text(c, "最近没有任务。").FontSize(11.2).TextColor(design.Faint).Padding(4, 20)
+			return
+		}
+		for _, info := range rows {
+			a.recentRow(c, info)
+		}
+		ui.Box(c).Height(8)
+	})
+}
+
+// recentRow is one line of 最近: the conversation, and the project it
+// belongs to at the right.
+func (a *App) recentRow(c *ui.Context, info codex.SessionInfo) {
+	b := ui.ButtonBase(c).Height(26).Radius(design.RadiusChip).FillWidth().
+		Padding(0, 6, 0, 20).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	b.Children(func() {
+		ui.Text(c, info.DisplayName()).FontSize(12.2).TextColor(design.Ink2).
+			SingleLine().Ellipsis("…").Grow(1)
+		if dir := filepath.Base(info.CWD); dir != "" && dir != "." {
+			ui.Text(c, dir).FontSize(9.6).TextColor(design.Faint).SingleLine()
+		}
+	})
+	b.Label(info.DisplayName())
+	b.OnClick(func() { a.openThread(info.ID) })
+	a.threadMenu(b, info.ID, info.DisplayName(), false, info.Archived)
 }
 
 func (a *App) groups() []projectGroup {
@@ -237,6 +316,9 @@ func (a *App) groups() []projectGroup {
 		if path == "" {
 			path, name = "~", "Codex"
 		}
+		if a.removed[path] {
+			continue
+		}
 		i, ok := idx[path]
 		if !ok {
 			i = len(groups)
@@ -244,6 +326,32 @@ func (a *App) groups() []projectGroup {
 			groups = append(groups, projectGroup{path: path, name: name})
 		}
 		groups[i].items = append(groups[i].items, id)
+	}
+	// Pinned conversations sit at the top of their project.
+	for i := range groups {
+		items := groups[i].items
+		sort.SliceStable(items, func(x, y int) bool {
+			return a.pinned[items[x]] && !a.pinned[items[y]]
+		})
+	}
+	// Pinned projects come first, in the order they were pinned.
+	if len(a.pinnedProjects) > 0 {
+		ordered := make([]projectGroup, 0, len(groups))
+		taken := make([]bool, len(groups))
+		for _, p := range a.pinnedProjects {
+			for i, g := range groups {
+				if !taken[i] && g.path == p {
+					ordered = append(ordered, g)
+					taken[i] = true
+				}
+			}
+		}
+		for i, g := range groups {
+			if !taken[i] {
+				ordered = append(ordered, g)
+			}
+		}
+		groups = ordered
 	}
 	return groups
 }
@@ -283,6 +391,9 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		}
 		ui.Text(c, s.Info.DisplayName()).FontSize(12.4).FontWeight(weight).TextColor(color).
 			SingleLine().Ellipsis("…").Grow(1)
+		if a.pinned[id] {
+			ui.Icon(c, kit.Pin).FontSize(9.5).TextColor(design.Faint)
+		}
 		if rel := relativeTime(s.Info.UpdatedAt); rel != "" {
 			ui.Text(c, rel).FontSize(9.8).TextColor(design.Faint).SingleLine()
 		}
@@ -292,34 +403,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 	if s.Active {
 		b.Tooltip("正在运行")
 	}
-	a.sessionMenu(c, b, s)
-}
-
-// sessionMenu gives a row the actions the server supports: rename, archive,
-// copy the id, and stop a running turn.
-func (a *App) sessionMenu(c *ui.Context, row ui.Element, s *Session) {
-	id := s.Info.ID
-	row.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("重命名").Chosen() {
-			a.renaming = id
-			a.renameDraft = s.Info.DisplayName()
-		}
-		if m.Item("复制会话 ID").Chosen() {
-			if err := a.clipboard(id); err != nil {
-				a.setNotice("复制失败：" + err.Error())
-			} else {
-				a.setNotice("已复制会话 ID")
-			}
-		}
-		if s.Active && m.Item("中断这一轮").Chosen() {
-			a.current = s
-			a.interrupt()
-		}
-		m.Separator()
-		if m.Item("归档").Chosen() {
-			a.archiveThread(id, true)
-		}
-	})
+	a.threadMenu(b, s.Info.ID, s.Info.DisplayName(), s.Active, false)
 }
 
 // renameRow is the inline field a row becomes while it is being renamed.
@@ -342,16 +426,6 @@ func (a *App) renameRow(c *ui.Context, id string, indent float32) {
 			return false
 		})
 	})
-}
-
-func (a *App) archivedRow(c *ui.Context, info codex.SessionInfo) {
-	b := ui.ButtonBase(c).Height(26).Radius(design.RadiusChip).FillWidth().
-		Padding(0, 7, 0, 34).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
-	b.Children(func() {
-		ui.Text(c, info.DisplayName()).FontSize(12.2).TextColor(design.Muted).SingleLine().Grow(1)
-	})
-	b.OnClick(func() { a.openThread(info.ID) })
 }
 
 func (a *App) sidebarFooter(c *ui.Context) {

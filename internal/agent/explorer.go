@@ -403,7 +403,7 @@ func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 				a.showHidden = !a.showHidden
 			}
 			m.Separator()
-			if m.Item("切换工作目录…").Chosen() {
+			if m.Item("切换项目…").Chosen() {
 				a.pickFolder()
 			}
 		}

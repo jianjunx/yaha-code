@@ -199,7 +199,7 @@ func (a *App) termScreen(c *ui.Context) {
 	// Tell the shell how wide the panel is, so it wraps as it should.
 	if a.term != nil {
 		w, _ := c.Size()
-		cols := int((w - 244 - a.sideWidth() - 28) / 7.0)
+		cols := int((w - a.sideW - a.sideWidth() - 28) / 7.0)
 		rows := int((a.termHeight - 78) / 15)
 		a.term.Resize(cols, rows)
 	}

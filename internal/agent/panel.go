@@ -17,17 +17,15 @@ const (
 	PanelGit
 )
 
-// The right strip's metrics: a rail of views and the panel beside it.
-const (
-	railWidth  float32 = 42
-	panelWidth float32 = 306
-)
+// railWidth is the strip of views at the window's edge; the panel beside
+// it is as wide as the divider was last left.
+const railWidth float32 = 42
 
 // sideWidth is the room the strip takes from the page.
 func (a *App) sideWidth() float32 {
 	w := railWidth
 	if a.panel != PanelNone {
-		w += panelWidth
+		w += a.panelW
 	}
 	return w
 }
@@ -144,14 +142,16 @@ func (a *App) railAction(c *ui.Context, ic *ui.SVG, tip string, on bool, fn func
 // panelCard is the tool beside the rail: the same surface as the rail, with
 // no card around it, so the two read as one flat column.
 func (a *App) panelCard(c *ui.Context) {
-	card := ui.Column(c).Width(panelWidth).MinWidth(panelWidth).MaxWidth(panelWidth).Shrink(0).FillHeight().
+	card := ui.Column(c).Width(a.panelW).MinWidth(a.panelW).MaxWidth(a.panelW).Shrink(0).FillHeight().
 		Background(design.Surface)
-	card.Transition(ui.ElementTransition{
-		Animation: &design.EaseOutStrong,
-		Size:      true,
-		Enter:     &ui.Motion{X: 10, Opacity: 0, Scale: .98},
-		Exit:      &ui.Motion{X: 8, Opacity: 0},
-	})
+	if !a.resizing {
+		card.Transition(ui.ElementTransition{
+			Animation: &design.EaseOutStrong,
+			Size:      true,
+			Enter:     &ui.Motion{X: 10, Opacity: 0, Scale: .98},
+			Exit:      &ui.Motion{X: 8, Opacity: 0},
+		})
+	}
 	card.Children(func() {
 		a.panelHeader(c)
 		switch a.panel {
@@ -198,7 +198,7 @@ func (a *App) panelHeader(c *ui.Context) {
 					a.collapseAll()
 				}
 				m.Separator()
-				if m.Item("切换工作目录…").Chosen() {
+				if m.Item("切换项目…").Chosen() {
 					a.pickFolder()
 				}
 			case PanelSearch:
@@ -239,11 +239,9 @@ func (a *App) syncPanel() {
 	}
 }
 
-// workdir is the folder the page belongs to: the open thread's, else the
-// window's.
+// workdir is the folder the page belongs to: the project the window is
+// in. Conversations from another folder move the window there when they
+// are opened, so everything on screen always belongs to one project.
 func (a *App) workdir() string {
-	if a.current != nil && a.current.Info.CWD != "" {
-		return a.current.Info.CWD
-	}
 	return a.cwd
 }

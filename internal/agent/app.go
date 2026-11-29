@@ -96,7 +96,6 @@ type App struct {
 	current  *Session
 
 	archived []codex.SessionInfo
-	showDone bool
 	models   []codex.Model
 	account  codex.Account
 	signedIn bool
@@ -142,6 +141,22 @@ type App struct {
 	// the page; tabIndex is the one on screen, or -1 for a page.
 	tabs     []Tab
 	tabIndex int
+	// projectTabs are the strips of the projects that are not on screen,
+	// so each folder keeps its own tabs.
+	projectTabs map[string]projectTabs
+	// pinned threads and projects rise to the top of their list; a removed
+	// project stays out of the sidebar. All three survive a launch.
+	pinned         map[string]bool
+	pinnedProjects []string
+	removed        map[string]bool
+	// recentOpen unfolds 最近; recentArchived shows its archive too.
+	recentOpen     bool
+	recentArchived bool
+	// sideW and panelW are the widths the two dividers were left at.
+	sideW      float32
+	panelW     float32
+	resizing   bool
+	widthDirty bool
 	// drop is a tab drag let go, applied before the next frame builds the
 	// strip: moving a tab while the loop that draws it runs would draw one
 	// twice and leave another out.
@@ -247,6 +262,11 @@ func New() *App {
 		findFolded:     map[string]bool{},
 		tabIndex:       -1,
 		termHeight:     250,
+		projectTabs:    map[string]projectTabs{},
+		pinned:         map[string]bool{},
+		removed:        map[string]bool{},
+		sideW:          244,
+		panelW:         306,
 	}
 	st := loadState()
 	if st.Workspace != "" {
@@ -260,6 +280,25 @@ func New() *App {
 	app.lastThread = st.LastThread
 	app.collapsed = !st.SidebarOpen
 	app.themeMode = normalizeTheme(st.Theme)
+	app.projectTabs = st.Projects
+	if app.projectTabs == nil {
+		app.projectTabs = map[string]projectTabs{}
+	}
+	for _, id := range st.PinnedThreads {
+		app.pinned[id] = true
+	}
+	app.pinnedProjects = st.PinnedProjects
+	for _, p := range st.RemovedProjects {
+		app.removed[p] = true
+	}
+	app.recentOpen = st.RecentOpen
+	app.recentArchived = st.RecentArchived
+	if st.SidebarWidth >= 190 && st.SidebarWidth <= 420 {
+		app.sideW = st.SidebarWidth
+	}
+	if st.PanelWidth >= 240 && st.PanelWidth <= 560 {
+		app.panelW = st.PanelWidth
+	}
 	if v := os.Getenv("MYCODEX_THEME"); v != "" {
 		app.themeMode = normalizeTheme(v)
 	}
@@ -425,7 +464,11 @@ func (a *App) connect() {
 				a.order = append(a.order, s.ID)
 			}
 			a.archived = archived
-			if a.startupPrompt == "" {
+			// The project comes back with the strip it was left with; only a
+			// project that never had one falls back to the last conversation.
+			_, hadTabs := a.projectTabs[projectKey(a.cwd)]
+			a.restoreTabs(projectKey(a.cwd))
+			if a.startupPrompt == "" && !hadTabs {
 				if id := a.lastThread; id != "" {
 					if _, ok := a.sessions[id]; ok {
 						a.openThread(id)
@@ -556,6 +599,9 @@ func (a *App) visit(id string) {
 		return
 	}
 	if s := a.sessions[id]; s != nil {
+		if cwd := s.Info.CWD; cwd != "" && projectKey(cwd) != projectKey(a.cwd) {
+			a.openProject(cwd)
+		}
 		a.current = s
 		a.lastThread = id
 		a.page = PageChat
@@ -579,6 +625,11 @@ func (a *App) openThread(id string) {
 	}
 	if s == nil {
 		return
+	}
+	// A conversation belongs to a project: opening one from another folder
+	// takes the window there, strip and panels and all.
+	if cwd := s.Info.CWD; cwd != "" && projectKey(cwd) != projectKey(a.cwd) {
+		a.openProject(cwd)
 	}
 	a.current = s
 	a.lastThread = id
@@ -645,8 +696,9 @@ func (a *App) pickFolder() {
 	}()
 }
 
-// switchWorkspace moves the window to another folder: the next message
-// starts a thread there, and the tree, Git and terminal follow.
+// switchWorkspace moves the window to another project: the tree, Git,
+// search, the terminal and the strip all follow, and the project left
+// behind keeps its tabs for when it comes back.
 func (a *App) switchWorkspace(path string) {
 	if path == "" {
 		return
@@ -657,15 +709,12 @@ func (a *App) switchWorkspace(path string) {
 		return
 	}
 	path = filepath.Clean(path)
-	if path == a.cwd && a.current == nil {
+	if projectKey(path) == projectKey(a.cwd) {
+		a.newThread()
 		return
 	}
-	a.cwd = path
-	a.cwdChosen = true
-	a.saveState()
-	a.newThread()
-	a.setNotice("工作目录：" + filepath.Base(path))
-	a.syncWorkspace()
+	a.openProject(path)
+	a.setNotice("项目：" + filepath.Base(path))
 }
 
 // syncWorkspace drops what belonged to the last folder when the page moves
@@ -876,9 +925,11 @@ func (a *App) upsert(s *Session, it *codex.Item) {
 	s.Items = append(s.Items, it)
 }
 
-func (a *App) interrupt() {
-	s := a.current
-	if s == nil || !s.Active || s.Info.ID == "" {
+func (a *App) interrupt() { a.interruptTurn(a.current) }
+
+// interruptTurn stops the turn a conversation has in flight.
+func (a *App) interruptTurn(s *Session) {
+	if s == nil || !s.Active || s.Info.ID == "" || a.cli == nil {
 		return
 	}
 	go func() {
@@ -905,16 +956,16 @@ func (a *App) archiveThread(id string, archived bool) {
 			}
 			if archived {
 				a.markArchived(id)
-				a.setNotice("已移到 Done")
+				a.setNotice("已归档")
 				return
 			}
 			a.markUnarchived(id)
-			a.setNotice("已从 Done 移回")
+			a.setNotice("已从归档移回")
 		})
 	}()
 }
 
-// markArchived moves a thread to the Done group in the sidebar.
+// markArchived puts a thread away, where 最近 keeps it.
 func (a *App) markArchived(id string) {
 	s := a.sessions[id]
 	if s == nil {
@@ -1498,6 +1549,58 @@ func (a *App) view(c *ui.Context) {
 			}
 		})
 		a.sidePanels(c, bar)
+		// The two dividers sit over the seams, last so they take the
+		// pointer the panes would.
+		a.dividers(c, bar)
 	})
 	a.overlays(c)
+}
+
+// dividers are the handles that size the sidebar and the tool panel. They
+// take no room: a 6 DIP band over the seam, and a 1 DIP accent line only
+// under the pointer, so the flat column keeps its flat look.
+func (a *App) dividers(c *ui.Context, bar ui.TitleBar) {
+	if !a.collapsed {
+		h := ui.Box(c).Absolute().Top(barHeight(bar)).Bottom(0).
+			Left(a.sideW - 3).Width(6).Cursor(ui.CursorResizeEW)
+		a.dragWidth(h, &a.sideW, 1, 190, 420)
+	}
+	if a.panel != PanelNone {
+		h := ui.Box(c).Absolute().Top(barHeight(bar)).Bottom(0).
+			Right(a.sideWidth() - 3).Width(6).Cursor(ui.CursorResizeEW)
+		// The panel grows as the pointer goes left.
+		a.dragWidth(h, &a.panelW, -1, 240, 560)
+	}
+}
+
+// dragWidth lets a handle move one width, sign saying which way grows it.
+// The state is written once the pointer lets go.
+func (a *App) dragWidth(h ui.Element, value *float32, sign, lo, hi float32) {
+	dx, _, held := h.Dragged()
+	was := a.resizing
+	a.resizing = held
+	if held {
+		*value = clampf(*value+sign*dx, lo, hi)
+		a.widthDirty = true
+	} else if was && a.widthDirty {
+		a.widthDirty = false
+		a.saveState()
+	}
+	h.Draw(func(p *ui.Painter, r ui.Rect) {
+		if held || h.Hovered() {
+			p.Fill(ui.Rect{X: r.X + r.W/2 - 0.5, Y: r.Y + 10, W: 1, H: maxf(r.H-20, 0)},
+				design.Accent, 0)
+		}
+	})
+}
+
+// clampf keeps v between lo and hi.
+func clampf(v, lo, hi float32) float32 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }

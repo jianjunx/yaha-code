@@ -31,7 +31,7 @@ func (a *App) home(c *ui.Context) {
 			ui.Box(c).Height(13)
 			ui.Text(c, "Let's cook, "+a.greetingName()).FontSize(35).FontWeight(600).
 				TextColor(design.Ink).TextAlign(ui.Center).LetterSpacing(-1.1)
-			ui.Text(c, "一个目录，一个会话，剩下的交给 Codex。").
+			ui.Text(c, "一个项目，一个任务，剩下的交给 Codex。").
 				FontSize(12.8).TextColor(design.Muted).TextAlign(ui.Center).Margin(9, 0, 0, 0)
 			ui.Box(c).Height(28)
 			ui.Column(c).Width(a.homeWidth(c)).Children(func() {
@@ -55,7 +55,7 @@ func (a *App) homeHints(c *ui.Context) {
 		})
 	}
 	ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-		hint("⌘K", "搜索会话")
+		hint("⌘K", "搜索任务")
 		hint("@", "引用文件")
 		hint("/", "命令")
 	})
@@ -103,7 +103,7 @@ func (a *App) suggestions(c *ui.Context) {
 // homeWidth is the composer's width: the reference's 720 DIPs, or what fits.
 func (a *App) homeWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	w -= 244 + a.sideWidth() + 96
+	w -= a.sideW + a.sideWidth() + 96
 	if w > 724 {
 		return 724
 	}
@@ -216,8 +216,8 @@ func (a *App) contextStrip(c *ui.Context) {
 			ui.Text(c, a.projectName()).FontSize(11.5).FontWeight(500).TextColor(design.Ink).SingleLine()
 			ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Ink3)
 		})
-		folder.Label("切换工作目录")
-		folder.Tooltip("工作目录 " + a.workdir())
+		folder.Label("切换项目")
+		folder.Tooltip("项目文件夹 " + a.workdir())
 		a.workspaceMenu(folder)
 
 		ui.Spacer(c).Grow(1)

@@ -380,6 +380,12 @@ func (c *Client) ArchiveThread(ctx context.Context, threadID string, archived bo
 	return c.Call(ctx, method, map[string]any{"threadId": threadID}, nil)
 }
 
+// DeleteThread removes a thread and everything stored for it. Unlike
+// archiving, this cannot be undone.
+func (c *Client) DeleteThread(ctx context.Context, threadID string) error {
+	return c.Call(ctx, "thread/delete", map[string]any{"threadId": threadID}, nil)
+}
+
 // Model describes one entry of the model picker.
 type Model struct {
 	ID            string `json:"id"`

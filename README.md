@@ -37,12 +37,12 @@ agent，而是把本机的 `codex app-server` 当作引擎，通过 stdio 上的
 | Tool Chips | `compactChip` — 贴合内容的命令/改动/调用芯片，尾部等宽耗时与状态 |
 | Thinking | `a.thinkingRow` — 一行折叠轨迹，展开为左侧缩进线的正文 |
 | Task Rows | `a.planRow` — 计划卡：34 头部 + 32 行 + 状态标签 |
-| Tab Strip | `a.tabBar` — 窗口栏就是标签栏（红绿灯 + 标签 + 右端动作），会话/文件/diff/提交共用一条 |
+| Tab Strip | `a.tabBar` — 窗口栏就是标签栏（红绿灯 + 标签 + 右端动作），任务/文件/diff/提交共用一条 |
 | File Viewer | `a.fileView` — MyGo 的 `ui/editor`（只读、语法高亮、行号、折叠），我们的配色与折行开关 |
 | Diff Viewer | `a.diffTab` / `a.commitTab` — MyGo 的 `ui/editor.DiffView`，整篇文件对比 + 我们的折叠条 |
 | Approval Card | `a.approvalCard` — 图标底板 + 标题、命令块、pill 决策按钮 |
 | Search | `a.findBody` — 分组结果、等宽行号、分组头底色 |
-| Sidebar Nav | `a.sidebar` — 实心新会话按钮 + 单行会话索引、150ms 悬停，工作目录进「…」，设置与外观进底栏齿轮 |
+| Sidebar Nav | `a.sidebar` — 实心「新建任务」+ 项目分组 + 「最近」、150ms 悬停，项目菜单走右键 |
 | File Tree | `a.explorerBody` — 27 行高、11 缩进、连续缩进线、Material 彩色图标、行内改名 |
 | Recommendation Card | `a.suggestions` — 首页三张建议卡，悬停才出现箭头 |
 | Context Cards | `a.contextStrip` / `kit.StatusTag` — 来源与状态标签 |
@@ -61,12 +61,19 @@ Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机
 
 ## 它现在能做什么
 
-**会话**
+**项目与任务**
 
-- 侧栏按仓库分组列出真实的历史会话（`thread/list`），归档的会话收在 Done 里，可展开
-- 点开任意会话即 `thread/resume` 恢复上下文，历史轮次从 `thread/turns/list` 读回
-- 右键行可以重命名（`thread/name/set`）、归档（`thread/archive`）、复制会话 ID、中断运行中的一轮
-- 顶部的前进／后退按钮走真实的浏览历史
+![侧栏：项目分组，最近展开](docs/recent.png)
+
+- 侧栏按文件夹列出项目，每个项目下面是它的任务（`thread/list`）；置顶的项目、置顶的任务都排在最前
+- 项目是切换单位：点开一个任务就进它的项目，标签栏、文件树、Git、搜索、终端一起跟过去；
+  每个项目记住自己打开过哪些标签、当前停在哪一个，切回来原样恢复（写进 `state.json`，重启也在）
+- 点开任务即 `thread/resume` 恢复上下文，历史轮次从 `thread/turns/list` 读回
+- 任务右键：置顶、重命名（`thread/name/set`）、复制任务 ID、中断、归档（`thread/archive`）、
+  永久删除（`thread/delete`，会先确认）
+- 项目右键：置顶项目、在 Finder 中打开、归档聊天、移除项目——移除只是从侧栏拿掉，聊天还在「最近」里
+- 「最近」收着所有项目最新的对话，默认折叠；右键它可以连已归档的任务一起列出来
+- `⌘[` / `⌘]` 走真实的浏览历史（跨项目也会跟过去）
 
 **对话**
 
@@ -104,12 +111,14 @@ Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机
 ![文件和会话并排在标签栏里](docs/panel-file.png)
 
 中间一栏原来那条 44 高的顶栏撤掉了，标题栏换成一排标签，红绿灯、拖拽区、标签都在同一层。
-没有地址栏，也没有文件夹面包屑——当前仓库名就在资源管理器根行上。会话、文件、改动 diff、
+没有地址栏，也没有文件夹面包屑——当前仓库名就在资源管理器根行上。任务、文件、改动 diff、
 单次提交都开在同一排标签里：点开一个文件是多开一页，对话还在原来的标签里，来回切不丢上下文。
-左端的 `+` 开新会话，右端只剩运行中的轮次或 token 用量；窗口最右上角是一颗展开 / 收起
-右侧面板的按钮。`⌘[` / `⌘]` 前后翻标签，翻到头就停在那儿。
+左端是 `+`，右端留给窗口的拖拽区——运行状态和 token 数不再占位置；窗口最右上角是一颗
+展开 / 收起右侧面板的按钮。`⌘[` / `⌘]` 前后翻标签，翻到头就停在那儿。
 
-- 标签 28 高，激活的那一格是白纸 + 发丝线 + 一级阴影，图标用强调色；运行中的会话标签
+标签是**按项目隔离**的：切到另一个项目就是另一排标签，切回来还是原来那排，停在原来那一页。
+
+- 标签 28 高，激活的那一格是白纸 + 发丝线 + 一级阴影，图标用强调色；运行中的任务标签
   显示脉冲点而不是图标
 - 单击文件打开的是**斜体标题的临时标签**：同一时刻只有一个，再点别的文件就把它换掉；双击才真正
   驻留，右键也有「固定标签」。浏览文件不会攒出一排标签
@@ -127,6 +136,9 @@ Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机
 **右侧栏：资源管理器 / 搜索 / 源代码管理**
 
 ![资源管理器：文件树与 Git 状态](docs/panel-files.png)
+
+左栏与右栏的接缝上各有一条 6 DIP 宽的拖拽带：悬停时出现一条 1 DIP 的强调色竖线，按住拖动就能
+改变侧栏或面板的宽度，松手时记进 `state.json`（侧栏 190–420，面板 240–560）。
 
 - **资源管理器**：按真实目录懒加载文件树，行高 27、每层缩进 11，缩进线连通到上一层；
   图标是 Material Icon Theme 那一套（`.gitignore`、`go.mod`、`Dockerfile` 各有自己的图标，
@@ -212,7 +224,8 @@ internal/design           两套调色板、圆角、动效时长、MyGo 主题
 internal/kit              按钮、chip、卡片、图标等原语，Beautiful UI 的味道都在这里
 internal/kit/treeicons    Material Icon Theme（MIT）里裁出来的一套文件/文件夹图标
 internal/agent            窗口：状态、事件、侧栏、对话、输入框、审批卡片
-internal/agent/tabs.go    标签栏：会话/文件/diff/提交共用一条，开关与切换
+internal/agent/tabs.go    标签栏：任务/文件/diff/提交共用一条，开关与切换、拖拽
+internal/agent/projects.go 项目：每个项目的标签、置顶、最近、项目菜单
 internal/agent/fileview.go 文件视图：行号、折行、图片、Markdown 预览、提交 patch
 internal/agent/panel.go   右侧栏的外壳：纯平一列、展开/收起、34 高的面板头与「…」菜单
 internal/agent/explorer.go 文件树：懒加载、行内新建/重命名、剪切复制粘贴、右键菜单、Git 装饰
@@ -231,8 +244,8 @@ internal/workspace        目录、搜索、Git 的只读封装，不依赖 UI
 
 | 键 | 作用 |
 |---|---|
-| `⌘N` | 新会话 |
-| `⌘K` | 搜索会话 |
+| `⌘N` | 新建任务 |
+| `⌘K` | 搜索任务 |
 | `⌘B` | 资源管理器 |
 | `⇧⌘F` | 仓库搜索 |
 | `⌘J` | 终端 |
@@ -249,6 +262,7 @@ internal/workspace        目录、搜索、Git 的只读封装，不依赖 UI
   组织答案），这几处都用真实 CLI 的集成测试钉住了
 - 终端没有假装自己是 xterm：它只实现行内需要的 VT 子集（颜色、回车覆盖、擦除），
   所以 `vim`、`htop` 这类直接寻址屏幕的程序不保证能画；普通命令、`go test`、`git` 都正常
-- 右侧栏的工作目录跟着会话走：打开哪个会话，资源管理器就显示那个仓库
+- 项目就是文件夹：打开别的项目里的任务会把整个窗口搬过去，所以资源管理器、Git、搜索、终端
+  永远和标签栏在同一个项目里；每个项目的标签单独存，切回来接着看
 - 外观切换不动组件代码：`design.SetMode` 在 `view()` 最前面换 token，markdown 主题按模式重建，
   窗口底色与 AppKit 外观同步，系统换肤时也会跟着重画

@@ -1,0 +1,347 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"my-codex/internal/codex"
+	"my-codex/internal/workspace"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// A project is a folder. The window belongs to one at a time, and each one
+// keeps its own strip of tabs, so coming back to a project brings back the
+// files and conversations that were open there — and leaving it puts the
+// tree, Git, search and the terminal on the project being entered.
+
+// projectKey is how a folder is named in the state file.
+func projectKey(path string) string {
+	if path == "" {
+		return "~"
+	}
+	return filepath.Clean(path)
+}
+
+// tabState is one tab as state.json keeps it: enough to open it again.
+type tabState struct {
+	Kind    string `json:"kind"` // thread | file
+	ID      string `json:"id,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Wrap    bool   `json:"wrap,omitempty"`
+	Preview bool   `json:"preview,omitempty"`
+}
+
+// projectTabs is the strip a project left behind, and the tab that was on
+// screen in it; -1 means the project was left on a page.
+type projectTabs struct {
+	Tabs  []tabState `json:"tabs"`
+	Index int        `json:"index"`
+}
+
+// stashTabs puts the strip on screen away under its project.
+func (a *App) stashTabs() {
+	a.projectTabs[projectKey(a.cwd)] = projectTabs{Tabs: a.snapshotTabs(), Index: a.tabIndex}
+}
+
+// snapshotTabs turns the live strip into what state.json keeps. Diffs and
+// commits stay out: they are views of a moment, not places to return to,
+// and a temporary file tab is the next click's, not the next launch's.
+func (a *App) snapshotTabs() []tabState {
+	var out []tabState
+	for _, t := range a.tabs {
+		switch t.Kind {
+		case TabThread:
+			if t.S != nil && t.S.Info.ID != "" {
+				out = append(out, tabState{Kind: "thread", ID: t.S.Info.ID})
+			}
+		case TabFile:
+			out = append(out, tabState{Kind: "file", Path: t.Path, Line: t.Line,
+				Wrap: t.Wrap, Preview: t.Preview})
+		}
+	}
+	return out
+}
+
+// restoreTabs builds the live strip from what a project left behind.
+func (a *App) restoreTabs(key string) {
+	a.tabs = nil
+	a.tabIndex = -1
+	a.current = nil
+	a.lastThread = ""
+	a.page = PageHome
+	if saved, ok := a.projectTabs[key]; ok {
+		for _, ts := range saved.Tabs {
+			switch ts.Kind {
+			case "thread":
+				if s := a.sessions[ts.ID]; s != nil {
+					a.tabs = append(a.tabs, Tab{Kind: TabThread, S: s})
+				}
+			case "file":
+				// A file that has gone since would only open on an error.
+				if info, err := os.Stat(ts.Path); err != nil || info.IsDir() {
+					continue
+				}
+				a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: ts.Path, Line: ts.Line,
+					Wrap: ts.Wrap, Preview: ts.Preview, Loading: true})
+			}
+		}
+		if saved.Index >= 0 && saved.Index < len(a.tabs) {
+			a.tabIndex = saved.Index
+		}
+	}
+	if a.tabIndex >= 0 {
+		a.activateTab(a.tabIndex)
+	}
+}
+
+// openProject moves the window to another folder, bringing back that
+// project's strip and leaving the one on screen in its place.
+func (a *App) openProject(path string) {
+	path = projectKey(path)
+	if path == projectKey(a.cwd) {
+		return
+	}
+	a.stashTabs()
+	a.cwd = path
+	a.cwdChosen = true
+	a.saveState()
+	a.restoreTabs(path)
+	a.syncWorkspace()
+	// Findings belong to the folder that was searched.
+	a.findRes = workspace.Result{}
+	if a.panel == PanelSearch && a.findQuery != "" {
+		a.runFind()
+	}
+}
+
+// togglePin lifts a conversation to the top of its project, or lets it fall
+// back into the list.
+func (a *App) togglePin(id string) {
+	if a.pinned[id] {
+		delete(a.pinned, id)
+		a.setNotice("已取消置顶")
+	} else {
+		a.pinned[id] = true
+		a.setNotice("已置顶")
+	}
+	a.saveState()
+}
+
+// pinProject keeps a project at the top of the sidebar, in the order the
+// pins were made.
+func (a *App) pinProject(path string) {
+	for _, p := range a.pinnedProjects {
+		if p == path {
+			return
+		}
+	}
+	a.pinnedProjects = append(a.pinnedProjects, path)
+	a.saveState()
+}
+
+// unpinProject drops a project's pin.
+func (a *App) unpinProject(path string) {
+	var kept []string
+	for _, p := range a.pinnedProjects {
+		if p != path {
+			kept = append(kept, p)
+		}
+	}
+	a.pinnedProjects = kept
+}
+
+func (a *App) projectPinned(path string) bool {
+	for _, p := range a.pinnedProjects {
+		if p == path {
+			return true
+		}
+	}
+	return false
+}
+
+// removeProject hides a folder from the sidebar. Its conversations stay
+// with Codex and stay reachable under 最近.
+func (a *App) removeProject(path string) {
+	next := ""
+	for _, g := range a.groups() {
+		if g.path != path {
+			next = g.path
+			break
+		}
+	}
+	a.removed[path] = true
+	a.unpinProject(path)
+	a.saveState()
+	if projectKey(a.cwd) == path && next != "" {
+		a.openProject(next)
+	}
+	a.setNotice("已移除项目 " + filepath.Base(path))
+}
+
+// archiveProject moves every conversation of a project to 最近's archive.
+func (a *App) archiveProject(g projectGroup) {
+	ids := append([]string(nil), g.items...)
+	if len(ids) == 0 || a.cli == nil {
+		return
+	}
+	go func() {
+		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Type:               mygo.MessageWarning,
+			Title:              "归档聊天",
+			Message:            fmt.Sprintf("归档「%s」的 %d 个任务？", g.name, len(ids)),
+			Detail:             "任务会收进「最近」，随时可以找回。",
+			Buttons:            []string{"取消", "归档"},
+			DefaultButton:      1,
+			CancelButton:       0,
+			DestructiveButtons: []int{1},
+		})
+		if err != nil || res.Button != 1 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		var done []string
+		for _, id := range ids {
+			if err := a.cli.ArchiveThread(ctx, id, true); err == nil {
+				done = append(done, id)
+			}
+		}
+		a.update(func() {
+			for _, id := range done {
+				a.markArchived(id)
+			}
+			switch len(done) {
+			case 0:
+				a.setNotice("归档失败")
+			case 1:
+				a.setNotice("已归档 1 个任务")
+			default:
+				a.setNotice(fmt.Sprintf("已归档 %d 个任务", len(done)))
+			}
+		})
+	}()
+}
+
+// deleteThread removes a conversation for good, after asking.
+func (a *App) deleteThread(id, name string) {
+	if a.cli == nil {
+		return
+	}
+	go func() {
+		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Type:               mygo.MessageWarning,
+			Title:              "永久删除任务",
+			Message:            "永久删除「" + name + "」？",
+			Detail:             "对话和它的记录会从 Codex 里删掉，不能恢复。",
+			Buttons:            []string{"取消", "永久删除"},
+			DefaultButton:      0,
+			CancelButton:       0,
+			DestructiveButtons: []int{1},
+		})
+		if err != nil || res.Button != 1 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		if err := a.cli.DeleteThread(ctx, id); err != nil {
+			a.update(func() { a.setNotice("删除失败：" + shortErr(err.Error())) })
+			return
+		}
+		a.update(func() {
+			a.forgetThread(id)
+			a.setNotice("已永久删除「" + name + "」")
+		})
+	}()
+}
+
+// forgetThread drops everything the window kept of a deleted conversation.
+func (a *App) forgetThread(id string) {
+	s := a.sessions[id]
+	lost := s != nil && a.current == s
+	a.closeThreadTab(s)
+	a.dropFromOrder(id)
+	delete(a.sessions, id)
+	delete(a.pinned, id)
+	var kept []codex.SessionInfo
+	for _, info := range a.archived {
+		if info.ID != id {
+			kept = append(kept, info)
+		}
+	}
+	a.archived = kept
+	if lost || a.current == s {
+		a.current = nil
+		a.tabIndex = -1
+		a.page = PageHome
+		a.lastThread = ""
+	}
+	a.saveState()
+}
+
+// recentThreads are the conversations 最近 lists: every project's, newest
+// first, with the archived ones only when asked for.
+func (a *App) recentThreads(limit int) []codex.SessionInfo {
+	var all []codex.SessionInfo
+	for _, id := range a.order {
+		if s := a.sessions[id]; s != nil && s.Info.ID != "" {
+			all = append(all, s.Info)
+		}
+	}
+	if a.recentArchived {
+		all = append(all, a.archived...)
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		return all[i].UpdatedAt.After(all[j].UpdatedAt)
+	})
+	if len(all) > limit {
+		all = all[:limit]
+	}
+	return all
+}
+
+// threadMenu is the conversations' right-click menu, shared by the project
+// rows and 最近.
+func (a *App) threadMenu(row ui.Element, id, name string, active, archived bool) {
+	row.PopoverMenu(func(m *ui.Menu) {
+		pin := "置顶"
+		if a.pinned[id] {
+			pin = "取消置顶"
+		}
+		if m.Item(pin).Chosen() {
+			a.togglePin(id)
+		}
+		if m.Item("重命名").Chosen() {
+			a.renaming = id
+			a.renameDraft = name
+		}
+		if m.Item("复制任务 ID").Chosen() {
+			if err := a.clipboard(id); err != nil {
+				a.setNotice("复制失败：" + err.Error())
+			} else {
+				a.setNotice("已复制任务 ID")
+			}
+		}
+		if active && m.Item("中断这一轮").Chosen() {
+			a.interruptTurn(a.sessions[id])
+		}
+		m.Separator()
+		if archived {
+			if m.Item("移出归档").Chosen() {
+				a.archiveThread(id, false)
+			}
+		} else if m.Item("归档").Chosen() {
+			a.archiveThread(id, true)
+		}
+		m.Separator()
+		if m.Item("永久删除").Danger().Chosen() {
+			a.deleteThread(id, name)
+		}
+	})
+}

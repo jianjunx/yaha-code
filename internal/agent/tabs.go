@@ -82,11 +82,11 @@ func (t Tab) tabTitle() string {
 	switch t.Kind {
 	case TabThread:
 		if t.S == nil {
-			return "新会话"
+			return "新建任务"
 		}
 		name := strings.TrimSpace(t.S.Info.DisplayName())
 		if name == "" || name == "Untitled" {
-			name = "新会话"
+			name = "新建任务"
 		}
 		return name
 	case TabFile:
@@ -256,7 +256,6 @@ func (a *App) activateTab(i int) {
 		a.page = PageChat
 		if t.S != nil {
 			a.lastThread = t.S.Info.ID
-			a.saveState()
 			a.syncWorkspace()
 			if len(t.S.Items) == 0 && !t.S.Loading {
 				a.loadThread(t.S)
@@ -278,6 +277,8 @@ func (a *App) activateTab(i int) {
 			a.loadCommit(t)
 		}
 	}
+	// The strip is part of what a project remembers.
+	a.saveState()
 }
 
 // closeTab closes one tab and picks the neighbour when it was on screen.
@@ -308,6 +309,7 @@ func (a *App) closeTab(i int) {
 	default:
 		a.activateTab(len(a.tabs) - 1)
 	}
+	a.saveState()
 }
 
 func (a *App) closeOtherTabs() {
@@ -378,20 +380,11 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 			for i := range a.tabs {
 				a.tabItem(c, i)
 			}
-			kit.IconButtonSized(c, kit.Plus, 26, 13, design.Ink3, "新会话  ⌘N", a.newThread)
+			kit.IconButtonSized(c, kit.Plus, 26, 13, design.Ink3, "新建任务  ⌘N", a.newThread)
 		})
 		// A tab let go past the last one goes to the end.
 		if from, ok := ui.Drop[tabDrag](strip); ok {
 			a.drop = &tabDrop{from: from.key}
-		}
-		if t := a.activeTab(); t != nil && t.Kind == TabThread && t.S != nil {
-			switch {
-			case t.S.Active:
-				a.runningPill(c)
-			case t.S.Usage.Total() > 0:
-				ui.Textf(c, "%s tokens", t.S.Usage.String()).Font(design.Mono).
-					FontSize(10).TextColor(design.Faint).SingleLine()
-			}
 		}
 	})
 }
@@ -443,15 +436,7 @@ func (a *App) moveTab(key string, to int) {
 	if i := a.tabAt(active); i >= 0 {
 		a.tabIndex = i
 	}
-}
-
-// runningPill says the open thread is working.
-func (a *App) runningPill(c *ui.Context) {
-	ui.Row(c).Gap(6).Height(24).PaddingX(9).Radius(design.RadiusPill).
-		Background(design.AccentTint).AlignItems(ui.Center).Children(func() {
-		kit.StatusDot(c, design.Accent, true)
-		ui.Text(c, "运行中").FontSize(11).FontWeight(500).TextColor(design.AccentInk)
-	})
+	a.saveState()
 }
 
 // tabItem is one tab: icon, name, and a close button on the active or
@@ -536,15 +521,15 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		}
 		if t.Kind == TabThread && t.S != nil {
 			m.Separator()
-			if m.Item("重命名会话").Chosen() {
+			if m.Item("重命名任务").Chosen() {
 				a.renaming = t.S.Info.ID
 				a.renameDraft = t.S.Info.DisplayName()
 			}
-			if m.Item("复制会话 ID").Chosen() {
+			if m.Item("复制任务 ID").Chosen() {
 				if err := a.clipboard(t.S.Info.ID); err != nil {
 					a.setNotice("复制失败：" + err.Error())
 				} else {
-					a.setNotice("已复制会话 ID")
+					a.setNotice("已复制任务 ID")
 				}
 			}
 			if m.Item("复制对话").Chosen() {
