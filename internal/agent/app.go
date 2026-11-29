@@ -13,7 +13,6 @@ import (
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
-	"my-codex/internal/shell"
 	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo"
@@ -161,6 +160,11 @@ type App struct {
 	// strip: moving a tab while the loop that draws it runs would draw one
 	// twice and leave another out.
 	drop *tabDrop
+	// tabScroll keeps the tab strip's place, so the hairline above it can
+	// show where the strip is, and tabReveal the tab the strip last
+	// scrolled to.
+	tabScroll ui.ScrollState
+	tabReveal string
 	// fileScroll keeps each Markdown preview's place as it is scrolled and
 	// reopened; source and diffs keep their own, in the editor's state.
 	fileScroll map[string]*ui.ScrollState
@@ -208,16 +212,13 @@ type App struct {
 	treeOpen bool
 	fileClip *fileClip
 
-	// term is the shell that runs under the conversation.
+	// term is the drawer under the conversation: its shells, the one on
+	// screen, and the height the divider last left it at.
 	termOpen     bool
-	term         *shell.Term
+	terms        []*termTab
+	termIndex    int
 	termHeight   float32
 	termDragging bool
-	termInput    string
-	termLines    []shell.Line
-	termList     ui.ListState
-	termHist     []string
-	termHistAt   int
 
 	// clickGuard marks a click a small button inside a row already took, so
 	// the row does not also act on it.
@@ -506,7 +507,7 @@ func (a *App) connect() {
 			a.syncPanel()
 			// So does the drawer: a terminal left open comes back with a
 			// shell in it, not an empty frame.
-			if a.termOpen && a.term == nil {
+			if a.termOpen && len(a.terms) == 0 {
 				a.ensureTerm()
 			}
 			if a.startupPrompt != "" {
@@ -771,12 +772,18 @@ func (a *App) syncWorkspace() {
 	case PanelGit:
 		a.refreshGit()
 	}
-	if a.term != nil && a.term.Dir() != root {
-		a.term.Close()
-		a.term = nil
-		a.termLines = nil
+	// The shells belong to the project too: entering another folder restarts
+	// them there rather than leaving them in the one just left.
+	for _, t := range a.terms {
+		if t.Dir == root {
+			continue
+		}
+		t.Lines = nil
 		if a.termOpen {
-			a.ensureTerm()
+			a.startTerm(t, root)
+		} else if t.Term != nil {
+			t.Term.Close()
+			t.Term = nil
 		}
 	}
 }
@@ -1555,33 +1562,40 @@ func (a *App) view(c *ui.Context) {
 		if !a.collapsed {
 			a.sidebar(c, bar)
 		}
-		content := ui.Column(c).Grow(1)
-		// Beautiful UI's striped page ground shows through wherever a
-		// surface is not painted: the home screen and the panel gutters.
-		kit.Striped(content)
-		content.Children(func() {
+		// The tab strip is the window's bar: it runs from the sidebar to
+		// the window's right edge, over the tool panel, so tabs have the
+		// whole width and the panel starts under them.
+		ui.Column(c).Grow(1).Children(func() {
 			a.tabBar(c, bar)
-			ui.Column(c).Grow(1).Children(func() {
-				if a.tabIndex >= 0 {
-					a.tabContent(c)
-					return
-				}
-				switch a.page {
-				case PageChat:
-					a.chat(c)
-				case PageCustomizations:
-					a.customizations(c)
-				default:
-					a.home(c)
-				}
+			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+				content := ui.Column(c).Grow(1)
+				// Beautiful UI's striped page ground shows through wherever a
+				// surface is not painted: the home screen and the panel gutters.
+				kit.Striped(content)
+				content.Children(func() {
+					ui.Column(c).Grow(1).Children(func() {
+						if a.tabIndex >= 0 {
+							a.tabContent(c)
+							return
+						}
+						switch a.page {
+						case PageChat:
+							a.chat(c)
+						case PageCustomizations:
+							a.customizations(c)
+						default:
+							a.home(c)
+						}
+					})
+					// The terminal belongs to the window, not to one tab, so it
+					// stays put while files and conversations change above it.
+					if a.termOpen {
+						a.terminalDrawer(c)
+					}
+				})
+				a.sidePanels(c)
 			})
-			// The terminal belongs to the window, not to one tab, so it
-			// stays put while files and conversations change above it.
-			if a.termOpen {
-				a.terminalDrawer(c)
-			}
 		})
-		a.sidePanels(c, bar)
 		// The two dividers sit over the seams, last so they take the
 		// pointer the panes would.
 		a.dividers(c, bar)

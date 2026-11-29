@@ -20,6 +20,30 @@ const (
 	termDefaultHeight float32 = 250
 )
 
+// termTab is one shell in the drawer. The drawer keeps several — a tab
+// strip of its own, like an editor's — and draws only the one on screen.
+type termTab struct {
+	Name   string
+	Term   *shell.Term
+	Lines  []shell.Line
+	List   ui.ListState
+	Input  string
+	Hist   []string
+	HistAt int
+	Dir    string
+	// Focus asks for the keyboard on the next build, after a click on the
+	// screen or a new tab.
+	Focus bool
+}
+
+// activeTerm is the tab on screen, or nil.
+func (a *App) activeTerm() *termTab {
+	if a.termIndex >= 0 && a.termIndex < len(a.terms) {
+		return a.terms[a.termIndex]
+	}
+	return nil
+}
+
 // toggleTerminal opens or closes the terminal under the conversation.
 func (a *App) toggleTerminal() {
 	a.termOpen = !a.termOpen
@@ -29,102 +53,165 @@ func (a *App) toggleTerminal() {
 	a.saveState()
 }
 
-// ensureTerm starts a shell in the working directory when there is none, or
-// when the page moved to another folder.
+// ensureTerm makes sure the tab on screen has a live shell in the working
+// folder, starting the first one when the drawer has none.
 func (a *App) ensureTerm() {
-	root := a.workdir()
-	if a.term != nil && a.term.Dir() == root && a.term.Alive() {
+	if len(a.terms) == 0 {
+		a.newTerm()
 		return
 	}
-	if a.term != nil {
-		a.term.Close()
-		a.term = nil
+	root := a.workdir()
+	t := a.activeTerm()
+	if t == nil {
+		a.termIndex = 0
+		t = a.terms[0]
 	}
-	term, err := shell.Start(root, 100, 26, func() {
-		a.update(func() { a.syncTerm() })
+	if t.Term != nil && t.Term.Dir() == root && t.Term.Alive() {
+		return
+	}
+	a.startTerm(t, root)
+}
+
+// newTerm adds a shell beside the ones already open, and shows it.
+func (a *App) newTerm() {
+	t := &termTab{Name: "zsh"}
+	t.List.FollowEnd = true
+	t.Focus = true
+	a.terms = append(a.terms, t)
+	a.termIndex = len(a.terms) - 1
+	a.termOpen = true
+	a.startTerm(t, a.workdir())
+	a.saveState()
+}
+
+// closeTerm ends one shell and its tab, showing a neighbour.
+func (a *App) closeTerm(i int) {
+	if i < 0 || i >= len(a.terms) {
+		return
+	}
+	a.guardClick()
+	t := a.terms[i]
+	if t.Term != nil {
+		t.Term.Close()
+	}
+	a.terms = append(a.terms[:i], a.terms[i+1:]...)
+	switch {
+	case len(a.terms) == 0:
+		a.termIndex = -1
+		a.termOpen = false
+	case i < a.termIndex:
+		a.termIndex--
+	case i == a.termIndex:
+		a.termIndex = min(i, len(a.terms)-1)
+	}
+	if a.termOpen && a.terms[a.termIndex].Term == nil {
+		a.startTerm(a.terms[a.termIndex], a.workdir())
+	}
+	a.saveState()
+}
+
+// startTerm puts a shell in a tab, replacing whatever it ran before.
+func (a *App) startTerm(t *termTab, dir string) {
+	if t.Term != nil {
+		t.Term.Close()
+		t.Term = nil
+	}
+	term, err := shell.Start(dir, 100, 26, func() {
+		a.update(func() { a.syncTerm(t) })
 	})
 	if err != nil {
 		a.setNotice("终端启动失败：" + err.Error())
-		a.termOpen = false
+		t.Term = nil
+		if a.activeTerm() == t {
+			a.termOpen = false
+		}
 		a.saveState()
 		return
 	}
-	a.term = term
-	a.syncTerm()
+	t.Term = term
+	t.Dir = dir
+	if name := term.Name(); name != "" {
+		t.Name = name
+	}
+	a.syncTerm(t)
 }
 
 func (a *App) restartTerm() {
-	if a.term != nil {
-		a.term.Close()
-		a.term = nil
+	if t := a.activeTerm(); t != nil {
+		t.Lines = nil
+		a.startTerm(t, a.workdir())
 	}
-	a.termLines = nil
-	a.ensureTerm()
 }
 
-// syncTerm takes the terminal's buffer for the next build.
-func (a *App) syncTerm() {
-	if a.term == nil {
-		a.termLines = nil
+// syncTerm takes a shell's buffer for the next build.
+func (a *App) syncTerm(t *termTab) {
+	if t == nil || t.Term == nil {
 		return
 	}
-	a.termLines = a.term.Snapshot()
+	t.Lines = t.Term.Snapshot()
 }
 
-// runTerm types a command into the shell.
+// runTerm types a command into the shell on screen.
 func (a *App) runTerm(cmd string) {
-	if a.term == nil {
+	t := a.activeTerm()
+	if t == nil || t.Term == nil {
 		return
 	}
 	cmd = strings.TrimSpace(cmd)
 	if cmd != "" {
-		a.termHist = append(a.termHist, cmd)
-		if len(a.termHist) > 100 {
-			a.termHist = a.termHist[len(a.termHist)-100:]
+		t.Hist = append(t.Hist, cmd)
+		if len(t.Hist) > 100 {
+			t.Hist = t.Hist[len(t.Hist)-100:]
 		}
 	}
-	a.termHistAt = len(a.termHist)
-	a.term.Run(cmd)
-	a.termInput = ""
+	t.HistAt = len(t.Hist)
+	t.Term.Run(cmd)
+	t.Input = ""
 }
 
 // termRecall walks the command history, as the arrows do in a shell.
 func (a *App) termRecall(delta int) string {
-	if len(a.termHist) == 0 {
+	t := a.activeTerm()
+	if t == nil || len(t.Hist) == 0 {
 		return ""
 	}
-	at := a.termHistAt + delta
+	at := t.HistAt + delta
 	if at < 0 {
 		at = 0
 	}
-	if at > len(a.termHist) {
-		at = len(a.termHist)
+	if at > len(t.Hist) {
+		at = len(t.Hist)
 	}
-	a.termHistAt = at
-	if at == len(a.termHist) {
+	t.HistAt = at
+	if at == len(t.Hist) {
 		return ""
 	}
-	return a.termHist[at]
+	return t.Hist[at]
 }
 
 func (a *App) clearTerm() {
-	if a.term != nil {
-		a.term.Clear()
+	if t := a.activeTerm(); t != nil {
+		if t.Term != nil {
+			t.Term.Clear()
+		}
+		t.Lines = nil
 	}
-	a.termLines = nil
 }
 
 func (a *App) interruptTerm() {
-	if a.term != nil {
-		a.term.Interrupt()
+	if t := a.activeTerm(); t != nil && t.Term != nil {
+		t.Term.Interrupt()
 	}
 }
 
 func (a *App) copyTerm() {
+	t := a.activeTerm()
 	var b strings.Builder
-	for _, line := range a.termLines {
-		b.WriteString(line.Text())
-		b.WriteString("\n")
+	if t != nil {
+		for _, line := range t.Lines {
+			b.WriteString(line.Text())
+			b.WriteString("\n")
+		}
 	}
 	if b.Len() == 0 {
 		a.setNotice("终端还没有输出")
@@ -137,10 +224,12 @@ func (a *App) copyTerm() {
 	a.setNotice("已复制终端输出")
 }
 
-// terminalDrawer is the shell under the conversation: a grip, a bar of
-// actions, the screen, and a line to type commands into.
+// terminalDrawer is the shell under the conversation: a grip, its tabs, and
+// the screen. The command line is the last row of the screen, right under
+// the prompt the shell printed, so typing happens where the cursor looks
+// like it is.
 func (a *App) terminalDrawer(c *ui.Context) {
-	if a.term == nil && a.termLines == nil {
+	if len(a.terms) == 0 || a.activeTerm() == nil {
 		a.ensureTerm()
 	}
 	// A short window gets a shorter drawer than the one it remembers, but
@@ -152,22 +241,16 @@ func (a *App) terminalDrawer(c *ui.Context) {
 			height = max
 		}
 	}
-	ui.Column(c).FillWidth().Height(height).MinHeight(height).Shrink(0).Clip().Children(func() {
-		termRule(c)
+	ui.Column(c).FillWidth().Height(height).MinHeight(height).Shrink(0).Clip().
+		Background(design.TermBg).Children(func() {
 		a.termGrip(c)
 		a.termBar(c)
-		termRule(c)
 		a.termScreen(c)
-		a.termInputRow(c)
 	})
 }
 
-func termRule(c *ui.Context) {
-	ui.Box(c).Height(1).FillWidth().Background(design.DarkLine)
-}
-
 func (a *App) termGrip(c *ui.Context) {
-	grip := ui.Box(c).Height(5).FillWidth().Cursor(ui.CursorResizeRow).Background(design.TooltipBorder)
+	grip := ui.Box(c).Height(5).FillWidth().Cursor(ui.CursorResizeRow).Background(design.TermLine)
 	if grip.Hovered() || grip.Dragging() {
 		grip.Background(design.Accent)
 	}
@@ -184,43 +267,111 @@ func (a *App) termGrip(c *ui.Context) {
 	grip.Label("调整终端高度")
 }
 
+// termBar is the drawer's own tab strip: one chip per shell, a plus, and
+// the button that folds the drawer away.
 func (a *App) termBar(c *ui.Context) {
-	ui.Row(c).Height(34).Padding(0, 9, 0, 8).Gap(8).AlignItems(ui.Center).
-		Background(design.TooltipBg).Children(func() {
-		tab := ui.Row(c).Height(22).PaddingX(9).Gap(6).Radius(design.RadiusChip).
-			Background(design.TermTab).AlignItems(ui.Center)
-		tab.Children(func() {
-			ui.Icon(c, kit.Terminal).FontSize(11).TextColor(design.TooltipFg)
-			name := "zsh"
-			if a.term != nil {
-				name = a.term.Name()
+	ui.Row(c).Height(33).Padding(0, 6, 0, 7).Gap(2).AlignItems(ui.Center).
+		Background(design.TermBar).BorderWidth(0, 0, 1, 0).BorderColor(design.TermLine).
+		Children(func() {
+			for i := range a.terms {
+				a.termTabItem(c, i)
 			}
-			ui.Text(c, name).Font(design.Mono).FontSize(10.5).TextColor(design.TooltipFg)
+			kit.IconButtonSized(c, kit.Plus, 22, 12, design.TermInk2, "新建终端", a.newTerm)
+			ui.Spacer(c).Grow(1)
+			kit.IconButtonSized(c, kit.X, 22, 12, design.TermInk2, "收起终端  ⌘J", a.toggleTerminal)
 		})
-		ui.Text(c, shortPath(a.workdir())).Font(design.Mono).FontSize(10).
-			TextColor(design.TooltipMuted).SingleLine()
-		ui.Spacer(c).Grow(1)
-		kit.IconButtonSized(c, kit.Trash, 22, 12, design.TooltipMuted, "清屏", a.clearTerm)
-		kit.IconButtonSized(c, kit.Copy, 22, 12, design.TooltipMuted, "复制输出", a.copyTerm)
-		kit.IconButtonSized(c, kit.Stop, 22, 11, design.TooltipMuted, "中断（Ctrl-C）", a.interruptTerm)
-		kit.IconButtonSized(c, kit.Refresh, 22, 12, design.TooltipMuted, "重启终端", a.restartTerm)
-		kit.IconButtonSized(c, kit.X, 22, 12, design.TooltipMuted, "收起终端  ⌘J", a.toggleTerminal)
+}
+
+// termTabItem is one shell's chip: its name, a close button once the
+// pointer is on it, and a menu of what the bar no longer shows as buttons.
+func (a *App) termTabItem(c *ui.Context, i int) {
+	t := a.terms[i]
+	active := i == a.termIndex
+	btn := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(6).Radius(design.RadiusChip).
+		Shrink(0).MaxWidth(180).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	if active {
+		btn.Background(design.TermTab).Border(1, design.TermLine)
+	} else {
+		hoverSurface(btn, ui.Transparent, design.TermHover, design.TermHover)
+	}
+	btn.Children(func() {
+		ink := design.TermInk2
+		if active {
+			ink = design.TermInk
+		}
+		ui.Icon(c, kit.Terminal).FontSize(11).TextColor(ink)
+		ui.Text(c, t.Name).Font(design.Mono).FontSize(10.5).TextColor(ink).
+			SingleLine().Ellipsis("…").MaxWidth(120)
+		slot := ui.Row(c).Width(16).Height(16).Justify(ui.Center).AlignItems(ui.Center)
+		if active || btn.Hovered() {
+			slot.Children(func() {
+				kit.IconButtonSized(c, kit.X, 16, 8, design.TermInk2, "关闭终端", func() {
+					a.closeTerm(i)
+				})
+			})
+		}
+	})
+	btn.Label("终端 " + t.Name)
+	btn.Tooltip(shortPath(t.Dir))
+	btn.OnClick(func() {
+		if a.clickGuarded() {
+			return
+		}
+		a.termIndex = i
+		t.Focus = true
+	})
+	btn.PopoverMenu(func(m *ui.Menu) {
+		if m.Item("新建终端").Chosen() {
+			a.newTerm()
+		}
+		if m.Item("清屏").Chosen() {
+			a.termIndex = i
+			a.clearTerm()
+		}
+		if m.Item("复制输出").Chosen() {
+			a.termIndex = i
+			a.copyTerm()
+		}
+		if m.Item("中断（Ctrl-C）").Chosen() {
+			a.termIndex = i
+			a.interruptTerm()
+		}
+		if m.Item("重启终端").Chosen() {
+			a.termIndex = i
+			a.restartTerm()
+		}
+		m.Separator()
+		if m.Item("关闭终端").Chosen() {
+			a.closeTerm(i)
+		}
 	})
 }
 
 func (a *App) termScreen(c *ui.Context) {
+	t := a.activeTerm()
+	if t == nil {
+		return
+	}
 	// Tell the shell how wide the panel is, so it wraps as it should.
-	if a.term != nil {
+	if t.Term != nil {
 		w, _ := c.Size()
 		cols := int((w - a.sideW - a.sideWidth() - 28) / 7.0)
 		rows := int((a.termHeight - 78) / 15)
-		a.term.Resize(cols, rows)
+		t.Term.Resize(cols, rows)
 	}
-	a.termList.FollowEnd = true
-	ui.List(c, &a.termList, len(a.termLines), func(i int) {
-		a.termLine(c, a.termLines[i])
-	}).Height(0).Grow(1).Background(design.DarkPage).
+	t.List.FollowEnd = true
+	// The command line is the list's last row, so it sits where the shell
+	// last printed instead of floating at the bottom of a tall empty box.
+	count := len(t.Lines) + 1
+	list := ui.List(c, &t.List, count, func(i int) {
+		if i == len(t.Lines) {
+			a.termPrompt(c, t)
+			return
+		}
+		a.termLine(c, t.Lines[i])
+	}).Height(0).Grow(1).Background(design.TermBg).
 		Padding(0, 8, 0, 10).Gap(0).Justify(ui.Start)
+	list.OnClick(func() { t.Focus = true })
 }
 
 func (a *App) termLine(c *ui.Context, line shell.Line) {
@@ -261,20 +412,15 @@ func carrySpaces(runs []shell.Run) []shell.Run {
 	return out
 }
 
-func termColor(s shell.Style) ui.Color {
-	if s.Fg == "" {
-		return design.DarkInk
-	}
-	return ui.Hex(s.Fg)
-}
-
-func (a *App) termInputRow(c *ui.Context) {
-	ui.Row(c).Height(32).Padding(0, 11, 0, 9).Gap(8).AlignItems(ui.Center).
-		Background(design.TooltipBg).Children(func() {
-		ui.Text(c, "❯").Font(design.Mono).FontSize(12.5).TextColor(design.Accent)
-		field := ui.TextInputBase(c, &a.termInput).Font(design.Mono).FontSize(11.5).
-			Placeholder("输入命令，回车运行").PlaceholderColor(design.TooltipMuted).
-			TextColor(design.TooltipFg).Grow(1)
+// termPrompt is the line under the shell's own prompt: a bare field in the
+// terminal's own type, with no frame around it, so the drawer shows one
+// continuous sheet of text.
+func (a *App) termPrompt(c *ui.Context, t *termTab) {
+	row := ui.Row(c).FillWidth().Height(19).AlignItems(ui.Center)
+	row.Children(func() {
+		field := ui.TextInputBase(c, &t.Input).Font(design.Mono).FontSize(11.2).
+			TextColor(design.TermInk).Grow(1).Height(19).
+			Background(ui.Transparent).BorderWidth(0).Padding(0)
 		field.OnTextKey(func(k ui.TextKey) bool {
 			switch k.Key {
 			case ui.KeyEnter:
@@ -283,12 +429,10 @@ func (a *App) termInputRow(c *ui.Context) {
 				a.runTerm(cmd)
 				return true
 			case ui.KeyUp:
-				prev := a.termRecall(-1)
-				k.SetText(prev)
+				k.SetText(a.termRecall(-1))
 				return true
 			case ui.KeyDown:
-				next := a.termRecall(1)
-				k.SetText(next)
+				k.SetText(a.termRecall(1))
 				return true
 			case ui.KeyC:
 				if k.Mods&ui.Ctrl != 0 && k.Text() == "" {
@@ -298,7 +442,47 @@ func (a *App) termInputRow(c *ui.Context) {
 			}
 			return false
 		})
+		if t.Focus {
+			t.Focus = false
+			field.Focus()
+		}
 	})
+}
+
+// termColor is a run's ink. The shell reads SGR from the program, and the
+// sixteen basic colors it names are tuned for a light ground; on the dark
+// drawer they are mapped to their bright counterparts so red stays red and
+// readable. A true-color run is left as the program asked.
+func termColor(s shell.Style) ui.Color {
+	if s.Fg == "" {
+		return design.TermInk
+	}
+	if design.DarkMode() {
+		if to, ok := termDarkFg[s.Fg]; ok {
+			return ui.Hex(to)
+		}
+	}
+	return ui.Hex(s.Fg)
+}
+
+// termDarkFg maps the shell's light-ground ANSI colors to the dark drawer's.
+var termDarkFg = map[string]string{
+	"#3c3c41": "#cdd2d8",
+	"#a63a31": "#e88b84",
+	"#1f7a4d": "#7ccf9b",
+	"#8a6a1f": "#e0c07e",
+	"#2f6fed": "#7fb0ff",
+	"#7a3fa8": "#c7a3f5",
+	"#0f7b8a": "#62cdd6",
+	"#8b8b90": "#a3a8ae",
+	"#6b6b70": "#d7dce2",
+	"#c9503f": "#f3a199",
+	"#2f9e63": "#a8e0b6",
+	"#b4791c": "#eed3a3",
+	"#4a86f7": "#9dc1ff",
+	"#9a5ac8": "#d9b8ff",
+	"#1a94a6": "#8fe0e8",
+	"#a9a9ae": "#c9ced4",
 }
 
 // shortPath folds the home folder away, as a prompt does with ~.

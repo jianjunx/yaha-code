@@ -283,29 +283,33 @@ func TestRenderScreens(t *testing.T) {
 	a.termOpen = true
 	prompt := func(cmd string) shell.Line {
 		return shell.Line{Runs: []shell.Run{
-			{Text: "➜ ", Style: shell.Style{Fg: "#3cbb72", Bold: true}},
-			{Text: "my-codex ", Style: shell.Style{Fg: "#7ec0ff", Bold: true}},
-			{Text: cmd, Style: shell.Style{Fg: "#f2f3f4"}},
+			{Text: "➜ ", Style: shell.Style{Fg: "#1f7a4d", Bold: true}},
+			{Text: "my-codex ", Style: shell.Style{Fg: "#2f6fed", Bold: true}},
+			{Text: cmd, Style: shell.Style{Fg: ""}},
 		}}
 	}
 	plain := func(text, color string) shell.Line {
 		return shell.Line{Runs: []shell.Run{{Text: text, Style: shell.Style{Fg: color}}}}
 	}
-	a.termLines = []shell.Line{
+	lines := []shell.Line{
 		prompt("git status -sb"),
-		plain("## main...origin/main [ahead 1]", "#c7cdd3"),
-		plain(" M internal/agent/app.go", "#ee5c61"),
-		plain(" M internal/agent/chat.go", "#ee5c61"),
-		plain("?? internal/agent/terminal.go", "#ee5c61"),
+		plain("## main...origin/main [ahead 1]", "#8b8b90"),
+		plain(" M internal/agent/app.go", "#a63a31"),
+		plain(" M internal/agent/chat.go", "#a63a31"),
+		plain("?? internal/agent/terminal.go", "#a63a31"),
 		prompt("go test ./..."),
-		plain("ok  \tmy-codex/internal/agent\t0.42s", "#3cbb72"),
-		plain("ok  \tmy-codex/internal/codex\t0.28s", "#3cbb72"),
-		plain("ok  \tmy-codex/internal/design\t0.01s", "#3cbb72"),
-		plain("ok  \tmy-codex/internal/kit\t0.02s", "#3cbb72"),
-		plain("ok  \tmy-codex/internal/shell\t0.31s", "#3cbb72"),
-		plain("ok  \tmy-codex/internal/workspace\t0.44s", "#3cbb72"),
+		plain("ok  \tmy-codex/internal/agent\t0.42s", "#1f7a4d"),
+		plain("ok  \tmy-codex/internal/codex\t0.28s", "#1f7a4d"),
+		plain("ok  \tmy-codex/internal/design\t0.01s", "#1f7a4d"),
+		plain("ok  \tmy-codex/internal/kit\t0.02s", "#1f7a4d"),
+		plain("ok  \tmy-codex/internal/shell\t0.31s", "#1f7a4d"),
+		plain("ok  \tmy-codex/internal/workspace\t0.44s", "#1f7a4d"),
 		prompt(""),
 	}
+	term := &termTab{Name: "zsh", Lines: lines}
+	term.List.FollowEnd = true
+	a.terms = []*termTab{term}
+	a.termIndex = 0
 	write("chat-terminal.png", 1180, 900)
 	writeDark("chat-terminal-dark.png", 1180, 900)
 
@@ -336,7 +340,10 @@ func TestRenderScreens(t *testing.T) {
 	a2.conn = ConnReady
 	a2.themeMode = "light"
 	a2.termOpen = true
-	a2.termLines = a.termLines
+	t2 := &termTab{Name: "zsh", Lines: lines}
+	t2.List.FollowEnd = true
+	a2.terms = []*termTab{t2}
+	a2.termIndex = 0
 	a = a2
 	write("home-terminal.png", 1180, 900)
 	a2.themeMode = "dark"

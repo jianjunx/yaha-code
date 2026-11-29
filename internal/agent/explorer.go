@@ -267,8 +267,11 @@ func (a *App) dirRow(c *ui.Context, e workspace.Entry, depth int) {
 			nameColor = design.Muted
 		}
 		ui.Text(c, e.Name).FontSize(12.3).TextColor(nameColor).SingleLine().Ellipsis("…").Shrink(1)
+		// Marks belong at the row's right edge, where an editor keeps
+		// them, so names start at the same x whatever their state.
+		ui.Spacer(c).Grow(1)
 		if a.dirChanged(e.Path) {
-			ui.Box(c).Size(5, 5).Radius(999).Background(design.Orange).Shrink(0).Margin(0, 0, 0, 5)
+			ui.Box(c).Size(5, 5).Radius(999).Background(design.Orange).Shrink(0)
 		}
 	})
 	row.Label(e.Name)
@@ -306,9 +309,10 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 			nameColor = design.Muted
 		}
 		ui.Text(c, e.Name).FontSize(12.3).TextColor(nameColor).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Spacer(c).Grow(1)
 		if changed {
 			ui.Text(c, mark.Letter()).Font(design.Mono).FontSize(9.5).
-				FontWeight(600).TextColor(changeColor(mark)).Shrink(0).Margin(0, 0, 0, 6)
+				FontWeight(600).TextColor(changeColor(mark)).Shrink(0)
 		}
 	})
 	row.Label(e.Name)
@@ -691,10 +695,9 @@ func (a *App) openInTerminal(dir string) {
 	if !a.termOpen {
 		a.toggleTerminal()
 	}
-	if a.term == nil {
-		return
+	if t := a.activeTerm(); t != nil && t.Term != nil {
+		t.Term.Run("cd " + shellQuote(dir))
 	}
-	a.term.Run("cd " + shellQuote(dir))
 }
 
 // shellQuote wraps a path in single quotes, the way a shell reads it.

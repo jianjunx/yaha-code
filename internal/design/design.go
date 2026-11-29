@@ -72,10 +72,17 @@ type Palette struct {
 	TealTint   ui.Color
 
 	// Bubble is the user's message bubble, CodeInk the inline code color,
-	// TermTab the active tab in the terminal's dark chrome.
-	Bubble  ui.Color
-	CodeInk ui.Color
-	TermTab ui.Color
+	// Term* the terminal drawer: its ground, its tab strip, the tab on
+	// screen, and the text it prints.
+	Bubble    ui.Color
+	CodeInk   ui.Color
+	TermBg    ui.Color
+	TermBar   ui.Color
+	TermTab   ui.Color
+	TermInk   ui.Color
+	TermInk2  ui.Color
+	TermLine  ui.Color
+	TermHover ui.Color
 
 	TooltipBg     ui.Color
 	TooltipFg     ui.Color
@@ -128,7 +135,16 @@ var lightPalette = Palette{
 
 	Bubble:  ui.Hex("#f1f2f3"),
 	CodeInk: ui.Hex("#a2354d"),
-	TermTab: ui.Hex("#2c2e32"),
+
+	// A light terminal: a white sheet under the page, with the tab strip a
+	// step greyer so the active tab reads as raised.
+	TermBg:    ui.Hex("#fbfbfc"),
+	TermBar:   ui.Hex("#f1f2f4"),
+	TermTab:   ui.Hex("#ffffff"),
+	TermInk:   ui.Hex("#1f2124"),
+	TermInk2:  ui.Hex("#6b6e74"),
+	TermLine:  ui.Hex("#e3e5e8"),
+	TermHover: ui.Hex("#e9ebee"),
 
 	TooltipBg:     ui.Hex("#25272b"),
 	TooltipFg:     ui.Hex("#f6f7f8"),
@@ -181,7 +197,16 @@ var darkPalette = Palette{
 
 	Bubble:  ui.Hex("#26282b"),
 	CodeInk: ui.Hex("#eba4b8"),
-	TermTab: ui.Hex("#2c2e32"),
+
+	// The dark terminal is the same drawer one step below the page, so it
+	// still reads as a separate material.
+	TermBg:    ui.Hex("#17181a"),
+	TermBar:   ui.Hex("#1c1d1f"),
+	TermTab:   ui.Hex("#2c2e32"),
+	TermInk:   ui.Hex("#f2f3f4"),
+	TermInk2:  ui.Hex("#a5a8ad"),
+	TermLine:  ui.Hex("#2e3033"),
+	TermHover: ui.Hex("#33363a"),
 
 	TooltipBg:     ui.Hex("#2b2d31"),
 	TooltipFg:     ui.Hex("#f4f5f7"),
@@ -237,7 +262,14 @@ var (
 
 	Bubble  ui.Color
 	CodeInk ui.Color
-	TermTab ui.Color
+
+	TermBg    ui.Color
+	TermBar   ui.Color
+	TermTab   ui.Color
+	TermInk   ui.Color
+	TermInk2  ui.Color
+	TermLine  ui.Color
+	TermHover ui.Color
 
 	TooltipBg     ui.Color
 	TooltipFg     ui.Color
@@ -325,7 +357,9 @@ func apply(p Palette, isDark bool) {
 	Purple, PurpleTint = p.Purple, p.PurpleTint
 	Teal, TealTint = p.Teal, p.TealTint
 
-	Bubble, CodeInk, TermTab = p.Bubble, p.CodeInk, p.TermTab
+	Bubble, CodeInk = p.Bubble, p.CodeInk
+	TermBg, TermBar, TermTab = p.TermBg, p.TermBar, p.TermTab
+	TermInk, TermInk2, TermLine, TermHover = p.TermInk, p.TermInk2, p.TermLine, p.TermHover
 	TooltipBg, TooltipFg, TooltipMuted, TooltipBorder = p.TooltipBg, p.TooltipFg, p.TooltipMuted, p.TooltipBorder
 
 	Bg, Sidebar, SidebarAlt = Page, Surface, Inset

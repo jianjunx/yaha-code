@@ -363,29 +363,91 @@ func (a *App) closeTabsUnder(path string) {
 	}
 }
 
-// tabBar is the window's own bar: the open tabs, and the number the open
-// conversation has spent. There is no address bar above it; a tab already
-// says where you are.
+// tabBar is the window's own bar: the open tabs, a plus that never scrolls
+// away, and the button that folds the tool panel. There is no address bar
+// above it; a tab already says where you are.
 func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
-	row := ui.Row(c).Height(barHeight(bar)).FillWidth().Background(design.Surface).
-		BorderWidth(0, 0, 1, 0).BorderColor(design.Line).
-		Padding(0, 10, 0, 8).Gap(6).AlignItems(ui.Center)
-	row.DragWindow()
-	row.Children(func() {
-		if a.collapsed {
-			kit.IconButton(c, kit.PanelLeft, "展开侧栏", a.toggleSidebar)
-		}
-		strip := ui.ScrollHorizontal(c).Grow(1).Height(32).Gap(3).AlignItems(ui.Center)
-		strip.Children(func() {
-			for i := range a.tabs {
-				a.tabItem(c, i)
+	h := barHeight(bar)
+	col := ui.Column(c).FillWidth().Shrink(0).Background(design.Surface).
+		BorderWidth(0, 0, 1, 0).BorderColor(design.Line)
+	col.Children(func() {
+		a.tabScrollbar(c)
+		row := ui.Row(c).Height(h-3).FillWidth().
+			Padding(0, 10, 0, 8).Gap(6).AlignItems(ui.Center)
+		row.DragWindow()
+		row.Children(func() {
+			if a.collapsed {
+				kit.IconButton(c, kit.PanelLeft, "展开侧栏", a.toggleSidebar)
 			}
-			kit.IconButtonSized(c, kit.Plus, 26, 13, design.Ink3, "新建任务  ⌘N", a.newThread)
+			strip := ui.ScrollHorizontal(c).Width(a.tabStripWidth(c)).Height(32).Gap(3).
+				AlignItems(ui.Center).Padding(1, 0, 1, 0).Scrollbars(false).
+				TrackScroll(&a.tabScroll)
+			strip.Children(func() {
+				for i := range a.tabs {
+					a.tabItem(c, i)
+				}
+			})
+			// A tab let go past the last one goes to the end.
+			if from, ok := ui.Drop[tabDrag](strip); ok {
+				a.drop = &tabDrop{from: from.key}
+			}
 		})
-		// A tab let go past the last one goes to the end.
-		if from, ok := ui.Drop[tabDrag](strip); ok {
-			a.drop = &tabDrop{from: from.key}
+		// The bar's fixed end: a plus that never scrolls away, and the
+		// window's one corner button. Both ride over the strip, so a long
+		// row of tabs cannot push them off the bar.
+		tools := ui.Row(c).Absolute().Right(tabInset).Top(3 + (h-3-tabButton)/2).Height(tabButton).
+			Gap(tabGap).AlignItems(ui.Center)
+		tools.Children(func() {
+			kit.IconButtonSized(c, kit.Plus, tabButton, 13, design.Ink3, "新建任务  ⌘N", a.newThread)
+			a.sideToggle(c)
+		})
+	})
+}
+
+// The bar's fixed end, measured from the window's right edge: the plus, the
+// corner button and the gap between them. The strip stops short of it, so
+// the two never overlap however many tabs are open.
+const (
+	tabInset  = 10
+	tabButton = 26
+	tabGap    = 8
+	tabEnd    = tabInset + tabButton + tabGap + tabButton
+)
+
+// tabStripWidth is the room the tabs get: the bar runs the whole window less
+// the sidebar, the bar's own insets and its fixed end. The strip scrolls
+// inside that rather than growing to its content and pushing the buttons off
+// the bar.
+func (a *App) tabStripWidth(c *ui.Context) float32 {
+	w, _ := c.Size()
+	if a.collapsed {
+		w -= tabButton + 6 // the button that brings the sidebar back
+	} else {
+		w -= a.sideW
+	}
+	// The bar's left inset, its fixed end, and a little air between them so
+	// a clipped tab does not touch the plus.
+	w -= tabInset + tabEnd + 4
+	return maxf(w, 80)
+}
+
+// tabScrollbar is the strip's own indicator, a hairline over the tabs
+// rather than a bar inside them: the system's bar would take a lane away
+// from the names.
+func (a *App) tabScrollbar(c *ui.Context) {
+	w := a.tabStripWidth(c)
+	// The row is always there, so the strip does not grow a few DIPs the
+	// moment the tabs start to overflow.
+	row := ui.Row(c).Height(3).FillWidth().Padding(0, 10, 0, 10)
+	row.Children(func() {
+		if w <= 0 || a.tabScroll.MaxX <= 0 {
+			return
 		}
+		thumb := maxf(28, w*w/(w+a.tabScroll.MaxX))
+		at := (w - thumb) * (a.tabScroll.X / a.tabScroll.MaxX)
+		ui.Box(c).Height(3).Width(at)
+		ui.Box(c).Height(3).Width(thumb).Radius(1.5).
+			Background(design.Ink3)
 	})
 }
 
@@ -461,29 +523,40 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		if active {
 			color, ink, weight = design.Accent, design.Ink, 600
 		}
-		switch {
-		case t.Kind == TabThread && t.S != nil && t.S.Active:
-			kit.StatusDot(c, design.Accent, true)
-		case t.Kind == TabFile:
-			ui.Image(c, kit.FileGlyph(filepath.Base(t.Path))).Size(14, 14).Shrink(0)
-		default:
-			ui.Icon(c, t.icon()).FontSize(12.5).TextColor(color)
+		// The pointer turns the mark into the close button in place, so the
+		// name never shifts and no extra glyph has to fit beside it.
+		if btn.Hovered() {
+			kit.IconButtonSized(c, kit.X, 15, 9, design.Ink3, "关闭  ⌘W", func() {
+				a.closeTab(i)
+			})
+		} else {
+			switch {
+			case t.Kind == TabThread && t.S != nil && t.S.Active:
+				kit.StatusDot(c, design.Accent, true)
+			case t.Kind == TabFile:
+				ui.Image(c, kit.FileGlyph(filepath.Base(t.Path))).Size(14, 14).Shrink(0)
+			default:
+				ui.Icon(c, t.icon()).FontSize(12.5).TextColor(color)
+			}
 		}
 		name := ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(ink).
 			SingleLine().Ellipsis("…").MaxWidth(150)
 		if t.Temp {
 			name.Italic()
 		}
-		if active || btn.Hovered() {
-			kit.IconButtonSized(c, kit.X, 17, 8.5, design.Ink3, "关闭  ⌘W", func() {
-				a.closeTab(i)
-			})
-		} else {
-			ui.Box(c).Width(0).Height(1)
-		}
 	})
 	btn.Label(title)
 	btn.Tooltip(a.tabTip(t))
+	// A tab chosen from anywhere — the sidebar, a search hit, a new file —
+	// comes into the strip's view rather than staying off to the right.
+	if active {
+		if key := t.key(); a.tabReveal != key {
+			a.tabReveal = key
+			// At once, not glided: the tab was chosen, so it should be
+			// there when the frame lands.
+			btn.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
+		}
+	}
 	btn.OnClick(func() {
 		if a.clickGuarded() {
 			return

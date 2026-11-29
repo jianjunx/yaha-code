@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"fmt"
+
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
@@ -30,21 +32,14 @@ func (a *App) sideWidth() float32 {
 	return w
 }
 
-// sidePanels is the right edge: one flat column, flush to the window on
-// three sides. Its top row is the end of the window bar, so the expand
-// button stays in the same corner whether a view is open or not.
-func (a *App) sidePanels(c *ui.Context, bar ui.TitleBar) {
+// sidePanels is the right edge: the tool panel and the rail beside it,
+// both under the tab strip. The window's corner button lives at the end of
+// that strip, so it stays put whether a view is open or not.
+func (a *App) sidePanels(c *ui.Context) {
 	w := a.sideWidth()
 	col := ui.Column(c).Width(w).MinWidth(w).MaxWidth(w).Shrink(0).FillHeight().
 		Background(design.Surface)
 	col.Children(func() {
-		top := ui.Row(c).Height(barHeight(bar)).FillWidth().Background(design.Surface).
-			BorderWidth(0, 0, 1, 0).BorderColor(design.Line).
-			Padding(0, 8, 0, 8).AlignItems(ui.Center).Justify(ui.End)
-		top.DragWindow()
-		top.Children(func() {
-			a.sideToggle(c)
-		})
 		row := ui.Row(c).Grow(1).AlignItems(ui.Stretch)
 		row.Children(func() {
 			if a.panel != PanelNone {
@@ -87,7 +82,7 @@ func (a *App) toggleSidePanel() {
 // railCard is the strip of views at the window's edge.
 func (a *App) railCard(c *ui.Context) {
 	card := ui.Column(c).Width(railWidth).MinWidth(railWidth).MaxWidth(railWidth).Shrink(0).FillHeight().
-		Background(design.Surface).PaddingY(8).AlignItems(ui.Center).Gap(2)
+		Background(design.Surface).PaddingY(8).AlignItems(ui.Center).Gap(6)
 	card.Children(func() {
 		a.railView(c, kit.Files, "资源管理器  ⌘B", PanelExplorer)
 		a.railView(c, kit.Search, "搜索  ⇧⌘F", PanelSearch)
@@ -98,7 +93,8 @@ func (a *App) railCard(c *ui.Context) {
 	})
 }
 
-// railView is one view button, painted with its panel when that is open.
+// railView is one view button, painted with its panel when that is open,
+// and a count of changed files on the Git one, as an editor shows.
 func (a *App) railView(c *ui.Context, ic *ui.SVG, tip string, p Panel) {
 	active := a.panel == p
 	b := ui.ButtonBase(c).Size(30, 30).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
@@ -114,10 +110,30 @@ func (a *App) railView(c *ui.Context, ic *ui.SVG, tip string, p Panel) {
 			color = design.Ink
 		}
 		ui.Icon(c, ic).FontSize(15.5).TextColor(color)
+		if p == PanelGit {
+			if n := a.changeCount(); n > 0 {
+				label := fmt.Sprint(n)
+				if n > 99 {
+					label = "99+"
+				}
+				badge := ui.Row(c).Absolute().Right(-1).Bottom(-1).Height(14).
+					MinWidth(14).PaddingX(3).Radius(999).Background(design.Accent).
+					AlignItems(ui.Center).Justify(ui.Center)
+				badge.Children(func() {
+					ui.Text(c, label).FontSize(8.5).FontWeight(700).
+						TextColor(design.OnAccent).SingleLine()
+				})
+			}
+		}
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
 	b.OnClick(func() { a.togglePanel(p) })
+}
+
+// changeCount is how many files Git reports changed, staged or not.
+func (a *App) changeCount() int {
+	return len(a.git.Staged) + len(a.git.Changed) + len(a.git.Untracked)
 }
 
 // railAction is a button that does something rather than open a panel.
@@ -141,11 +157,12 @@ func (a *App) railAction(c *ui.Context, ic *ui.SVG, tip string, on bool, fn func
 	b.OnClick(fn)
 }
 
-// panelCard is the tool beside the rail: the same surface as the rail, with
-// no card around it, so the two read as one flat column.
+// panelCard is the tool beside the rail: the same surface as the rail, so
+// the two read as one column, with a hairline on each side separating it
+// from the page and from the rail.
 func (a *App) panelCard(c *ui.Context) {
 	card := ui.Column(c).Width(a.panelW).MinWidth(a.panelW).MaxWidth(a.panelW).Shrink(0).FillHeight().
-		Background(design.Surface)
+		Background(design.Surface).BorderWidth(0, 1, 0, 1).BorderColor(design.Line)
 	if !a.resizing {
 		card.Transition(ui.ElementTransition{
 			Animation: &design.EaseOutStrong,
