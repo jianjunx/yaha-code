@@ -11,6 +11,15 @@ import (
 // item that calls the same handler ⌘W does. The Window menu keeps the
 // system's minimize and zoom, which nothing of ours replaces.
 
+// The system menus are written out item by item rather than taken as
+// {Role: RoleEditMenu} & co: MyGo ships one locale catalog (English), so a
+// role menu's own title and items come out in English next to the app's
+// Chinese ones. An item keeps its native behavior through its Role — the
+// platform menu binds the selector from the role and the key equivalent
+// from the role's default — so labeling them in Chinese changes only the
+// words, never what 撤销 or ⌘M do. 服务 is left out on purpose: without a
+// submenu of its own it is an item that answers nothing.
+
 // menuAction turns one of the app's handlers into a menu item's click.
 // The menu calls it on the main thread, the thread the UI lives on.
 func (a *App) menuAction(fn func()) func(*mygo.MenuItem, *mygo.Window) {
@@ -19,9 +28,17 @@ func (a *App) menuAction(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 
 func (a *App) installMenu() {
 	sep := &mygo.MenuItem{Type: mygo.MenuItemSeparator}
+	name := mygo.App.Name()
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-		// The app menu is the system's: About, Hide, Quit and the rest.
-		{Role: mygo.RoleAppMenu},
+		{Label: name, Submenu: []*mygo.MenuItem{
+			{Label: "关于 " + name, Role: mygo.RoleAbout},
+			sep,
+			{Label: "隐藏 " + name, Role: mygo.RoleHide},
+			{Label: "隐藏其他", Role: mygo.RoleHideOthers},
+			{Label: "全部显示", Role: mygo.RoleUnhide},
+			sep,
+			{Label: "退出 " + name, Role: mygo.RoleQuit},
+		}},
 		{Label: "文件", Submenu: []*mygo.MenuItem{
 			{ID: "file.newTask", Label: "新建任务", Accelerator: "CmdOrCtrl+N",
 				Click: a.menuAction(a.newThread)},
@@ -33,9 +50,22 @@ func (a *App) installMenu() {
 			{ID: "file.closeTab", Label: "关闭标签", Accelerator: "CmdOrCtrl+W",
 				Click: a.menuAction(func() { a.closeTab(a.tabIndex) })},
 		}},
-		// The edit menu stays the system's: the standard commands of a
-		// text field, in the language the app shows for.
-		{Role: mygo.RoleEditMenu},
+		{Label: "编辑", Submenu: []*mygo.MenuItem{
+			{Label: "撤销", Role: mygo.RoleUndo},
+			{Label: "重做", Role: mygo.RoleRedo},
+			sep,
+			{Label: "剪切", Role: mygo.RoleCut},
+			{Label: "复制", Role: mygo.RoleCopy},
+			{Label: "粘贴", Role: mygo.RolePaste},
+			{Label: "粘贴并匹配样式", Role: mygo.RolePasteAndMatchStyle},
+			{Label: "删除", Role: mygo.RoleDelete},
+			{Label: "全选", Role: mygo.RoleSelectAll},
+			sep,
+			{Label: "语音", Submenu: []*mygo.MenuItem{
+				{Label: "开始朗读", Role: mygo.RoleStartSpeaking},
+				{Label: "停止朗读", Role: mygo.RoleStopSpeaking},
+			}},
+		}},
 		{Label: "显示", Submenu: []*mygo.MenuItem{
 			{ID: "view.explorer", Label: "资源管理器", Accelerator: "CmdOrCtrl+B",
 				Click: a.menuAction(func() { a.togglePanel(PanelExplorer) })},
@@ -52,6 +82,11 @@ func (a *App) installMenu() {
 			{ID: "view.settings", Label: "设置…", Accelerator: "CmdOrCtrl+,",
 				Click: a.menuAction(a.toggleSettings)},
 		}},
-		{Role: mygo.RoleWindowMenu},
+		{Label: "窗口", Submenu: []*mygo.MenuItem{
+			{Label: "最小化", Role: mygo.RoleMinimize},
+			{Label: "缩放", Role: mygo.RoleZoom},
+			sep,
+			{Label: "前置全部窗口", Role: mygo.RoleFront},
+		}},
 	}))
 }
