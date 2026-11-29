@@ -274,3 +274,28 @@ func TestStripLaneDrags(t *testing.T) {
 		t.Fatal("the lane still grabs after the pointer let go")
 	}
 }
+
+// TestPanelGivesWayToTheRail pins what a narrow window must not do: push
+// the rail off the edge because the panel kept the width it was left at.
+func TestPanelGivesWayToTheRail(t *testing.T) {
+	const win, side = 960, 244
+	avail := float32(win - side)
+	if got := panelWidthFor(500, avail); got != avail-railWidth-chatMin {
+		t.Fatalf("panel %v, want %v", got, avail-railWidth-chatMin)
+	}
+	// The four columns add up to the window, so nothing spills past its
+	// right edge.
+	got := panelWidthFor(500, avail)
+	if total := side + chatMin + got + railWidth; total != win {
+		t.Fatalf("columns add up to %v, want %v", total, win)
+	}
+	// A window with room keeps the panel at the width it was left at.
+	if got := panelWidthFor(306, float32(1180-244)); got != 306 {
+		t.Fatalf("wide window: panel %v, want 306", got)
+	}
+	// Even a page with no room leaves the panel its minimum, so the rail
+	// keeps its place.
+	if got := panelWidthFor(500, 100); got != panelMin {
+		t.Fatalf("cramped page: panel %v, want %v", got, panelMin)
+	}
+}

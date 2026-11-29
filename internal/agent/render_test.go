@@ -306,7 +306,7 @@ func TestRenderScreens(t *testing.T) {
 		plain("ok  \tmy-codex/internal/workspace\t0.44s", "#1f7a4d"),
 		prompt(""),
 	}
-	term := &termTab{Name: "zsh", Lines: lines}
+	term := &termTab{Name: "zsh", Lines: lines, Open: true, Hold: true}
 	term.List.FollowEnd = true
 	a.terms = []*termTab{term}
 	a.termIndex = 0

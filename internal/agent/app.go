@@ -509,9 +509,13 @@ func (a *App) connect() {
 			// A panel restored from the last session loads its contents.
 			a.syncPanel()
 			// So does the drawer: a terminal left open comes back with a
-			// shell in it, not an empty frame.
+			// shell in it, not an empty frame, and takes the keyboard
+			// unless something else was asked for.
 			if a.termOpen && len(a.terms) == 0 {
 				a.ensureTerm()
+			}
+			if a.termOpen && a.draft == "" && a.startupPrompt == "" {
+				a.focusTerm()
 			}
 			if a.startupPrompt != "" {
 				a.draft = a.startupPrompt
@@ -1620,7 +1624,7 @@ func (a *App) dividers(c *ui.Context, bar ui.TitleBar) {
 	}
 	if a.panel != PanelNone {
 		h := ui.Box(c).Absolute().Top(barHeight(bar)).Bottom(0).
-			Right(a.sideWidth() - 3).Width(6).Cursor(ui.CursorResizeEW)
+			Right(a.sideWidth(c) - 3).Width(6).Cursor(ui.CursorResizeEW)
 		// The panel grows as the pointer goes left.
 		if a.dragWidth(h, &a.panelW, -1, 240, 560) {
 			held = true

@@ -50,14 +50,11 @@ func (a *App) chat(c *ui.Context) {
 // the pane allows.
 func (a *App) contentWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	w -= a.sideW + a.sideWidth()
+	w -= a.sideW + a.sideWidth(c)
 	if w > 796 {
 		return 796
 	}
-	if w < 360 {
-		return 360
-	}
-	return w
+	return maxf(w, 0)
 }
 
 func (a *App) chatRow(c *ui.Context, s *Session, it *codex.Item) {

@@ -23,20 +23,44 @@ const (
 // it is as wide as the divider was last left.
 const railWidth float32 = 42
 
+// panelMin is the narrowest the panel goes when the window runs out of room,
+// and chatMin the room the conversation keeps before the panel gives way.
+const (
+	panelMin float32 = 240
+	chatMin  float32 = 300
+)
+
 // sideWidth is the room the strip takes from the page.
-func (a *App) sideWidth() float32 {
-	w := railWidth
-	if a.panel != PanelNone {
-		w += a.panelW
+func (a *App) sideWidth(c *ui.Context) float32 {
+	if a.panel == PanelNone {
+		return railWidth
 	}
-	return w
+	return railWidth + a.panelWidth(c)
+}
+
+// panelWidth is the width the panel really gets: the one the divider was
+// left at, unless the window cannot hold it and still leave the rail and a
+// readable conversation. Narrowing the window then squeezes the panel, while
+// the width it remembers stays put, so widening it brings the panel back.
+func (a *App) panelWidth(c *ui.Context) float32 {
+	w, _ := c.Size()
+	return panelWidthFor(a.panelW, w-a.sideW)
+}
+
+// panelWidthFor is the same maths for a page with avail DIPs to share
+// between the conversation and the right column.
+func panelWidthFor(want, avail float32) float32 {
+	if avail > 0 {
+		want = minf(want, avail-railWidth-chatMin)
+	}
+	return maxf(want, panelMin)
 }
 
 // sidePanels is the right edge: the tool panel and the rail beside it,
 // both under the tab strip. The window's corner button lives at the end of
 // that strip, so it stays put whether a view is open or not.
 func (a *App) sidePanels(c *ui.Context) {
-	w := a.sideWidth()
+	w := a.sideWidth(c)
 	col := ui.Column(c).Width(w).MinWidth(w).MaxWidth(w).Shrink(0).FillHeight().
 		Background(design.Surface)
 	col.Children(func() {
@@ -161,7 +185,7 @@ func (a *App) railAction(c *ui.Context, ic *ui.SVG, tip string, on bool, fn func
 // the two read as one column, with a hairline on each side separating it
 // from the page and from the rail.
 func (a *App) panelCard(c *ui.Context) {
-	card := ui.Column(c).Width(a.panelW).MinWidth(a.panelW).MaxWidth(a.panelW).Shrink(0).FillHeight().
+	card := ui.Column(c).Width(a.panelWidth(c)).MinWidth(a.panelWidth(c)).MaxWidth(a.panelWidth(c)).Shrink(0).FillHeight().
 		Background(design.Surface).BorderWidth(0, 1, 0, 1).BorderColor(design.Line)
 	if !a.resizing {
 		card.Transition(ui.ElementTransition{

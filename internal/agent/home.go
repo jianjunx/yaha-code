@@ -103,14 +103,11 @@ func (a *App) suggestions(c *ui.Context) {
 // homeWidth is the composer's width: the reference's 720 DIPs, or what fits.
 func (a *App) homeWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	w -= a.sideW + a.sideWidth() + 96
+	w -= a.sideW + a.sideWidth(c) + 96
 	if w > 724 {
 		return 724
 	}
-	if w < 400 {
-		return 400
-	}
-	return w
+	return maxf(w, 0)
 }
 
 // errorBanner explains a failed connection and offers a retry.

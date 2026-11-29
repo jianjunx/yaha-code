@@ -116,3 +116,24 @@ func TestTermLive(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenLineFollowsTheNewline keeps the window honest about where the
+// shell's cursor sits: a line the program has not ended is still open, and
+// that is the line the command line shares.
+func TestOpenLineFollowsTheNewline(t *testing.T) {
+	tm := &Term{}
+	if tm.OpenLine() {
+		t.Fatal("a fresh term has no open line")
+	}
+	tm.scr.write([]byte("\x1b[32m➜ \x1b[34mmy-codex "))
+	if !tm.OpenLine() {
+		t.Fatal("a prompt without a newline leaves its line open")
+	}
+	if got := tm.Snapshot(); len(got) != 1 || got[0].Text() != "➜ my-codex " {
+		t.Fatalf("snapshot %+v", got)
+	}
+	tm.scr.write([]byte("ls\r\n"))
+	if tm.OpenLine() {
+		t.Fatal("a newline ended the line")
+	}
+}

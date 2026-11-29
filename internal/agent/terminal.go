@@ -31,9 +31,14 @@ type termTab struct {
 	Hist   []string
 	HistAt int
 	Dir    string
-	// Focus asks for the keyboard on the next build, after a click on the
-	// screen or a new tab.
-	Focus bool
+	// Open says the shell's last line is still being written, so the
+	// command line goes after it on the same row, where the shell's cursor
+	// is, instead of on a row of its own.
+	Open bool
+	// Hold is the drawer's claim on the keyboard: while nothing else takes
+	// text, the command line keeps the cursor — even when the screen is
+	// rebuilt under it as output arrives.
+	Hold bool
 }
 
 // activeTerm is the tab on screen, or nil.
@@ -49,6 +54,8 @@ func (a *App) toggleTerminal() {
 	a.termOpen = !a.termOpen
 	if a.termOpen {
 		a.ensureTerm()
+		// The drawer came forward: the cursor blinks in it, ready to type.
+		a.focusTerm()
 	}
 	a.saveState()
 }
@@ -74,9 +81,12 @@ func (a *App) ensureTerm() {
 
 // newTerm adds a shell beside the ones already open, and shows it.
 func (a *App) newTerm() {
+	for _, old := range a.terms {
+		old.Hold = false
+	}
 	t := &termTab{Name: "zsh"}
 	t.List.FollowEnd = true
-	t.Focus = true
+	t.Hold = true
 	a.terms = append(a.terms, t)
 	a.termIndex = len(a.terms) - 1
 	a.termOpen = true
@@ -138,8 +148,9 @@ func (a *App) startTerm(t *termTab, dir string) {
 
 func (a *App) restartTerm() {
 	if t := a.activeTerm(); t != nil {
-		t.Lines = nil
+		t.Lines, t.Open = nil, false
 		a.startTerm(t, a.workdir())
+		a.focusTerm()
 	}
 }
 
@@ -149,6 +160,7 @@ func (a *App) syncTerm(t *termTab) {
 		return
 	}
 	t.Lines = t.Term.Snapshot()
+	t.Open = t.Term.OpenLine()
 }
 
 // runTerm types a command into the shell on screen.
@@ -194,7 +206,7 @@ func (a *App) clearTerm() {
 		if t.Term != nil {
 			t.Term.Clear()
 		}
-		t.Lines = nil
+		t.Lines, t.Open = nil, false
 	}
 }
 
@@ -318,7 +330,7 @@ func (a *App) termTabItem(c *ui.Context, i int) {
 			return
 		}
 		a.termIndex = i
-		t.Focus = true
+		a.focusTerm()
 	})
 	btn.PopoverMenu(func(m *ui.Menu) {
 		if m.Item("新建终端").Chosen() {
@@ -355,40 +367,56 @@ func (a *App) termScreen(c *ui.Context) {
 	// Tell the shell how wide the panel is, so it wraps as it should.
 	if t.Term != nil {
 		w, _ := c.Size()
-		cols := int((w - a.sideW - a.sideWidth() - 28) / 7.0)
+		cols := int((w - a.sideW - a.sideWidth(c) - 28) / 7.0)
 		rows := int((a.termHeight - 78) / 15)
 		t.Term.Resize(cols, rows)
 	}
 	t.List.FollowEnd = true
 	// The command line is the list's last row, so it sits where the shell
-	// last printed instead of floating at the bottom of a tall empty box.
-	count := len(t.Lines) + 1
+	// last printed instead of floating at the bottom of a tall empty box —
+	// and when the shell left a line open (a prompt), it shares that row,
+	// right after the point the shell's own cursor is at.
+	count := len(t.Lines)
+	if !t.Open {
+		count++
+	}
 	list := ui.List(c, &t.List, count, func(i int) {
 		if i == len(t.Lines) {
 			a.termPrompt(c, t)
 			return
 		}
-		a.termLine(c, t.Lines[i])
+		last := t.Open && i == len(t.Lines)-1
+		a.termLine(c, t, t.Lines[i], last)
 	}).Height(0).Grow(1).Background(design.TermBg).
-		Padding(0, 8, 0, 10).Gap(0).Justify(ui.Start)
-	list.OnClick(func() { t.Focus = true })
+		Padding(3, 8, 0, 10).Gap(0).Justify(ui.Start)
+	list.OnClick(func() { t.Hold = true })
 }
 
-func (a *App) termLine(c *ui.Context, line shell.Line) {
-	ui.Row(c).FillWidth().Gap(0).AlignItems(ui.Center).Children(func() {
+func (a *App) termLine(c *ui.Context, t *termTab, line shell.Line, tail bool) {
+	row := ui.Row(c).FillWidth().Gap(0).AlignItems(ui.Center)
+	if tail {
+		row.Height(19)
+	}
+	row.Children(func() {
 		if len(line.Runs) == 0 {
 			ui.Text(c, " ").Font("monospace").FontSize(11.2).NoWrap()
-			return
+		} else {
+			for _, run := range carrySpaces(line.Runs) {
+				text := ui.Text(c, run.Text).Font(design.Mono).FontSize(11.2).NoWrap().
+					TextColor(termColor(run.Style))
+				if run.Style.Bold {
+					text.FontWeight(600)
+				}
+				if run.Style.Dim {
+					text.Opacity(0.7)
+				}
+			}
 		}
-		for _, run := range carrySpaces(line.Runs) {
-			text := ui.Text(c, run.Text).Font(design.Mono).FontSize(11.2).NoWrap().
-				TextColor(termColor(run.Style))
-			if run.Style.Bold {
-				text.FontWeight(600)
-			}
-			if run.Style.Dim {
-				text.Opacity(0.7)
-			}
+		if tail {
+			// The prompt ends with a space the text layout drops; keep the
+			// cursor off the glyph it follows.
+			ui.Box(c).Width(6)
+			a.termField(c, t, 19)
 		}
 	})
 }
@@ -412,41 +440,62 @@ func carrySpaces(runs []shell.Run) []shell.Run {
 	return out
 }
 
-// termPrompt is the line under the shell's own prompt: a bare field in the
-// terminal's own type, with no frame around it, so the drawer shows one
-// continuous sheet of text.
+// termPrompt is the command line on a row of its own, for when the shell
+// ended its last line: the cursor then belongs on a fresh row, as it would
+// in a terminal.
 func (a *App) termPrompt(c *ui.Context, t *termTab) {
 	row := ui.Row(c).FillWidth().Height(19).AlignItems(ui.Center)
 	row.Children(func() {
-		field := ui.TextInputBase(c, &t.Input).Font(design.Mono).FontSize(11.2).
-			TextColor(design.TermInk).Grow(1).Height(19).
-			Background(ui.Transparent).BorderWidth(0).Padding(0)
-		field.OnTextKey(func(k ui.TextKey) bool {
-			switch k.Key {
-			case ui.KeyEnter:
-				cmd := k.Text()
-				k.SetText("")
-				a.runTerm(cmd)
-				return true
-			case ui.KeyUp:
-				k.SetText(a.termRecall(-1))
-				return true
-			case ui.KeyDown:
-				k.SetText(a.termRecall(1))
-				return true
-			case ui.KeyC:
-				if k.Mods&ui.Ctrl != 0 && k.Text() == "" {
-					a.interruptTerm()
-					return true
-				}
-			}
-			return false
-		})
-		if t.Focus {
-			t.Focus = false
-			field.Focus()
-		}
+		a.termField(c, t, 19)
 	})
+}
+
+// termField is the bare input of the command line: the terminal's own type,
+// no frame around it, so the drawer shows one continuous sheet of text. It
+// takes the keyboard whenever the drawer opens or its tab comes forward.
+func (a *App) termField(c *ui.Context, t *termTab, height float32) {
+	if t == nil {
+		return
+	}
+	field := ui.TextInputBase(c, &t.Input).Font(design.Mono).FontSize(11.2).
+		TextColor(design.TermInk).Grow(1).Height(height).
+		Background(ui.Transparent).BorderWidth(0).Padding(0)
+	field.OnTextKey(func(k ui.TextKey) bool {
+		switch k.Key {
+		case ui.KeyEnter:
+			cmd := k.Text()
+			k.SetText("")
+			a.runTerm(cmd)
+			return true
+		case ui.KeyUp:
+			k.SetText(a.termRecall(-1))
+			return true
+		case ui.KeyDown:
+			k.SetText(a.termRecall(1))
+			return true
+		case ui.KeyC:
+			if k.Mods&ui.Ctrl != 0 && k.Text() == "" {
+				a.interruptTerm()
+				return true
+			}
+		}
+		return false
+	})
+	// The keyboard goes to the drawer as soon as the window can take it —
+	// and comes back to it if a rebuild took it away while output arrived.
+	// It never takes the keyboard from something that takes text (the
+	// conversation's input, an open editor), so clicking there still works.
+	if t.Hold && c.WindowActive() && !field.Focused() && !c.FocusTakesText() {
+		field.Focus()
+	}
+}
+
+// focusTerm asks the shell on screen for the keyboard: the cursor blinks
+// where the command goes, and typing works without a click first.
+func (a *App) focusTerm() {
+	for i, t := range a.terms {
+		t.Hold = i == a.termIndex
+	}
 }
 
 // termColor is a run's ink. The shell reads SGR from the program, and the

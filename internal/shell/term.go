@@ -229,6 +229,16 @@ func (t *Term) Snapshot() []Line {
 	return out
 }
 
+// OpenLine reports whether the last line of Snapshot is still being written:
+// the program has not ended it with a newline, so that is where its cursor
+// sits. A prompt is the usual case, and the window puts its command line
+// there rather than on a row of its own.
+func (t *Term) OpenLine() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.scr.cur) > 0
+}
+
 // Close ends the shell and the programs it started.
 func (t *Term) Close() {
 	t.mu.Lock()
