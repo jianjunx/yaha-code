@@ -1,4 +1,4 @@
-// Command icon draws the app's icon: the squircle and the mark on it.
+// Command icon draws the app's icon: the white ground and the mark on it.
 //
 // The icon is generated rather than kept as a binary blob, so the mark
 // stays a piece of code that can be adjusted and re-rendered.
@@ -14,8 +14,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-
-	"my-codex/internal/design"
+	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -29,38 +29,113 @@ const (
 
 // The mark is drawn on a 24 grid, the same grid the app's icons use, and
 // scaled up to the canvas. The number is the size of that grid: the mark
-// itself fills 62% of it, so 780 puts the Y at roughly half the canvas.
-const markRatio = 780.0 / canvas
+// itself fills about 85% of it, so 870 puts the Y at two thirds of the
+// canvas.
+const markRatio = 870.0 / canvas
 
-// svg builds an SVG from a body, the way the icon set does: one stroke
-// width, round joins, no fill.
-func svg(body string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`))
+// The colors of the mark. The ground is plain white; the Y is the app's
+// accent; the speed lines behind it are a step lighter, so the letter
+// stays the loudest thing on the ground.
+const (
+	ground = "#ffffff"
+	letter = "#0285ff"
+	trail  = "#5aabff"
+)
+
+// pt is a point on the 24 grid.
+type pt struct{ x, y float32 }
+
+// shear leans a shape to the right, the way an italic does: the top of
+// the shape moves right, the bottom stays where it was.
+func shear(pts []pt, k, base float32) []pt {
+	out := make([]pt, len(pts))
+	for i, p := range pts {
+		out[i] = pt{x: p.x + k*(base-p.y), y: p.y}
+	}
+	return out
 }
 
-// The mark: a solid Y, the first letter of the name, with the arms cut on
-// a slant at the top. The slant is what separates it from a typed letter:
-// the arms end in the angles of a code bracket, and the mark reads as a Y
-// and as a pair of chevrons at the same time.
-var mark = svg(`<path d="M4.6 4.4h4.3L12 10.9l3.1-6.5h4.3l-4.8 8.6v6.6H9.4v-6.6z" fill="currentColor" stroke="none"/>`)
+// path turns points into a closed SVG path.
+func path(pts []pt) string {
+	var b strings.Builder
+	for i, p := range pts {
+		if i == 0 {
+			b.WriteString("M")
+		} else {
+			b.WriteString("L")
+		}
+		b.WriteString(strconv.FormatFloat(float64(p.x), 'f', 2, 32))
+		b.WriteString(" ")
+		b.WriteString(strconv.FormatFloat(float64(p.y), 'f', 2, 32))
+	}
+	b.WriteString("Z")
+	return b.String()
+}
+
+// rect is a bar of the trail.
+func rect(x, y, w, h float32) string {
+	f := func(v float32) string { return strconv.FormatFloat(float64(v), 'f', 2, 32) }
+	return "M" + f(x) + " " + f(y) + "h" + f(w) + "v" + f(h) + "h" + f(-w) + "Z"
+}
+
+// The Y, drawn upright first: the outer corner of the left arm, the inner
+// corner of it, the bottom of the V, the inner corner of the right arm,
+// the outer corner of it, and the stem.
+var yUpright = []pt{
+	{5.4, 4.6},
+	{9.3, 4.6},
+	{12.0, 10.8},
+	{14.7, 4.6},
+	{18.6, 4.6},
+	{14.4, 13.0},
+	{14.4, 19.4},
+	{9.6, 19.4},
+	{9.6, 13.0},
+}
+
+// The lean of the letter, and the three bars of the trail behind it.
+const (
+	lean = 0.19
+	barH = 1.2
+)
+
+// trailBars are the three horizontal lines: x of the left end, x of the
+// right end, and the y of the top. They all end at the same x, so the
+// three of them make a wedge pointing at the letter — a trail of speed,
+// the way the Go mark trails its wordmark.
+var trailBars = [][3]float32{
+	{0.8, 7.0, 4.6},
+	{2.4, 7.0, 7.6},
+	{4.0, 7.0, 10.6},
+}
+
+// markSVG draws the letter and the trail. The letter is sheared; the
+// trail stays horizontal, the way rules under italic type do.
+func markSVG(trailColor string, bars [][3]float32) *ui.SVG {
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">`)
+	b.WriteString(`<path d="` + path(shear(yUpright, lean, 19.4)) + `" fill="` + letter + `"/>`)
+	for _, bar := range bars {
+		b.WriteString(`<path d="` + rect(bar[0], bar[2], bar[1]-bar[0], barH) + `" fill="` + trailColor + `"/>`)
+	}
+	b.WriteString(`</svg>`)
+	return ui.MustParseSVG([]byte(b.String()))
+}
+
+// The mark as it ships.
+var mark = markSVG(trail, trailBars)
 
 // The alternatives, kept so the mark can be compared before it is changed.
 var alternatives = []struct {
 	name  string
 	glyph *ui.SVG
 }{
-	{"proportional", svg(`<path d="M4.6 4.4h4.3L12 10.9l3.1-6.5h4.3l-4.8 8.6v6.6H9.4v-6.6z" fill="currentColor" stroke="none"/>`)},
-	{"proportional-cut", svg(`<path d="M4.4 5.2 8.9 4.4 12 10.9 15.1 4.4 19.6 5.2l-5 8.4v6H9.4v-6z" fill="currentColor" stroke="none"/>`)},
-	{"proportional-wide", svg(`<path d="M4.2 4.4h4.6L12 11.2l3.2-6.8h4.6l-5.3 8.9v6.3H9.5v-6.3z" fill="currentColor" stroke="none"/>`)},
-	{"plain-y", svg(`<path d="M3.6 4.4h4.6L12 10.6l3.8-6.2h4.6l-5.9 8.8v6.4H9.5v-6.4z" fill="currentColor" stroke="none"/>`)},
-	{"stroke-y", svg(`<path d="M5.2 5.4 12 12.8 18.8 5.4" stroke-width="2.8"/><path d="M12 12.8v6.6" stroke-width="2.8"/>`)},
-	{"slash-tail", svg(`<path d="M5.2 5.4 12 12.8 18.8 5.4" stroke-width="2.8"/><path d="M12.4 12.6 10.4 19.4" stroke-width="2.8"/>`)},
-	{"brackets", svg(`<path d="M8.8 5.6 4 12l4.8 6.4" stroke-width="2.6"/><path d="M15.2 5.6 20 12l-4.8 6.4" stroke-width="2.6"/><path d="M12 9.6v9.8" stroke-width="2.6"/>`)},
-	{"slash-foot", svg(`<path d="M3.6 4.4h4.6L12 10.6l3.8-6.2h4.6l-5.9 8.8v4.4L9.5 19.6v-6.4z" fill="currentColor" stroke="none"/>`)},
-	{"y-c", svg(`<path d="M5.2 5.4 12 12.8 18.8 5.4" stroke-width="2.8"/><path d="M12 12.8v2.4c0 3.4-2.6 5.2-5.2 4.4-2.2-.7-3.2-3.1-2.4-5.1" stroke-width="2.8"/>`)},
+	{"even-trail", markSVG(trail, [][3]float32{{0.8, 7.0, 4.6}, {0.8, 7.0, 7.6}, {0.8, 7.0, 10.6}})},
+	{"stepped-trail", markSVG(trail, [][3]float32{{0.8, 7.0, 4.6}, {0.8, 5.6, 7.6}, {0.8, 4.2, 10.6}})},
+	{"same-blue", markSVG(letter, trailBars)},
 }
 
-// iconView draws the squircle with the mark centred on it. It scales to
+// iconView draws the ground with the mark centred on it. It scales to
 // whatever size it is rendered at, so a contact sheet and the real icon
 // are the same drawing.
 func iconView(glyph *ui.SVG) func(c *ui.Context) {
@@ -68,10 +143,10 @@ func iconView(glyph *ui.SVG) func(c *ui.Context) {
 		w, h := c.Size()
 		size := min(w, h)
 		ui.Box(c).Size(size, size).Radius(size * radius / canvas).
-			Gradient(design.Accent, design.Purple, 135).
+			Background(ui.Hex(ground)).
 			Justify(ui.Center).AlignItems(ui.Center).
 			Children(func() {
-				ui.Icon(c, glyph).FontSize(size * markRatio).TextColor(ui.Hex("#ffffff"))
+				ui.Image(c, glyph).Size(size*markRatio, size*markRatio)
 			})
 	}
 }
