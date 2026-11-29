@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,111 +29,211 @@ const (
 )
 
 // The mark is drawn on a 24 grid, the same grid the app's icons use, and
-// scaled up to the canvas. The number is the size of that grid: the mark
-// itself fills about 85% of it, so 870 puts the Y at two thirds of the
-// canvas.
-const markRatio = 870.0 / canvas
+// scaled up to the canvas.
+const markRatio = 850.0 / canvas
 
-// The colors of the mark. The ground is plain white; the Y is the app's
-// accent; the speed lines behind it are a step lighter, so the letter
-// stays the loudest thing on the ground.
+// The colors of the mark. The ground is plain white; the letters are the
+// app's accent; the speed lines behind them are a step lighter, so the
+// letter stays the loudest thing on the ground.
 const (
 	ground = "#ffffff"
 	letter = "#0285ff"
 	trail  = "#5aabff"
 )
 
-// pt is a point on the 24 grid.
-type pt struct{ x, y float32 }
-
-// shear leans a shape to the right, the way an italic does: the top of
-// the shape moves right, the bottom stays where it was.
-func shear(pts []pt, k, base float32) []pt {
-	out := make([]pt, len(pts))
-	for i, p := range pts {
-		out[i] = pt{x: p.x + k*(base-p.y), y: p.y}
-	}
-	return out
+// f formats a number for an SVG path.
+func f(v float32) string {
+	return strconv.FormatFloat(float64(v), 'f', 2, 32)
 }
 
-// path turns points into a closed SVG path.
-func path(pts []pt) string {
-	var b strings.Builder
-	for i, p := range pts {
-		if i == 0 {
-			b.WriteString("M")
-		} else {
-			b.WriteString("L")
+// corner is a point of a letter's outline together with how round that
+// corner should be.
+type corner struct {
+	x, y float32
+	r    float32
+}
+
+// roundedPath draws a closed outline whose every corner is rounded: each
+// corner becomes a quadratic curve that starts and ends on the two edges
+// meeting there. A letter drawn this way keeps its weight but loses the
+// sharp edges, and reads as soft rather than machined.
+func roundedPath(cs []corner) string {
+	n := len(cs)
+	entry := make([]corner, n)
+	exit := make([]corner, n)
+	for i, c := range cs {
+		prev, next := cs[(i-1+n)%n], cs[(i+1)%n]
+		d1 := math.Hypot(float64(prev.x-c.x), float64(prev.y-c.y))
+		d2 := math.Hypot(float64(next.x-c.x), float64(next.y-c.y))
+		// A corner may not eat more than half of the edge it sits on.
+		r1 := math.Min(float64(c.r), d1/2)
+		r2 := math.Min(float64(c.r), d2/2)
+		entry[i] = corner{
+			x: c.x + float32(float64(prev.x-c.x)/d1*r1),
+			y: c.y + float32(float64(prev.y-c.y)/d1*r1),
 		}
-		b.WriteString(strconv.FormatFloat(float64(p.x), 'f', 2, 32))
-		b.WriteString(" ")
-		b.WriteString(strconv.FormatFloat(float64(p.y), 'f', 2, 32))
+		exit[i] = corner{
+			x: c.x + float32(float64(next.x-c.x)/d2*r2),
+			y: c.y + float32(float64(next.y-c.y)/d2*r2),
+		}
+	}
+	var b strings.Builder
+	b.WriteString("M" + f(entry[0].x) + " " + f(entry[0].y))
+	for j := 0; j < n; j++ {
+		if j > 0 {
+			b.WriteString("L" + f(entry[j].x) + " " + f(entry[j].y))
+		}
+		b.WriteString("Q" + f(cs[j].x) + " " + f(cs[j].y) + " " + f(exit[j].x) + " " + f(exit[j].y))
 	}
 	b.WriteString("Z")
 	return b.String()
 }
 
-// rect is a bar of the trail.
-func rect(x, y, w, h float32) string {
-	f := func(v float32) string { return strconv.FormatFloat(float64(v), 'f', 2, 32) }
-	return "M" + f(x) + " " + f(y) + "h" + f(w) + "v" + f(h) + "h" + f(-w) + "Z"
+// circlePath is a circle written as a path, so that two of them can be
+// cut out of one shape — the counter of the a.
+func circlePath(cx, cy, r float32) string {
+	return "M" + f(cx-r) + " " + f(cy) +
+		"A" + f(r) + " " + f(r) + " 0 1 0 " + f(cx+r) + " " + f(cy) +
+		"A" + f(r) + " " + f(r) + " 0 1 0 " + f(cx-r) + " " + f(cy) + "Z"
 }
 
-// The Y, drawn upright first: the outer corner of the left arm, the inner
-// corner of it, the bottom of the V, the inner corner of the right arm,
-// the outer corner of it, and the stem.
-var yUpright = []pt{
-	{5.4, 4.6},
-	{9.3, 4.6},
-	{12.0, 10.8},
-	{14.7, 4.6},
-	{18.6, 4.6},
-	{14.4, 13.0},
-	{14.4, 19.4},
-	{9.6, 19.4},
-	{9.6, 13.0},
+// The Y, drawn upright; the lean is applied to the whole letter group
+// afterwards. The outline runs: across the top of the left arm, down its
+// inner edge to where the arms meet, up the inner edge of the right arm,
+// across its top, down its outer edge to the right shoulder, down the
+// stem, across the bottom, up the left of the stem and back out along
+// the outer edge of the left arm.
+var yShape = []corner{
+	{6.0, 5.0, 1.5},    // top-left of the left arm
+	{9.2, 5.0, 1.1},    // top-right of the left arm
+	{11.6, 10.6, 0.9},  // where the arms meet
+	{14.0, 5.0, 1.1},   // top-left of the right arm
+	{17.2, 5.0, 1.5},   // top-right of the right arm
+	{13.55, 12.0, 0.8}, // right shoulder
+	{13.55, 18.2, 1.0}, // bottom-right of the stem
+	{9.65, 18.2, 1.0},  // bottom-left of the stem
+	{9.65, 12.0, 0.8},  // left shoulder
 }
 
-// The lean of the letter, and the three bars of the trail behind it.
+// The ways the bowl of the a can be drawn.
 const (
-	lean = 0.19
-	barH = 1.2
+	aRing  = "ring"  // a ring whose counter sits to the left
+	aSpur  = "spur"  // the same ring with a tail at the foot of the stem
+	aUnion = "union" // a solid bowl with a straight stem beside it
 )
 
-// trailBars are the three horizontal lines: x of the left end, x of the
-// right end, and the y of the top. They all end at the same x, so the
-// three of them make a wedge pointing at the letter — a trail of speed,
-// the way the Go mark trails its wordmark.
-var trailBars = [][3]float32{
-	{0.8, 7.0, 4.6},
-	{2.4, 7.0, 7.6},
-	{4.0, 7.0, 10.6},
+// markSpec is the whole mark: the Y, the small a tucked into its lower
+// right corner, and the speed lines trailing behind.
+type markSpec struct {
+	y      []corner
+	aCx    float32 // centre of the bowl of the a
+	aCy    float32
+	aR     float32 // outer radius of the bowl
+	aT     float32 // weight of the bowl
+	aOff   float32 // how far the counter of the a sits to the left
+	aSpur  float32 // how far the foot of the stem reaches past the bowl
+	aStyle string
+	bars   [][3]float32
+	barH   float32
+	lean   float32 // how far the letters lean to the right
+	base   float32 // the line the lean pivots on
 }
 
-// markSVG draws the letter and the trail. The letter is sheared; the
-// trail stays horizontal, the way rules under italic type do.
-func markSVG(trailColor string, bars [][3]float32) *ui.SVG {
+// a draws the small letter. It sits at the lower right of the Y, so the
+// two of them read as Ya.
+func (m markSpec) a() string {
+	var b strings.Builder
+	switch m.aStyle {
+	case aUnion:
+		// A solid bowl with a straight stem on its right, and the
+		// counter cut out of the bowl in the colour of the ground.
+		b.WriteString(`<circle cx="` + f(m.aCx) + `" cy="` + f(m.aCy) +
+			`" r="` + f(m.aR) + `" fill="` + letter + `"/>`)
+		b.WriteString(`<rect x="` + f(m.aCx+m.aR-m.aT) + `" y="` + f(m.aCy-m.aR) +
+			`" width="` + f(m.aT) + `" height="` + f(2*m.aR+m.aSpur) +
+			`" rx="` + f(m.aT/2) + `" fill="` + letter + `"/>`)
+		b.WriteString(`<circle cx="` + f(m.aCx-m.aOff) + `" cy="` + f(m.aCy) +
+			`" r="` + f(m.aR-m.aT) + `" fill="` + ground + `"/>`)
+	default:
+		// A ring: an outer circle with the counter cut out of it. The
+		// counter sits to the left, so the heavier right side of the
+		// bowl is the stem of the letter.
+		b.WriteString(`<path d="` + circlePath(m.aCx, m.aCy, m.aR) + ` ` +
+			circlePath(m.aCx-m.aOff, m.aCy, m.aR-m.aT) +
+			`" fill-rule="evenodd" fill="` + letter + `"/>`)
+		if m.aStyle == aSpur {
+			b.WriteString(`<rect x="` + f(m.aCx+m.aR-m.aT) + `" y="` + f(m.aCy+m.aR-m.aT) +
+				`" width="` + f(m.aT) + `" height="` + f(m.aT+m.aSpur) +
+				`" rx="` + f(m.aT/3) + `" fill="` + letter + `"/>`)
+		}
+	}
+	return b.String()
+}
+
+// svg draws the mark.
+func (m markSpec) svg() *ui.SVG {
 	var b strings.Builder
 	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">`)
-	b.WriteString(`<path d="` + path(shear(yUpright, lean, 19.4)) + `" fill="` + letter + `"/>`)
-	for _, bar := range bars {
-		b.WriteString(`<path d="` + rect(bar[0], bar[2], bar[1]-bar[0], barH) + `" fill="` + trailColor + `"/>`)
+	for _, bar := range m.bars {
+		w := bar[1] - bar[0]
+		b.WriteString(`<path d="M` + f(bar[0]) + ` ` + f(bar[2]) + `h` + f(w) +
+			`v` + f(m.barH) + `h` + f(-w) + `Z" fill="` + trail + `"/>`)
 	}
+	// The letters lean to the right: the group is skewed about the
+	// baseline, so both letters keep their feet on the same line.
+	b.WriteString(`<g transform="matrix(1,0,` + f(-m.lean) + `,1,` + f(m.lean*m.base) + `,0)">`)
+	b.WriteString(`<path d="` + roundedPath(m.y) + `" fill="` + letter + `"/>`)
+	b.WriteString(m.a())
+	b.WriteString(`</g>`)
 	b.WriteString(`</svg>`)
 	return ui.MustParseSVG([]byte(b.String()))
 }
 
 // The mark as it ships.
-var mark = markSVG(trail, trailBars)
+var mark = markSpec{
+	y:      yShape,
+	aCx:    17.1,
+	aCy:    14.3,
+	aR:     2.8,
+	aT:     1.3,
+	aOff:   0.45,
+	aSpur:  0.7,
+	aStyle: aUnion,
+	bars: [][3]float32{
+		{1.0, 7.4, 5.0},
+		{2.7, 7.4, 8.0},
+		{4.4, 7.4, 11.0},
+	},
+	barH: 1.25,
+	lean: 0.19,
+	base: 18.2,
+}
 
 // The alternatives, kept so the mark can be compared before it is changed.
 var alternatives = []struct {
 	name  string
 	glyph *ui.SVG
 }{
-	{"even-trail", markSVG(trail, [][3]float32{{0.8, 7.0, 4.6}, {0.8, 7.0, 7.6}, {0.8, 7.0, 10.6}})},
-	{"stepped-trail", markSVG(trail, [][3]float32{{0.8, 7.0, 4.6}, {0.8, 5.6, 7.6}, {0.8, 4.2, 10.6}})},
-	{"same-blue", markSVG(letter, trailBars)},
+	{"a-ring", variant(mark, func(m *markSpec) { m.aStyle = aRing })},
+	{"a-spur", variant(mark, func(m *markSpec) { m.aStyle = aSpur })},
+	{"a-union-big", variant(mark, func(m *markSpec) {
+		m.aStyle = aUnion
+		m.aCx, m.aCy, m.aR = 17.2, 14.1, 3.1
+	})},
+	{"rounder", variant(mark, func(m *markSpec) {
+		y := make([]corner, len(m.y))
+		for i, p := range m.y {
+			y[i] = corner{p.x, p.y, p.r * 1.4}
+		}
+		m.y = y
+	})},
+}
+
+// variant copies the mark and changes it.
+func variant(m markSpec, change func(*markSpec)) *ui.SVG {
+	c := m
+	change(&c)
+	return c.svg()
 }
 
 // iconView draws the ground with the mark centred on it. It scales to
@@ -196,7 +297,7 @@ func main() {
 		os.Exit(1)
 	}
 	path := filepath.Join(*out, "icon.png")
-	if err := render(path, mark); err != nil {
+	if err := render(path, mark.svg()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
