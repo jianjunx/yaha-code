@@ -320,7 +320,7 @@ func (a *App) findResults(c *ui.Context) {
 		head.OnClick(func() { a.findFolded[group.path] = !folded })
 		head.PopoverMenu(func(m *ui.Menu) {
 			if m.Item("打开文件").Chosen() {
-				a.openFileTab(a.absPath(group.path), group.hits[0].Line)
+				a.previewFileTab(a.absPath(group.path), group.hits[0].Line)
 			}
 			if m.Item("加入输入框").Chosen() {
 				a.mention(a.absPath(group.path))
@@ -359,7 +359,7 @@ func (a *App) findHit(c *ui.Context, h workspace.Hit) {
 	})
 	row.Label(fmt.Sprintf("%s:%d", h.Path, h.Line))
 	row.Tooltip(fmt.Sprintf("%s:%d", h.Path, h.Line))
-	row.OnClick(func() { a.openFileTab(a.absPath(h.Path), h.Line) })
+	row.OnClick(func() { a.previewFileTab(a.absPath(h.Path), h.Line) })
 }
 
 // hitLine prints the matching line with its match tinted, so a row of

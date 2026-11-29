@@ -20,7 +20,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	col.DragWindow()
 	col.Children(func() {
 		// The window controls float above the sidebar; leave room for them.
-		ui.Row(c).Height(maxf(bar.Bottom+5, 27)).FillWidth()
+		ui.Row(c).Height(maxf(bar.Bottom+13, 34)).FillWidth()
 		a.sideActions(c)
 
 		// Sessions header.
@@ -55,14 +55,13 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	})
 }
 
-// sideActions is the new-session button, the first thing in the sidebar.
+// sideActions is the new-session button, the first thing in the sidebar: a
+// filled pastille, so it reads as a button rather than a card.
 func (a *App) sideActions(c *ui.Context) {
 	ui.Column(c).PaddingX(8).Gap(1).Children(func() {
 		newBtn := ui.ButtonBase(c).Height(30).PaddingX(8).Gap(8).Radius(design.RadiusControl).
-			FillWidth().Cursor(ui.CursorPointer).Background(design.Elevated).
-			Border(1, design.LineStrong)
-		design.Shadow(newBtn, 1)
-		hoverSurface(newBtn, design.Elevated, design.Hover, design.Hover2)
+			FillWidth().Cursor(ui.CursorPointer).Background(design.Field)
+		hoverSurface(newBtn, design.Field, design.Hover2, design.Hover2)
 		newBtn.Children(func() {
 			ui.Icon(c, kit.Plus).FontSize(13.5).TextColor(design.Accent)
 			ui.Text(c, "新会话").FontSize(12.5).FontWeight(500).TextColor(design.Ink).Grow(1)
@@ -70,7 +69,7 @@ func (a *App) sideActions(c *ui.Context) {
 		})
 		newBtn.Label("新会话")
 		newBtn.OnClick(a.newThread)
-		ui.Box(c).Height(6)
+		ui.Box(c).Height(8)
 	})
 }
 
@@ -398,8 +397,23 @@ func (a *App) sidebarFooter(c *ui.Context) {
 					})
 				}
 			})
-			kit.IconButtonSized(c, kit.Settings, 22, 12, design.Faint, "设置", func() {
-				a.showPage(PageCustomizations)
+			// The top bar lost its appearance switch, so the account's own
+			// menu carries it, next to the settings page.
+			gear := kit.IconButtonSized(c, kit.Settings, 22, 12, design.Faint, "设置与外观", nil)
+			gear.PopoverMenu(func(m *ui.Menu) {
+				for _, ap := range appearances {
+					item := m.Item(ap.label).Radio(a.themeMode == ap.value)
+					if ap.hint != "" {
+						item.Subtitle(ap.hint)
+					}
+					if item.Chosen() {
+						a.setThemeMode(ap.value)
+					}
+				}
+				m.Separator()
+				if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
+					a.showPage(PageCustomizations)
+				}
 			})
 		})
 	})

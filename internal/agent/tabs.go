@@ -42,6 +42,9 @@ type Tab struct {
 	Preview bool
 	Wrap    bool
 	Split   bool
+	// Temp marks the strip's one temporary tab: a file opened with a single
+	// click, which opening another file replaces and a double click keeps.
+	Temp bool
 
 	// Ed is a file's source, the code editor's state kept across frames.
 	Ed *editor.State
@@ -159,8 +162,15 @@ func (a *App) threadTab(s *Session) {
 	a.activateTab(len(a.tabs) - 1)
 }
 
-// openFileTab shows a file in the strip, revealing a line when one is given.
-func (a *App) openFileTab(path string, line int) {
+// openFileTab shows a file in the strip for good, revealing a line when one
+// is given.
+func (a *App) openFileTab(path string, line int) { a.openFile(path, line, true) }
+
+// previewFileTab shows a file in the strip's one temporary tab: opening
+// another file in preview replaces it, a double click keeps it.
+func (a *App) previewFileTab(path string, line int) { a.openFile(path, line, false) }
+
+func (a *App) openFile(path string, line int, pin bool) {
 	if path == "" {
 		return
 	}
@@ -169,6 +179,9 @@ func (a *App) openFileTab(path string, line int) {
 	}
 	key := Tab{Kind: TabFile, Path: path}.key()
 	if i := a.tabAt(key); i >= 0 {
+		if pin {
+			a.tabs[i].Temp = false
+		}
 		if line > 0 && line != a.tabs[i].Line {
 			a.tabs[i].Line = line
 			a.revealLine(&a.tabs[i])
@@ -176,8 +189,29 @@ func (a *App) openFileTab(path string, line int) {
 		a.activateTab(i)
 		return
 	}
-	a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: true})
+	if !pin {
+		if i := a.previewIndex(); i >= 0 {
+			// The temporary tab moves to the new file instead of adding a
+			// second one, and drops what the old file held.
+			old := a.tabs[i]
+			delete(a.fileScroll, old.Path)
+			a.tabs[i] = Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: true, Temp: true}
+			a.activateTab(i)
+			return
+		}
+	}
+	a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: true, Temp: !pin})
 	a.activateTab(len(a.tabs) - 1)
+}
+
+// previewIndex is the temporary tab, or -1.
+func (a *App) previewIndex() int {
+	for i := range a.tabs {
+		if a.tabs[i].Kind == TabFile && a.tabs[i].Temp {
+			return i
+		}
+	}
+	return -1
 }
 
 // openDiffTab shows a changed file's patch beside the tree.
@@ -327,13 +361,11 @@ func (a *App) closeTabsUnder(path string) {
 	}
 }
 
-// tabBar is the shared strip: conversations and files, in the order they
-// were opened.
-// tabBar is the window's top row: the open tabs, and the window's own
-// controls at the right. There is no address bar above it; a tab already
+// tabBar is the window's own bar: the open tabs, and the number the open
+// conversation has spent. There is no address bar above it; a tab already
 // says where you are.
 func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
-	row := ui.Row(c).Height(maxf(bar.Bottom, 34)+9).FillWidth().Background(design.Surface).
+	row := ui.Row(c).Height(barHeight(bar)).FillWidth().Background(design.Surface).
 		BorderWidth(0, 0, 1, 0).BorderColor(design.Line).
 		Padding(0, 10, 0, 8).Gap(6).AlignItems(ui.Center)
 	row.DragWindow()
@@ -348,6 +380,10 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 			}
 			kit.IconButtonSized(c, kit.Plus, 26, 13, design.Ink3, "新会话  ⌘N", a.newThread)
 		})
+		// A tab let go past the last one goes to the end.
+		if from, ok := ui.Drop[tabDrag](strip); ok {
+			a.drop = &tabDrop{from: from.key}
+		}
 		if t := a.activeTab(); t != nil && t.Kind == TabThread && t.S != nil {
 			switch {
 			case t.S.Active:
@@ -357,22 +393,56 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 					FontSize(10).TextColor(design.Faint).SingleLine()
 			}
 		}
-		kit.VRule(c, 16)
-		appearance := kit.IconButtonSized(c, appearanceIcon(a.darkAppearance()), 26, 14,
-			design.Ink3, "外观  ⇧⌘L", nil)
-		a.appearanceMenu(appearance)
-		grid := kit.IconButtonSized(c, kit.Files, 26, 14, design.Ink3, "资源管理器  ⌘B", func() {
-			a.togglePanel(PanelExplorer)
-		})
-		if a.panel != PanelNone {
-			grid.Background(design.Field)
-		}
-		term := kit.IconButtonSized(c, kit.Terminal, 26, 14, design.Ink3, "终端  ⌘J", a.toggleTerminal)
-		if a.termOpen {
-			term.Background(design.Field)
-		}
-		a.tabMenu(c)
 	})
+}
+
+// barHeight is the window bar's own height: the title bar's room for the
+// window controls, and the strip of tabs below it.
+func barHeight(bar ui.TitleBar) float32 { return maxf(bar.Bottom, 34) + 9 }
+
+// tabDrag is what a tab hands a drop target: the key of the tab it moves,
+// so a drop lands on a position rather than on a frame's index.
+type tabDrag struct{ key string }
+
+// tabDrop is a drag let go, kept until the next frame: reordering the strip
+// in the middle of building it would leave the frame with a tab twice and
+// another one missing. An empty onto means the end of the strip.
+type tabDrop struct{ from, onto string }
+
+// applyDrop puts the dragged tab where it was let go.
+func (a *App) applyDrop() {
+	d := a.drop
+	if d == nil {
+		return
+	}
+	a.drop = nil
+	to := len(a.tabs)
+	if d.onto != "" {
+		to = a.tabAt(d.onto)
+	}
+	a.moveTab(d.from, to)
+}
+
+// moveTab puts a tab where another one sits: the dragged one takes the
+// slot, and the tabs between it and its old place slide over.
+func (a *App) moveTab(key string, to int) {
+	from := a.tabAt(key)
+	if from < 0 || to < 0 || from == to {
+		return
+	}
+	active := ""
+	if t := a.activeTab(); t != nil {
+		active = t.key()
+	}
+	tab := a.tabs[from]
+	a.tabs = append(a.tabs[:from], a.tabs[from+1:]...)
+	to = min(to, len(a.tabs))
+	a.tabs = append(a.tabs, Tab{})
+	copy(a.tabs[to+1:], a.tabs[to:])
+	a.tabs[to] = tab
+	if i := a.tabAt(active); i >= 0 {
+		a.tabIndex = i
+	}
 }
 
 // runningPill says the open thread is working.
@@ -384,49 +454,9 @@ func (a *App) runningPill(c *ui.Context) {
 	})
 }
 
-// tabMenu is the "..." at the row's end: the tab actions, the working
-// directory, and the settings page.
-func (a *App) tabMenu(c *ui.Context) {
-	btn := kit.IconButtonSized(c, kit.More, 26, 14, design.Ink3, "更多", nil)
-	btn.PopoverMenu(func(m *ui.Menu) {
-		if t := a.activeTab(); t != nil {
-			if m.Item("关闭标签").Shortcut(ui.Cmd, ui.KeyW).Chosen() {
-				a.closeTab(a.tabIndex)
-			}
-			if m.Item("关闭其他标签").Chosen() {
-				a.closeOtherTabs()
-			}
-			if m.Item("关闭全部标签").Chosen() {
-				a.closeAllTabs()
-			}
-			if (t.Kind == TabFile || t.Kind == TabDiff) && t.Path != "" {
-				m.Separator()
-				if m.Item("复制路径").Chosen() {
-					a.copyToClipboard(t.Path, "已复制路径")
-				}
-				if m.Item("在 Finder 中显示").Chosen() {
-					a.revealInFinder(a.absPath(t.Path))
-				}
-			}
-			if t.Kind == TabThread {
-				m.Separator()
-				if m.Item("复制对话").Chosen() {
-					a.copyTranscript()
-				}
-			}
-			m.Separator()
-		}
-		if m.Item("切换工作目录…").Chosen() {
-			a.pickFolder()
-		}
-		if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
-			a.showPage(PageCustomizations)
-		}
-	})
-}
-
 // tabItem is one tab: icon, name, and a close button on the active or
-// hovered tab.
+// hovered tab. A tab drags to another slot, and the one temporary tab of a
+// file says so in italic.
 func (a *App) tabItem(c *ui.Context, i int) {
 	t := a.tabs[i]
 	active := i == a.tabIndex
@@ -454,8 +484,11 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		default:
 			ui.Icon(c, t.icon()).FontSize(12.5).TextColor(color)
 		}
-		ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(ink).
+		name := ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(ink).
 			SingleLine().Ellipsis("…").MaxWidth(150)
+		if t.Temp {
+			name.Italic()
+		}
 		if active || btn.Hovered() {
 			kit.IconButtonSized(c, kit.X, 17, 8.5, design.Ink3, "关闭  ⌘W", func() {
 				a.closeTab(i)
@@ -472,15 +505,36 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		}
 		a.activateTab(i)
 	})
-	if t.Kind == TabThread && t.S != nil {
-		btn.PopoverMenu(func(m *ui.Menu) {
-			if m.Item("关闭标签").Chosen() {
-				a.closeTab(i)
-			}
-			if m.Item("关闭其他标签").Chosen() {
+	// A double click keeps the temporary tab, as an editor does.
+	if btn.DoubleClicked() && a.tabs[i].Temp {
+		a.activateTab(i)
+		a.pinTab(a.tabIndex)
+	}
+	btn.Drag(tabDrag{key: t.key()})
+	if from, ok := ui.Drop[tabDrag](btn); ok {
+		a.drop = &tabDrop{from: from.key, onto: t.key()}
+	}
+	if btn.Dragging() {
+		btn.Opacity(.55)
+	}
+	btn.PopoverMenu(func(m *ui.Menu) {
+		if m.Item("关闭标签").Shortcut(ui.Cmd, ui.KeyW).Chosen() {
+			a.closeTab(i)
+		}
+		if m.Item("关闭其他标签").Chosen() {
+			a.activateTab(i)
+			a.closeOtherTabs()
+		}
+		if m.Item("关闭全部标签").Chosen() {
+			a.closeAllTabs()
+		}
+		if t.Temp {
+			if m.Item("固定标签").Chosen() {
 				a.activateTab(i)
-				a.closeOtherTabs()
+				a.pinTab(i)
 			}
+		}
+		if t.Kind == TabThread && t.S != nil {
 			m.Separator()
 			if m.Item("重命名会话").Chosen() {
 				a.renaming = t.S.Info.ID
@@ -493,8 +547,28 @@ func (a *App) tabItem(c *ui.Context, i int) {
 					a.setNotice("已复制会话 ID")
 				}
 			}
-		})
+			if m.Item("复制对话").Chosen() {
+				a.copyTranscript()
+			}
+		}
+		if t.Path != "" && t.Kind != TabThread {
+			m.Separator()
+			if m.Item("复制路径").Chosen() {
+				a.copyToClipboard(t.Path, "已复制路径")
+			}
+			if m.Item("在 Finder 中显示").Chosen() {
+				a.revealInFinder(a.absPath(t.Path))
+			}
+		}
+	})
+}
+
+// pinTab keeps a temporary tab for good.
+func (a *App) pinTab(i int) {
+	if i < 0 || i >= len(a.tabs) {
+		return
 	}
+	a.tabs[i].Temp = false
 }
 
 func (a *App) tabTip(t Tab) string {

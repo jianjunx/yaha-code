@@ -38,6 +38,7 @@ var (
 	Columns           = icon(`<rect x="3" y="3.5" width="18" height="17" rx="2"/><path d="M12 3.5v17"/>`)
 	Sliders           = icon(`<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`)
 	PanelLeft         = icon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 4v16"/>`)
+	PanelRight        = icon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M14.5 4v16"/>`)
 	Paperclip         = icon(`<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8l-8.4 8.4a1.8 1.8 0 0 1-2.5-2.5l7.6-7.6"/>`)
 	Mic               = icon(`<rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/>`)
 	Check             = icon(`<path d="M4.5 12.5l5 5L20 6.5"/>`)

@@ -286,8 +286,16 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 	row.Tooltip(workspace.Rel(a.workdir(), e.Path))
 	row.OnClick(func() {
 		a.selPath = e.Path
-		a.openFileTab(e.Path, 0)
+		if a.clickGuarded() {
+			return
+		}
+		// One click only lends the strip a tab; a double click keeps it.
+		a.previewFileTab(e.Path, 0)
 	})
+	if row.DoubleClicked() {
+		a.selPath = e.Path
+		a.openFileTab(e.Path, 0)
+	}
 	a.rowMenu(row, e, false)
 }
 

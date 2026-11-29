@@ -102,27 +102,3 @@ func (a *App) syncChrome() {
 		win.Invalidate()
 	}
 }
-
-// appearanceMenu is the three-way switch shared by the top bar and the
-// sidebar's footer.
-func (a *App) appearanceMenu(e ui.Element) {
-	e.PopoverMenu(func(m *ui.Menu) {
-		for _, ap := range appearances {
-			item := m.Item(ap.label).Radio(a.themeMode == ap.value)
-			if ap.hint != "" {
-				item.Subtitle(ap.hint)
-			}
-			if item.Chosen() {
-				a.setThemeMode(ap.value)
-			}
-		}
-	})
-}
-
-// appearanceIcon is the glyph of the current mode.
-func appearanceIcon(dark bool) *ui.SVG {
-	if dark {
-		return kit.Moon
-	}
-	return kit.Sun
-}

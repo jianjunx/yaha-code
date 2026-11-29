@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -82,5 +83,78 @@ func TestInside(t *testing.T) {
 	}
 	if inside(base, "/work") {
 		t.Error("the parent folder is not inside")
+	}
+}
+
+func TestPreviewTabIsReplaced(t *testing.T) {
+	a := New()
+	a.previewFileTab("/tmp/a.go", 0)
+	a.previewFileTab("/tmp/b.go", 0)
+	if len(a.tabs) != 1 || a.tabs[0].Path != "/tmp/b.go" || !a.tabs[0].Temp {
+		t.Fatalf("a second preview replaces the first: %+v", a.tabs)
+	}
+
+	// A kept tab is not temporary, and the preview still replaces itself.
+	a.openFileTab("/tmp/c.go", 0)
+	if len(a.tabs) != 2 || a.tabs[1].Temp {
+		t.Fatalf("an explicit open keeps its tab: %+v", a.tabs)
+	}
+	a.previewFileTab("/tmp/d.go", 0)
+	if len(a.tabs) != 2 || a.tabs[0].Path != "/tmp/d.go" || !a.tabs[0].Temp {
+		t.Fatalf("a preview replaces the preview, not the kept tab: %+v", a.tabs)
+	}
+
+	// Clicking a kept file again focuses it without making it temporary.
+	a.previewFileTab("/tmp/c.go", 0)
+	if len(a.tabs) != 2 || a.tabs[1].Temp || a.tabs[1].Path != "/tmp/c.go" || a.tabIndex != 1 {
+		t.Fatalf("a kept tab stays kept: %+v", a.tabs)
+	}
+
+	// Pinning the temporary tab keeps it, so the next preview adds another.
+	a.pinTab(0)
+	if a.tabs[0].Temp {
+		t.Fatal("pin keeps the tab")
+	}
+	a.previewFileTab("/tmp/e.go", 0)
+	if len(a.tabs) != 3 || a.tabs[2].Path != "/tmp/e.go" || !a.tabs[2].Temp {
+		t.Fatalf("a preview after a kept tab adds one: %+v", a.tabs)
+	}
+}
+
+func TestMoveTab(t *testing.T) {
+	a := New()
+	a.tabs = []Tab{
+		{Kind: TabFile, Path: "/tmp/a"},
+		{Kind: TabFile, Path: "/tmp/b"},
+		{Kind: TabFile, Path: "/tmp/c"},
+		{Kind: TabFile, Path: "/tmp/d"},
+	}
+	a.tabIndex = 0
+	order := func() string {
+		var s string
+		for _, tab := range a.tabs {
+			s += filepath.Base(tab.Path)
+		}
+		return s
+	}
+
+	// A tab takes the slot of the one it was let go on.
+	a.moveTab("file:/tmp/a", 2)
+	if order() != "bcad" || a.tabIndex != 2 {
+		t.Fatalf("right: %s index=%d", order(), a.tabIndex)
+	}
+	a.moveTab("file:/tmp/d", 0)
+	if order() != "dbca" || a.tabIndex != 3 {
+		t.Fatalf("left: %s index=%d", order(), a.tabIndex)
+	}
+	// Letting go past the last tab moves it to the end.
+	a.moveTab("file:/tmp/d", len(a.tabs))
+	if order() != "bcad" || a.tabIndex != 2 {
+		t.Fatalf("end: %s index=%d", order(), a.tabIndex)
+	}
+	// A tab dropped on itself stays put.
+	a.moveTab("file:/tmp/b", 0)
+	if order() != "bcad" {
+		t.Fatalf("same slot: %s", order())
 	}
 }

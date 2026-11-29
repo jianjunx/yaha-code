@@ -27,29 +27,67 @@ const (
 func (a *App) sideWidth() float32 {
 	w := railWidth
 	if a.panel != PanelNone {
-		w += panelWidth + 8
+		w += panelWidth
 	}
 	return w
 }
 
-// sidePanels is the right edge: the activity rail flush to the window, and
-// the tool panel floating beside it when a view is open.
+// sidePanels is the right edge: one flat column, flush to the window on
+// three sides. Its top row is the end of the window bar, so the expand
+// button stays in the same corner whether a view is open or not.
 func (a *App) sidePanels(c *ui.Context, bar ui.TitleBar) {
-	row := ui.Row(c).Width(a.sideWidth()).MinWidth(a.sideWidth()).MaxWidth(a.sideWidth()).Shrink(0).FillHeight().
-		Padding(maxf(bar.Bottom, 34)+11, 0, 0, 0).Gap(8).AlignItems(ui.Stretch)
-	row.Children(func() {
-		if a.panel != PanelNone {
-			a.panelCard(c)
-		}
-		a.railCard(c)
+	w := a.sideWidth()
+	col := ui.Column(c).Width(w).MinWidth(w).MaxWidth(w).Shrink(0).FillHeight().
+		Background(design.Surface)
+	col.Children(func() {
+		top := ui.Row(c).Height(barHeight(bar)).FillWidth().Background(design.Surface).
+			BorderWidth(0, 0, 1, 0).BorderColor(design.Line).
+			Padding(0, 8, 0, 8).AlignItems(ui.Center).Justify(ui.End)
+		top.DragWindow()
+		top.Children(func() {
+			a.sideToggle(c)
+		})
+		row := ui.Row(c).Grow(1).AlignItems(ui.Stretch)
+		row.Children(func() {
+			if a.panel != PanelNone {
+				a.panelCard(c)
+			}
+			a.railCard(c)
+		})
 	})
 }
 
-// railCard is the floating strip of views at the window's edge.
+// sideToggle opens the tool panel, or folds it back into the rail.
+func (a *App) sideToggle(c *ui.Context) {
+	open := a.panel != PanelNone
+	tip := "展开面板"
+	if open {
+		tip = "收起面板"
+	}
+	b := kit.IconButtonSized(c, kit.PanelRight, 26, 14, design.Ink3, tip, a.toggleSidePanel)
+	if open {
+		b.Background(design.Field)
+	}
+}
+
+// toggleSidePanel folds the panel away, and brings back the last one.
+func (a *App) toggleSidePanel() {
+	if a.panel != PanelNone {
+		a.lastPanel = a.panel
+		a.panel = PanelNone
+		return
+	}
+	if a.lastPanel == PanelNone {
+		a.lastPanel = PanelExplorer
+	}
+	a.panel = a.lastPanel
+	a.syncPanel()
+}
+
+// railCard is the strip of views at the window's edge.
 func (a *App) railCard(c *ui.Context) {
 	card := ui.Column(c).Width(railWidth).MinWidth(railWidth).MaxWidth(railWidth).Shrink(0).FillHeight().
-		Background(design.Surface).BorderWidth(0, 0, 0, 1).BorderColor(design.Line).
-		PaddingY(8).AlignItems(ui.Center).Gap(2)
+		Background(design.Surface).PaddingY(8).AlignItems(ui.Center).Gap(2)
 	card.Children(func() {
 		a.railView(c, kit.Files, "资源管理器  ⌘B", PanelExplorer)
 		a.railView(c, kit.Search, "搜索  ⇧⌘F", PanelSearch)
@@ -103,11 +141,11 @@ func (a *App) railAction(c *ui.Context, ic *ui.SVG, tip string, on bool, fn func
 	b.OnClick(fn)
 }
 
-// panelCard is the tool beside the rail.
+// panelCard is the tool beside the rail: the same surface as the rail, with
+// no card around it, so the two read as one flat column.
 func (a *App) panelCard(c *ui.Context) {
 	card := ui.Column(c).Width(panelWidth).MinWidth(panelWidth).MaxWidth(panelWidth).Shrink(0).FillHeight().
-		Margin(0, 0, 8, 0).Radius(design.RadiusCard).Background(design.Surface).Border(1, design.Line).Clip()
-	card = design.Shadow(card, 2)
+		Background(design.Surface)
 	card.Transition(ui.ElementTransition{
 		Animation: &design.EaseOutStrong,
 		Size:      true,
@@ -174,7 +212,7 @@ func (a *App) panelHeader(c *ui.Context) {
 			}
 			m.Separator()
 			if m.Item("收起面板").Chosen() {
-				a.panel = PanelNone
+				a.toggleSidePanel()
 			}
 		})
 	})
@@ -187,6 +225,7 @@ func (a *App) togglePanel(p Panel) {
 		return
 	}
 	a.panel = p
+	a.lastPanel = p
 	a.syncPanel()
 }
 

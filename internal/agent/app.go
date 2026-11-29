@@ -142,6 +142,10 @@ type App struct {
 	// the page; tabIndex is the one on screen, or -1 for a page.
 	tabs     []Tab
 	tabIndex int
+	// drop is a tab drag let go, applied before the next frame builds the
+	// strip: moving a tab while the loop that draws it runs would draw one
+	// twice and leave another out.
+	drop *tabDrop
 	// fileScroll keeps each Markdown preview's place as it is scrolled and
 	// reopened; source and diffs keep their own, in the editor's state.
 	fileScroll map[string]*ui.ScrollState
@@ -154,7 +158,9 @@ type App struct {
 	codeColorsDark bool
 
 	// panel is the tool shown beside the rail, and the state each one keeps.
+	// lastPanel is the one to bring back when the strip is unfolded.
 	panel           Panel
+	lastPanel       Panel
 	treeRoot        string
 	tree            map[string][]workspace.Entry
 	treeErr         map[string]string
@@ -1437,6 +1443,7 @@ func (a *App) view(c *ui.Context) {
 	dark := a.darkAppearance()
 	design.SetMode(dark)
 	c.SetTheme(design.Theme())
+	a.applyDrop()
 	c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
 	c.OnShortcut(ui.Cmd, ui.KeyK, func() { a.searching = true })
 	c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
