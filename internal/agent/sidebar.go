@@ -588,3 +588,10 @@ func maxf(a, b float32) float32 {
 	}
 	return b
 }
+
+func minf(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}

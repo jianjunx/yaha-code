@@ -162,9 +162,12 @@ type App struct {
 	drop *tabDrop
 	// tabScroll keeps the tab strip's place, so the hairline above it can
 	// show where the strip is, and tabReveal the tab the strip last
-	// scrolled to.
-	tabScroll ui.ScrollState
-	tabReveal string
+	// scrolled to. tabHover shows that hairline while the pointer is on the
+	// bar, tabGrabbing keeps it while its thumb is dragged out of the bar.
+	tabScroll   ui.ScrollState
+	tabReveal   string
+	tabHover    bool
+	tabGrabbing bool
 	// fileScroll keeps each Markdown preview's place as it is scrolled and
 	// reopened; source and diffs keep their own, in the editor's state.
 	fileScroll map[string]*ui.ScrollState

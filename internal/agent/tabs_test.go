@@ -1,8 +1,14 @@
 package agent
 
 import (
+	"bytes"
+	"image"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"my-codex/internal/codex"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -156,5 +162,115 @@ func TestMoveTab(t *testing.T) {
 	a.moveTab("file:/tmp/b", 0)
 	if order() != "bcad" {
 		t.Fatalf("same slot: %s", order())
+	}
+}
+
+// stripApp is a window whose strip holds more tabs than fit, with the tester
+// that drives its pointer.
+func stripApp(t *testing.T, w int) (*App, *ui.Tester) {
+	t.Helper()
+	a := New()
+	a.cwd = "/Users/jj/Documents/projects/my-codex"
+	a.conn = ConnReady
+	a.themeMode = "light"
+	a.panel = PanelNone
+	a.collapsed = false
+	s := a.ensureSession(codex.SessionInfo{
+		ID: "thr_strip", CWD: a.cwd, Branch: "main",
+		Preview: "给标签带补上滚轮与指示条", Name: "给标签带补上滚轮与指示条",
+		UpdatedAt: time.Now(),
+	})
+	a.tabs = []Tab{{Kind: TabThread, S: s}}
+	for _, n := range strings.Split("design-language.md,explorer.go,projects.go,fileview.go,blocks.go,app.go,terminal.go,panel.go,finder.go", ",") {
+		a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: a.cwd + "/internal/agent/" + n})
+	}
+	a.tabIndex = 0
+	tt := ui.NewTester(a.view, w, 820)
+	tt.Frame()
+	return a, tt
+}
+
+// samePixels reports whether two frames agree over r.
+func samePixels(t *testing.T, x, y *image.RGBA, r image.Rectangle) bool {
+	t.Helper()
+	for py := r.Min.Y; py < r.Max.Y; py++ {
+		for px := r.Min.X; px < r.Max.X; px++ {
+			i := y.PixOffset(px, py)
+			j := x.PixOffset(px, py)
+			if !bytes.Equal(x.Pix[j:j+4], y.Pix[i:i+4]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// TestHoverKeepsTheStripStill pins what the pointer must not do: turning a
+// tab's mark into the close button must not widen the tab and shove every
+// tab after it along.
+func TestHoverKeepsTheStripStill(t *testing.T) {
+	a, tt := stripApp(t, 1180)
+	before := tt.Image()
+	// Onto the first tab's name, away from its mark.
+	tt.Move(a.sideW+tabInset+80, tabLane+16)
+	tt.Frame()
+	tt.Frame()
+	after := tt.Image()
+
+	// The tabs past the first one stand exactly where they stood. A wider
+	// mark would have moved all of them by the DIPs it gained.
+	r := image.Rect(600, tabLane, 1000, tabLane+32)
+	if !samePixels(t, before, after, r) {
+		t.Fatal("hovering the first tab moved the tabs after it")
+	}
+}
+
+// TestStripWheelScrolls checks that the wheel over the tabs scrolls them
+// sideways, which a horizontal container does not do on its own.
+func TestStripWheelScrolls(t *testing.T) {
+	a, tt := stripApp(t, 1180)
+	x, y := float32(a.sideW+tabInset+40), float32(tabLane+16)
+	if a.tabScroll.MaxX <= 0 {
+		t.Fatalf("the fixture must overflow: MaxX=%v", a.tabScroll.MaxX)
+	}
+	start := a.tabScroll.X
+	tt.Wheel(x, y, 0, 120)
+	tt.Frame()
+	if a.tabScroll.X <= start {
+		t.Fatalf("wheel down: X=%v, was %v", a.tabScroll.X, start)
+	}
+	tt.Wheel(x, y, 0, -120)
+	tt.Frame()
+	if a.tabScroll.X >= start+120 {
+		t.Fatalf("wheel up did not come back: X=%v", a.tabScroll.X)
+	}
+}
+
+// TestStripLaneDrags checks the lane above the tabs: pressing it and
+// dragging scrolls the strip.
+func TestStripLaneDrags(t *testing.T) {
+	a, tt := stripApp(t, 1180)
+	a.tabIndex = len(a.tabs) - 1
+	tt.Frame()
+	tt.Move(a.sideW+tabInset+400, 3)
+	tt.Frame()
+	if !a.tabHover {
+		t.Fatal("the lane does not show its indicator under the pointer")
+	}
+	// The reveal lines the tab up a couple of DIPs short of the end.
+	if a.tabScroll.X < a.tabScroll.MaxX-3 {
+		t.Fatalf("the strip should be at its end: X=%v MaxX=%v", a.tabScroll.X, a.tabScroll.MaxX)
+	}
+	tt.Press(a.sideW+tabInset+400, 3)
+	tt.Frame()
+	tt.Move(a.sideW+tabInset+300, 3)
+	tt.Frame()
+	tt.Release(a.sideW+tabInset+300, 3)
+	tt.Frame()
+	if a.tabScroll.X > a.tabScroll.MaxX-3 {
+		t.Fatalf("dragging left did not scroll back: X=%v", a.tabScroll.X)
+	}
+	if a.tabGrabbing {
+		t.Fatal("the lane still grabs after the pointer let go")
 	}
 }

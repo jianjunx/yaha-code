@@ -371,17 +371,21 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 	col := ui.Column(c).FillWidth().Shrink(0).Background(design.Surface).
 		BorderWidth(0, 0, 1, 0).BorderColor(design.Line)
 	col.Children(func() {
-		a.tabScrollbar(c)
-		row := ui.Row(c).Height(h-3).FillWidth().
+		lane := a.tabScrollbar(c)
+		row := ui.Row(c).Height(h-tabLane).FillWidth().
 			Padding(0, 10, 0, 8).Gap(6).AlignItems(ui.Center)
 		row.DragWindow()
+		var strip ui.Element
 		row.Children(func() {
 			if a.collapsed {
 				kit.IconButton(c, kit.PanelLeft, "展开侧栏", a.toggleSidebar)
 			}
-			strip := ui.ScrollHorizontal(c).Width(a.tabStripWidth(c)).Height(32).Gap(3).
-				AlignItems(ui.Center).Padding(1, 0, 1, 0).Scrollbars(false).
+			strip = ui.ScrollHorizontal(c).Width(a.tabStripWidth(c)).Height(32).Gap(3).
+				AlignItems(ui.Center).Padding(1, 2, 1, 2).Scrollbars(false).
 				TrackScroll(&a.tabScroll)
+			// A wheel over the tabs scrolls them sideways; a horizontal
+			// container has nothing to do with a vertical notch of its own.
+			strip.HandleInput(a.tabWheel)
 			strip.Children(func() {
 				for i := range a.tabs {
 					a.tabItem(c, i)
@@ -395,12 +399,15 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 		// The bar's fixed end: a plus that never scrolls away, and the
 		// window's one corner button. Both ride over the strip, so a long
 		// row of tabs cannot push them off the bar.
-		tools := ui.Row(c).Absolute().Right(tabInset).Top(3 + (h-3-tabButton)/2).Height(tabButton).
+		tools := ui.Row(c).Absolute().Right(tabInset).Top(tabLane + (h-tabLane-tabButton)/2).Height(tabButton).
 			Gap(tabGap).AlignItems(ui.Center)
 		tools.Children(func() {
 			kit.IconButtonSized(c, kit.Plus, tabButton, 13, design.Ink3, "新建任务  ⌘N", a.newThread)
 			a.sideToggle(c)
 		})
+		// The indicator shows while the pointer is on the bar, the way a
+		// scroll bar of the system does, and stays while it is dragged.
+		a.tabHover = a.tabGrabbing || lane.Hovered() || strip.Hovered()
 	})
 }
 
@@ -412,6 +419,11 @@ const (
 	tabButton = 26
 	tabGap    = 8
 	tabEnd    = tabInset + tabButton + tabGap + tabButton
+	// tabLane is the strip of the indicator above the tabs; tabMark is the
+	// width the icon, the dot and the close button all take, so hovering a
+	// tab does not widen it.
+	tabLane = 6
+	tabMark = 15
 )
 
 // tabStripWidth is the room the tabs get: the bar runs the whole window less
@@ -431,24 +443,70 @@ func (a *App) tabStripWidth(c *ui.Context) float32 {
 	return maxf(w, 80)
 }
 
-// tabScrollbar is the strip's own indicator, a hairline over the tabs
-// rather than a bar inside them: the system's bar would take a lane away
-// from the names.
-func (a *App) tabScrollbar(c *ui.Context) {
+// tabScrollbar is the strip's own indicator, a hairline over the tabs rather
+// than a bar inside them: the system's bar would take a lane away from the
+// names. It shows while the pointer is on the bar, and the whole lane takes
+// a drag, so the thumb does not have to be hit on its own few DIPs.
+func (a *App) tabScrollbar(c *ui.Context) ui.Element {
 	w := a.tabStripWidth(c)
-	// The row is always there, so the strip does not grow a few DIPs the
-	// moment the tabs start to overflow.
-	row := ui.Row(c).Height(3).FillWidth().Padding(0, 10, 0, 10)
-	row.Children(func() {
-		if w <= 0 || a.tabScroll.MaxX <= 0 {
+	// The lane is always there, so the strip does not grow a few DIPs the
+	// moment the tabs start to overflow, nor when the indicator appears. It
+	// covers exactly the strip's box, so the thumb's math and its lane
+	// agree.
+	lane := ui.Row(c).Height(tabLane).Width(w+tabInset).Padding(0, tabInset, 0, 0).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	lane.HandleInput(a.tabWheel)
+	// Dragging scrolls as far as the pointer goes: the content moves by the
+	// lane's share of what the thumb cannot.
+	dx, _, held := lane.Dragged()
+	a.tabGrabbing = held
+	if held && a.tabScroll.MaxX > 0 {
+		thumb := a.tabThumb(w)
+		a.tabScroll.X = clampf(a.tabScroll.X+dx*a.tabScroll.MaxX/maxf(w-thumb, 1),
+			0, a.tabScroll.MaxX)
+	}
+	lane.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !a.tabHover || a.tabScroll.MaxX <= 0 || w <= 0 {
 			return
 		}
-		thumb := maxf(28, w*w/(w+a.tabScroll.MaxX))
+		thumb := a.tabThumb(w)
 		at := (w - thumb) * (a.tabScroll.X / a.tabScroll.MaxX)
-		ui.Box(c).Height(3).Width(at)
-		ui.Box(c).Height(3).Width(thumb).Radius(1.5).
-			Background(design.Ink3)
+		h := float32(3)
+		col := design.Ink3
+		if a.tabGrabbing || lane.Hovered() {
+			h, col = 5, design.Ink2
+		}
+		p.Fill(ui.Rect{X: r.X + at, Y: r.Y + (r.H-h)/2, W: thumb, H: h}, col, h/2)
 	})
+	return lane
+}
+
+// tabThumb is how much of the lane the visible part of the tabs takes, wide
+// enough to hold.
+func (a *App) tabThumb(w float32) float32 {
+	return minf(maxf(28, w*w/(w+a.tabScroll.MaxX)), w)
+}
+
+// tabWheel turns the wheel over the bar into a sideways scroll: a strip of
+// tabs has nothing to scroll up and down, and the wheel is what a pointer
+// over it has.
+func (a *App) tabWheel(ev ui.InputEvent) bool {
+	if ev.Kind != ui.InputScroll {
+		return false
+	}
+	d := ev.DX
+	if d == 0 {
+		d = ev.DY
+	}
+	if d == 0 || a.tabScroll.MaxX <= 0 {
+		return false
+	}
+	to := clampf(a.tabScroll.X+d, 0, a.tabScroll.MaxX)
+	if to == a.tabScroll.X {
+		return false
+	}
+	a.tabScroll.X = to
+	return true
 }
 
 // barHeight is the window bar's own height: the title bar's room for the
@@ -523,13 +581,18 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		if active {
 			color, ink, weight = design.Accent, design.Ink, 600
 		}
-		// The pointer turns the mark into the close button in place, so the
-		// name never shifts and no extra glyph has to fit beside it.
-		if btn.Hovered() {
-			kit.IconButtonSized(c, kit.X, 15, 9, design.Ink3, "关闭  ⌘W", func() {
-				a.closeTab(i)
-			})
-		} else {
+		// The mark keeps its lane whatever it shows, so the pointer turning
+		// it into the close button does not widen the tab and shove the
+		// rest of the strip along.
+		mark := ui.Row(c).Width(tabMark).Height(tabMark).Shrink(0).
+			Justify(ui.Center).AlignItems(ui.Center)
+		mark.Children(func() {
+			if btn.Hovered() {
+				kit.IconButtonSized(c, kit.X, tabMark, 9, design.Ink3, "关闭  ⌘W", func() {
+					a.closeTab(i)
+				})
+				return
+			}
 			switch {
 			case t.Kind == TabThread && t.S != nil && t.S.Active:
 				kit.StatusDot(c, design.Accent, true)
@@ -538,7 +601,7 @@ func (a *App) tabItem(c *ui.Context, i int) {
 			default:
 				ui.Icon(c, t.icon()).FontSize(12.5).TextColor(color)
 			}
-		}
+		})
 		name := ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(ink).
 			SingleLine().Ellipsis("…").MaxWidth(150)
 		if t.Temp {
