@@ -199,10 +199,13 @@ var mark = markSpec{
 	aOff:   0.45,
 	aSpur:  0.7,
 	aStyle: aUnion,
+	// The speed lines trail the letter: they sit level with the middle
+	// of the Y, from y 8 to 15.25, which puts the middle of the group
+	// on the middle of the letter (the Y runs from 5 to 18.2).
 	bars: [][3]float32{
-		{1.0, 7.4, 5.0},
-		{2.7, 7.4, 8.0},
-		{4.4, 7.4, 11.0},
+		{1.0, 7.4, 8.0},
+		{2.7, 7.4, 11.0},
+		{4.4, 7.4, 14.0},
 	},
 	barH: 1.25,
 	lean: 0.19,
@@ -214,19 +217,19 @@ var alternatives = []struct {
 	name  string
 	glyph *ui.SVG
 }{
-	{"a-ring", variant(mark, func(m *markSpec) { m.aStyle = aRing })},
-	{"a-spur", variant(mark, func(m *markSpec) { m.aStyle = aSpur })},
-	{"a-union-big", variant(mark, func(m *markSpec) {
-		m.aStyle = aUnion
-		m.aCx, m.aCy, m.aR = 17.2, 14.1, 3.1
-	})},
-	{"rounder", variant(mark, func(m *markSpec) {
-		y := make([]corner, len(m.y))
-		for i, p := range m.y {
-			y[i] = corner{p.x, p.y, p.r * 1.4}
-		}
-		m.y = y
-	})},
+	{"bars-up", barsDown(mark, -3)},
+	{"bars-down2", barsDown(mark, -1)},
+	{"bars-down4", barsDown(mark, 1)},
+}
+
+// barsDown moves the speed lines up or down as a group.
+func barsDown(m markSpec, dy float32) *ui.SVG {
+	c := m
+	c.bars = make([][3]float32, len(m.bars))
+	for i, bar := range m.bars {
+		c.bars[i] = [3]float32{bar[0], bar[1], bar[2] + dy}
+	}
+	return c.svg()
 }
 
 // variant copies the mark and changes it.
