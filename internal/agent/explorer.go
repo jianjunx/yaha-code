@@ -933,12 +933,19 @@ func (a *App) pasteFiles(e workspace.Entry) {
 	go func() {
 		var done int
 		var errText string
+		// Where each path landed, so a cut can take an open tab along.
+		type landed struct{ from, to string }
+		var moved []landed
 		for _, src := range paths {
-			if _, err := workspace.Paste(src, dir, cut); err != nil {
+			dest, err := workspace.Paste(src, dir, cut)
+			if err != nil {
 				errText = err.Error()
 				continue
 			}
 			done++
+			if cut {
+				moved = append(moved, landed{src, dest})
+			}
 		}
 		a.update(func() {
 			if errText != "" {
@@ -948,6 +955,12 @@ func (a *App) pasteFiles(e workspace.Entry) {
 			}
 			if cut {
 				a.fileClip = nil
+				for _, m := range moved {
+					a.renameTabPath(m.from, m.to)
+					// A cut leaves the folder it came from: without this
+					// its row goes on showing the file that moved away.
+					a.reloadDir(filepath.Dir(m.from))
+				}
 			}
 			a.selPath = dir
 			a.reloadDir(dir)
