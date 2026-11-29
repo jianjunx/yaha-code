@@ -50,7 +50,7 @@ func (a *App) installMenu() {
 				Click: a.menuAction(a.toggleAppearance)},
 			sep,
 			{ID: "view.settings", Label: "设置…", Accelerator: "CmdOrCtrl+,",
-				Click: a.menuAction(func() { a.openSettings(0) })},
+				Click: a.menuAction(a.toggleSettings)},
 		}},
 		{Role: mygo.RoleWindowMenu},
 	}))

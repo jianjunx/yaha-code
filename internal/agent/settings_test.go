@@ -187,6 +187,31 @@ func TestFocusAutoSaveWritesWhenTheKeyboardLeaves(t *testing.T) {
 	waitForFile(t, path, edited)
 }
 
+// TestTheSheetKeepsTheKeyboardFromTheFileBehind: a file opens focused,
+// so a sheet that let keystrokes through would edit the file behind it.
+// The card takes the keyboard while it is up.
+func TestTheSheetKeepsTheKeyboardFromTheFileBehind(t *testing.T) {
+	a, tt, _ := settingsApp(t, editorBody)
+	if !a.tabs[0].Ed.Focused() {
+		t.Fatal("the file did not open focused")
+	}
+	before := a.tabs[0].Ed.Buffer.String()
+	tt.Key(ui.Cmd, ui.KeyComma)
+	tt.Frame()
+	tt.Type("X")
+	tt.Frame()
+	if got := a.tabs[0].Ed.Buffer.String(); got != before {
+		t.Fatalf("typing with the sheet up reached the file behind it: %q", got)
+	}
+	// And the keyboard comes back to the editor when the sheet closes.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if !a.tabs[0].Ed.Focused() {
+		t.Fatal("closing the sheet did not give the keyboard back to the editor")
+	}
+}
+
 // waitForFile polls a file for the text an auto-save is expected to land:
 // the write happens on a goroutine, off the UI thread.
 func waitForFile(t *testing.T, path, want string) {

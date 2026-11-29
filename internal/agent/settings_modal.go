@@ -86,13 +86,37 @@ func (a *App) openSettings(cat int) {
 	a.settingsTab = cat
 }
 
-func (a *App) closeSettings() { a.settingsOpen = false }
+// toggleSettings is ⌘, and the menu's 设置…: the sheet opens from
+// anywhere, and closes again from where it already is.
+func (a *App) toggleSettings() {
+	if a.settingsOpen {
+		a.closeSettings()
+		return
+	}
+	a.openSettings(0)
+}
+
+// closeSettings puts the sheet away and hands the keyboard back where it
+// was: a file's editor, if one was on screen. A sheet that ate the focus
+// on its way in gives it back on its way out, the way a native one does.
+func (a *App) closeSettings() {
+	if !a.settingsOpen {
+		return
+	}
+	a.settingsOpen = false
+	if t := a.activeTab(); t != nil && t.Kind == TabFile && t.Ed != nil {
+		a.focusCode = t.key()
+	}
+}
 
 // settingsModal is the settings sheet: a scrim over the window, a card
 // with the pages beside it. Clicking the scrim — or pressing Escape —
 // leaves without touching anything, so a sheet opened by mistake costs
 // nothing.
 func (a *App) settingsModal(c *ui.Context) {
+	// The card holds the keyboard while the sheet is up: the editor
+	// under it keeps its own focus otherwise, and a sheet that lets
+	// keystrokes through to the file behind it edits that file.
 	scrim := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 		Background(scrimColor()).AlignItems(ui.Center).Justify(ui.Center)
 	scrim.OnClick(func() { a.closeSettings() })
@@ -101,6 +125,15 @@ func (a *App) settingsModal(c *ui.Context) {
 			Radius(design.RadiusWindow).Background(design.Surface).
 			Border(1, design.Line).Clip()
 		card = design.Shadow(card, 4)
+		// The card holds the keyboard while the sheet is up: the editor
+		// under it keeps its own focus otherwise, and a sheet that lets
+		// keystrokes through to the file behind it edits that file. A
+		// control inside the card that took the focus — a nav button, a
+		// radio — keeps it: the card only reaches for the keyboard while
+		// nothing of its own has it.
+		if !card.FocusWithin() {
+			card.Focus(ui.FocusOptions{PreventScroll: true})
+		}
 		card.Children(func() {
 			a.settingsHeader(c)
 			kit.Hairline(c)

@@ -1597,13 +1597,7 @@ func (a *App) view(c *ui.Context) {
 			a.closeSettings()
 		}
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyComma, func() {
-		if a.settingsOpen {
-			a.closeSettings()
-			return
-		}
-		a.openSettings(0)
-	})
+	c.OnShortcut(ui.Cmd, ui.KeyComma, a.toggleSettings)
 	if !a.settingsOpen {
 		c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
 		c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
