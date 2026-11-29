@@ -268,6 +268,34 @@ func TestPaste(t *testing.T) {
 	}
 }
 
+// TestImportOfWhatIsAlreadyThere: a drop back into the folder the file
+// came from copies nothing — Import hands the source back, so the caller
+// can tell a no-op from an import and not count it.
+func TestImportOfWhatIsAlreadyThere(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "here.md")
+	mustWrite(t, src, "stay\n")
+	got, err := Import(src, dir)
+	if err != nil || got != src {
+		t.Fatalf("import of its own folder: %q %v", got, err)
+	}
+	if mustRead(t, src) != "stay\n" {
+		t.Fatal("the no-op touched the file")
+	}
+	// A folder dropped into itself is a no-op too, not a copy of itself
+	// inside itself.
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Import(sub, sub); err != nil || got != sub {
+		t.Fatalf("import of a folder into itself: %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(sub, "sub")); !os.IsNotExist(err) {
+		t.Fatal("the folder copied itself inside itself")
+	}
+}
+
 func mustRead(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)

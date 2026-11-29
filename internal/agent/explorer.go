@@ -205,13 +205,13 @@ func (a *App) treeKeys(reg func(mods ui.Modifiers, key ui.Key, fn func())) {
 		}
 	}
 	abs := func() {
-		if e, ok := sel(); ok {
+		if e, ok := sel(); ok && a.treeEdit == nil {
 			a.copyToClipboard(e.Path, "已复制路径")
 		}
 	}
 	rel := func() {
 		e, ok := sel()
-		if !ok {
+		if !ok || a.treeEdit != nil {
 			return
 		}
 		r := workspace.Rel(a.workdir(), e.Path)
@@ -710,11 +710,16 @@ func (a *App) importFiles(dir string, paths []string) {
 		var done int
 		var errText string
 		for _, src := range paths {
-			if _, err := workspace.Import(src, dir); err != nil {
+			// A file dropped back into the folder it came from copies
+			// nothing; Import says so by handing the source back.
+			dest, err := workspace.Import(src, dir)
+			if err != nil {
 				errText = err.Error()
 				continue
 			}
-			done++
+			if dest != src {
+				done++
+			}
 		}
 		a.update(func() {
 			if errText != "" {
@@ -833,19 +838,36 @@ func inside(parent, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// renameTabPath keeps an open file's tab pointing at its new name.
+// renameTabPath keeps open tabs pointing at their new paths: the entry
+// itself, and everything inside it when a folder moved. A tab left on the
+// old path would show a file that is no longer there, and only fail once
+// something asked the disk about it.
 func (a *App) renameTabPath(old, dest string) {
+	moved := func(p string) (string, bool) {
+		if p == old {
+			return dest, true
+		}
+		if rest, ok := strings.CutPrefix(p, old+"/"); ok {
+			return dest + "/" + rest, true
+		}
+		return p, false
+	}
 	for i := range a.tabs {
 		t := &a.tabs[i]
-		if t.Kind == TabFile && t.Path == old {
-			t.Path = dest
-			if s := a.fileScroll[old]; s != nil {
-				delete(a.fileScroll, old)
-				a.fileScroll[dest] = s
-			}
-			if t.Ed != nil {
-				t.Ed.Buffer.SetLanguage(editor.LanguageFor(dest))
-			}
+		if t.Kind != TabFile && t.Kind != TabDiff {
+			continue
+		}
+		path, ok := moved(t.Path)
+		if !ok {
+			continue
+		}
+		if s := a.fileScroll[t.Path]; s != nil {
+			delete(a.fileScroll, t.Path)
+			a.fileScroll[path] = s
+		}
+		t.Path = path
+		if t.Ed != nil {
+			t.Ed.Buffer.SetLanguage(editor.LanguageFor(path))
 		}
 	}
 }

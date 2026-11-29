@@ -246,6 +246,27 @@ func TestMoveEntryRefusesItsOwnInside(t *testing.T) {
 	}
 }
 
+// TestMoveEntryFollowsOpenTabs: a folder that moves takes the tabs of the
+// files inside it along, the way the unfolded folders do. A tab left on
+// the old path would go on showing a file that is no longer there.
+func TestMoveEntryFollowsOpenTabs(t *testing.T) {
+	a, _, dir := treeApp(t)
+	inner := filepath.Join(dir, "sub", "inner.go")
+	a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: inner, Loading: true})
+	dest := filepath.Join(dir, "dest")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.moveEntry(filepath.Join(dir, "sub"), dest)
+	want := filepath.Join(dest, "sub", "inner.go")
+	if a.tabs[0].Path != want {
+		t.Fatalf("the tab stayed on %q, want %q", a.tabs[0].Path, want)
+	}
+	if _, err := os.Stat(want); err != nil {
+		t.Fatalf("the file did not move: %v", err)
+	}
+}
+
 // awayFromTheTree takes the keyboard off the tree the way a user does after
 // picking a row: a click somewhere that does not take text.
 func awayFromTheTree(t *testing.T, tt *ui.Tester) {
