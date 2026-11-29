@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"my-codex/internal/design"
@@ -700,32 +699,23 @@ func (a *App) moveEntry(from, onto string) {
 	a.reloadDir(filepath.Dir(from))
 	a.reloadDir(dir)
 	a.refreshGit()
-	a.setNotice("已移动到 " + workspace.Rel(a.workdir(), dir))
 }
 
 // importFiles copies what another app dropped into a folder of the tree,
 // under names that are free.
 func (a *App) importFiles(dir string, paths []string) {
 	go func() {
-		var done int
 		var errText string
 		for _, src := range paths {
 			// A file dropped back into the folder it came from copies
 			// nothing; Import says so by handing the source back.
-			dest, err := workspace.Import(src, dir)
-			if err != nil {
+			if _, err := workspace.Import(src, dir); err != nil {
 				errText = err.Error()
-				continue
-			}
-			if dest != src {
-				done++
 			}
 		}
 		a.update(func() {
 			if errText != "" {
 				a.setNotice("导入失败：" + shortErr(errText))
-			} else {
-				a.setNotice("已导入 " + strconv.Itoa(done) + " 项")
 			}
 			a.reloadDir(dir)
 			a.refreshGit()
@@ -903,7 +893,6 @@ func (a *App) deleteEntry(e workspace.Entry) {
 			}
 			a.reloadDir(filepath.Dir(e.Path))
 			a.refreshGit()
-			a.setNotice("已移到废纸篓：" + e.Name)
 		})
 	}()
 }
@@ -911,11 +900,6 @@ func (a *App) deleteEntry(e workspace.Entry) {
 // copyFiles puts paths on the tree's clipboard.
 func (a *App) copyFiles(e workspace.Entry, cut bool) {
 	a.fileClip = &fileClip{paths: []string{e.Path}, cut: cut}
-	verb := "已复制"
-	if cut {
-		verb = "已剪切"
-	}
-	a.setNotice(verb + "：" + e.Name)
 }
 
 // pasteFiles copies or moves the clipboard's paths into a folder.
@@ -931,7 +915,6 @@ func (a *App) pasteFiles(e workspace.Entry) {
 	paths := append([]string(nil), clip.paths...)
 	cut := clip.cut
 	go func() {
-		var done int
 		var errText string
 		// Where each path landed, so a cut can take an open tab along.
 		type landed struct{ from, to string }
@@ -942,7 +925,6 @@ func (a *App) pasteFiles(e workspace.Entry) {
 				errText = err.Error()
 				continue
 			}
-			done++
 			if cut {
 				moved = append(moved, landed{src, dest})
 			}
@@ -950,8 +932,6 @@ func (a *App) pasteFiles(e workspace.Entry) {
 		a.update(func() {
 			if errText != "" {
 				a.setNotice("粘贴失败：" + shortErr(errText))
-			} else {
-				a.setNotice("已粘贴 " + strconv.Itoa(done) + " 项")
 			}
 			if cut {
 				a.fileClip = nil
@@ -1034,7 +1014,6 @@ func (a *App) mention(path string) {
 	}
 	a.draft += "@" + rel + " "
 	a.focusComposer = true
-	a.setNotice("已加入输入框：@" + rel)
 }
 
 // openPath hands a file to the system's default program.

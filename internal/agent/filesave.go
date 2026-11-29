@@ -53,10 +53,7 @@ func (a *App) saveFile(key string, after func()) {
 			tab := a.tabByKey(key)
 			if tab == nil {
 				// The tab went away while the write ran: the file is
-				// written either way, so only the notice is left.
-				if err == nil {
-					a.setNotice("已保存 " + filepath.Base(path))
-				}
+				// written either way, and there is no dot left to clear.
 				if after != nil {
 					after()
 				}
@@ -71,7 +68,6 @@ func (a *App) saveFile(key string, after func()) {
 				if isMarkdownPath(path) && tab.Ed != nil && tab.Ed.Buffer != nil {
 					tab.Body = tab.Ed.Buffer.String()
 				}
-				a.setNotice("已保存 " + filepath.Base(path))
 				a.refreshGit()
 			}
 			if after != nil {
