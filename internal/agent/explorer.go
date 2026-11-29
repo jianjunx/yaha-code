@@ -65,6 +65,26 @@ func (a *App) ensureTree(dir string) {
 	}()
 }
 
+// ensureExpanded loads the rows of the folders the last session left open,
+// so a restored tree shows their contents rather than empty gaps. Folders
+// that have gone since are dropped from the state.
+func (a *App) ensureExpanded() {
+	root := a.workdir()
+	for p := range a.expanded {
+		if p == root {
+			continue
+		}
+		if !strings.HasPrefix(p, root+"/") {
+			continue
+		}
+		if info, err := os.Stat(p); err != nil || !info.IsDir() {
+			delete(a.expanded, p)
+			continue
+		}
+		a.ensureTree(p)
+	}
+}
+
 // refreshTree forgets every loaded folder and loads the root again.
 func (a *App) refreshTree(root string) {
 	a.tree = map[string][]workspace.Entry{}
@@ -76,6 +96,7 @@ func (a *App) refreshTree(root string) {
 		}
 	}
 	a.ensureTree(root)
+	a.ensureExpanded()
 	if a.panel == PanelExplorer {
 		a.refreshGit()
 	}
@@ -88,19 +109,24 @@ func (a *App) reloadDir(dir string) {
 	a.ensureTree(dir)
 }
 
-// toggleDir folds or unfolds a folder, loading it the first time.
+// toggleDir folds or unfolds a folder, loading it the first time. Which
+// folders were open is part of the state, so the tree looks the same on
+// the next launch.
 func (a *App) toggleDir(path string) {
 	if a.expanded[path] {
 		delete(a.expanded, path)
+		a.saveState()
 		return
 	}
 	a.expanded[path] = true
 	a.ensureTree(path)
+	a.saveState()
 }
 
 // collapseAll folds every folder of the tree.
 func (a *App) collapseAll() {
 	a.expanded = map[string]bool{}
+	a.saveState()
 }
 
 // explorerBody is the folder tree of the working directory.
@@ -131,7 +157,10 @@ func (a *App) explorerHead(c *ui.Context, root string) {
 				ic.Rotate(90)
 			}
 		})
-		chev.OnClick(func() { a.treeOpen = !a.treeOpen })
+		chev.OnClick(func() {
+			a.treeOpen = !a.treeOpen
+			a.saveState()
+		})
 
 		ui.Text(c, filepath.Base(root)).FontSize(12.4).FontWeight(600).TextColor(design.Ink).
 			PaddingX(3).SingleLine().Ellipsis("…").Grow(1)
@@ -401,6 +430,7 @@ func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 			}
 			if m.Item("显示隐藏文件").Checked(a.showHidden).Chosen() {
 				a.showHidden = !a.showHidden
+				a.saveState()
 			}
 			m.Separator()
 			if m.Item("切换项目…").Chosen() {

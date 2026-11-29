@@ -277,3 +277,126 @@ func TestForgetNeverLoadedThreadKeepsThePage(t *testing.T) {
 		t.Fatalf("the archive keeps it: %+v", a.archived)
 	}
 }
+
+// A launch must open the window the way it was closed: the tool beside
+// the rail, the drawer under the conversation, and the folders the tree
+// had unfolded — and only those of the project it belongs to.
+func TestWindowFurnitureSurvivesALaunch(t *testing.T) {
+	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
+	root := t.TempDir()
+	sub := filepath.Join(root, "internal")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "elsewhere")
+
+	a := New()
+	a.projectTabs = map[string]projectTabs{}
+	a.pinned = map[string]bool{}
+	a.removed = map[string]bool{}
+	a.cwd = root
+	a.panel = PanelGit
+	a.lastPanel = PanelGit
+	a.termOpen = true
+	a.termHeight = 340
+	a.showHidden = false
+	a.treeOpen = false
+	a.gitHistoryOpen = false
+	a.expanded[sub] = true
+	a.expanded[other] = true
+	a.saveState()
+
+	st := waitState(t, func(st state) bool { return st.Panel == "git" && st.TermHeight == 340 })
+	if st.LastPanel != "git" || !st.TermOpen || st.ShowHidden || st.TreeOpen || st.GitHistoryOpen {
+		t.Fatalf("the furniture on disk: %+v", st)
+	}
+	got := st.Projects[projectKey(root)]
+	if len(got.Expanded) != 1 || got.Expanded[0] != sub {
+		t.Fatalf("one project keeps its own unfolded folders: %+v", got.Expanded)
+	}
+
+	b := New()
+	if b.panel != PanelGit || b.lastPanel != PanelGit {
+		t.Fatalf("panel: %v %v", b.panel, b.lastPanel)
+	}
+	if !b.termOpen || b.termHeight != 340 {
+		t.Fatalf("drawer: %v %v", b.termOpen, b.termHeight)
+	}
+	if b.showHidden || b.treeOpen || b.gitHistoryOpen {
+		t.Fatalf("tree: %v %v %v", b.showHidden, b.treeOpen, b.gitHistoryOpen)
+	}
+	b.restoreTabs(projectKey(root))
+	if !b.expanded[sub] {
+		t.Fatalf("the unfolded folder came back: %+v", b.expanded)
+	}
+	if b.expanded[other] {
+		t.Fatalf("another project's folder leaked in: %+v", b.expanded)
+	}
+}
+
+// A name the file does not carry must not open a panel by accident.
+func TestUnknownPanelIsNoPanel(t *testing.T) {
+	if p := panelFrom("git"); p != PanelGit {
+		t.Fatalf("git: %v", p)
+	}
+	if p := panelFrom(""); p != PanelNone {
+		t.Fatalf("empty: %v", p)
+	}
+	if p := panelFrom("bogus"); p != PanelNone {
+		t.Fatalf("bogus: %v", p)
+	}
+	if got := panelName(PanelNone); got != "none" {
+		t.Fatalf("name of none: %q", got)
+	}
+}
+
+// Quitting writes the newest snapshot even when the window's own save is
+// still in flight.
+func TestFlushWritesTheNewestSnapshot(t *testing.T) {
+	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
+	a := New()
+	a.projectTabs = map[string]projectTabs{}
+	a.pinned = map[string]bool{}
+	a.removed = map[string]bool{}
+	a.cwd = t.TempDir()
+	a.sideW = 312
+	a.panelW = 404
+	a.saveState()
+	flushState()
+
+	st := loadState()
+	if st.SidebarWidth != 312 || st.PanelWidth != 404 {
+		t.Fatalf("the file the quit left: %+v", st)
+	}
+}
+
+// Folders unfolded in one project are not unfolded in the next: the tree
+// is part of what a project remembers, not of the window.
+func TestEachProjectKeepsItsOwnTree(t *testing.T) {
+	a := New()
+	a.projectTabs = map[string]projectTabs{}
+	a.pinned = map[string]bool{}
+	a.removed = map[string]bool{}
+	home, away := t.TempDir(), t.TempDir()
+	homeSub := filepath.Join(home, "internal")
+	awaySub := filepath.Join(away, "src")
+	for _, dir := range []string{homeSub, awaySub} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.cwd = home
+	a.treeRoot = home
+	a.expanded[homeSub] = true
+
+	a.openProject(away)
+	if a.expanded[homeSub] {
+		t.Fatalf("the old project's folder came along: %+v", a.expanded)
+	}
+	a.expanded[awaySub] = true
+
+	a.openProject(home)
+	if !a.expanded[homeSub] || a.expanded[awaySub] {
+		t.Fatalf("coming back: %+v", a.expanded)
+	}
+}

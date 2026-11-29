@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // state is the little that survives a launch: the thread to reopen, the
@@ -35,6 +36,17 @@ type state struct {
 	// RecentOpen and RecentArchived fold 最近 and show its archive.
 	RecentOpen     bool `json:"recentOpen"`
 	RecentArchived bool `json:"recentArchived"`
+
+	// The window's furniture: which tool the right strip shows and the one
+	// folding brings back, the drawer under the conversation, and how much
+	// of the tree is open.
+	Panel          string  `json:"panel"`
+	LastPanel      string  `json:"lastPanel"`
+	TermOpen       bool    `json:"termOpen"`
+	TermHeight     float32 `json:"termHeight"`
+	ShowHidden     bool    `json:"showHidden"`
+	TreeOpen       bool    `json:"treeOpen"`
+	GitHistoryOpen bool    `json:"gitHistoryOpen"`
 }
 
 func statePath() string {
@@ -51,7 +63,16 @@ func statePath() string {
 }
 
 func loadState() state {
-	st := state{SidebarOpen: true}
+	// The defaults are the window a first launch opens: the tree with
+	// hidden files, both its sections folded out, and a 250 DIP drawer. A
+	// field the file does not carry keeps them.
+	st := state{
+		SidebarOpen:    true,
+		ShowHidden:     true,
+		TreeOpen:       true,
+		GitHistoryOpen: true,
+		TermHeight:     termDefaultHeight,
+	}
 	path := statePath()
 	if path == "" {
 		return st
@@ -90,6 +111,13 @@ func (a *App) saveState() {
 		RemovedProjects: keysWhere(a.removed),
 		RecentOpen:      a.recentOpen,
 		RecentArchived:  a.recentArchived,
+		Panel:           panelName(a.panel),
+		LastPanel:       panelName(a.lastPanel),
+		TermOpen:        a.termOpen,
+		TermHeight:      a.termHeight,
+		ShowHidden:      a.showHidden,
+		TreeOpen:        a.treeOpen,
+		GitHistoryOpen:  a.gitHistoryOpen,
 	}
 	if a.current != nil && a.current.Info.ID != "" {
 		st.LastThread = a.current.Info.ID
@@ -99,7 +127,12 @@ func (a *App) saveState() {
 	for k, v := range a.projectTabs {
 		st.Projects[k] = v
 	}
-	st.Projects[projectKey(a.cwd)] = projectTabs{Tabs: a.snapshotTabs(), Index: a.tabIndex}
+	key := projectKey(a.cwd)
+	st.Projects[key] = projectTabs{
+		Tabs:     a.snapshotTabs(),
+		Index:    a.tabIndex,
+		Expanded: a.expandedUnder(key),
+	}
 
 	stateMu.Lock()
 	stateWant, stateWantPath = &st, path
@@ -133,18 +166,49 @@ func drainState() {
 		}
 		stateMu.Unlock()
 
-		data, err := json.MarshalIndent(st, "", "  ")
-		if err != nil {
-			continue
-		}
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		// A rename is atomic: a reader never sees half a file.
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o644); err != nil {
-			continue
-		}
-		_ = os.Rename(tmp, path)
+		writeState(st, path)
 	}
+}
+
+// flushState writes the newest snapshot before the window is gone. The
+// window's own saves are asynchronous, and a process that quits in the
+// middle of one would otherwise leave the file a step behind — the drawer
+// a drag opened, the panel a click unfolded.
+func flushState() {
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		stateMu.Lock()
+		if !stateWriting {
+			// The writer is idle, so the mailbox holds every save made
+			// while it ran: taking it here cannot lose one.
+			st, path := stateWant, stateWantPath
+			stateWant = nil
+			stateMu.Unlock()
+			if st != nil && path != "" {
+				writeState(st, path)
+			}
+			return
+		}
+		stateMu.Unlock()
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func writeState(st *state, path string) {
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	// A rename is atomic: a reader never sees half a file.
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
 }
 
 // keysWhere lists a set's members.

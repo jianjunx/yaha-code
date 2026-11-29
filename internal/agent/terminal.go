@@ -12,12 +12,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// The drawer's height is one of the things a launch restores, so its
+// limits live here rather than as numbers in the drag.
+const (
+	termMinHeight     float32 = 120
+	termMaxHeight     float32 = 620
+	termDefaultHeight float32 = 250
+)
+
 // toggleTerminal opens or closes the terminal under the conversation.
 func (a *App) toggleTerminal() {
 	a.termOpen = !a.termOpen
 	if a.termOpen {
 		a.ensureTerm()
 	}
+	a.saveState()
 }
 
 // ensureTerm starts a shell in the working directory when there is none, or
@@ -37,6 +46,7 @@ func (a *App) ensureTerm() {
 	if err != nil {
 		a.setNotice("终端启动失败：" + err.Error())
 		a.termOpen = false
+		a.saveState()
 		return
 	}
 	a.term = term
@@ -133,13 +143,16 @@ func (a *App) terminalDrawer(c *ui.Context) {
 	if a.term == nil && a.termLines == nil {
 		a.ensureTerm()
 	}
-	// Keep the drawer from eating a short window.
+	// A short window gets a shorter drawer than the one it remembers, but
+	// the remembered height is not overwritten: growing the window brings
+	// it back.
+	height := a.termHeight
 	if _, h := c.Size(); h > 0 {
-		if max := h - 240; a.termHeight > max && max > 120 {
-			a.termHeight = max
+		if max := h - 240; height > max && max > termMinHeight {
+			height = max
 		}
 	}
-	ui.Column(c).FillWidth().Height(a.termHeight).MinHeight(a.termHeight).Shrink(0).Clip().Children(func() {
+	ui.Column(c).FillWidth().Height(height).MinHeight(height).Shrink(0).Clip().Children(func() {
 		termRule(c)
 		a.termGrip(c)
 		a.termBar(c)
@@ -158,15 +171,15 @@ func (a *App) termGrip(c *ui.Context) {
 	if grip.Hovered() || grip.Dragging() {
 		grip.Background(design.Accent)
 	}
-	if _, dy, ok := grip.Dragged(); ok && dy != 0 {
-		h := a.termHeight - dy
-		if h < 120 {
-			h = 120
+	if _, dy, held := grip.Dragged(); held {
+		a.termDragging = true
+		if dy != 0 {
+			a.termHeight = min(max(a.termHeight-dy, termMinHeight), termMaxHeight)
 		}
-		if h > 620 {
-			h = 620
-		}
-		a.termHeight = h
+	} else if a.termDragging {
+		// The drag is over: the height is written once, not every frame.
+		a.termDragging = false
+		a.saveState()
 	}
 	grip.Label("调整终端高度")
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"my-codex/internal/codex"
@@ -39,15 +40,34 @@ type tabState struct {
 }
 
 // projectTabs is the strip a project left behind, and the tab that was on
-// screen in it; -1 means the project was left on a page.
+// screen in it; -1 means the project was left on a page. Expanded is the
+// folders it had unfolded — a project remembers its own tree, not another
+// one's.
 type projectTabs struct {
-	Tabs  []tabState `json:"tabs"`
-	Index int        `json:"index"`
+	Tabs     []tabState `json:"tabs"`
+	Index    int        `json:"index"`
+	Expanded []string   `json:"expanded,omitempty"`
+}
+
+// expandedUnder lists the folders open in one project.
+func (a *App) expandedUnder(root string) []string {
+	var out []string
+	for p, open := range a.expanded {
+		if !open {
+			continue
+		}
+		if p == root || strings.HasPrefix(p, root+"/") {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // stashTabs puts the strip on screen away under its project.
 func (a *App) stashTabs() {
-	a.projectTabs[projectKey(a.cwd)] = projectTabs{Tabs: a.snapshotTabs(), Index: a.tabIndex}
+	key := projectKey(a.cwd)
+	a.projectTabs[key] = projectTabs{Tabs: a.snapshotTabs(), Index: a.tabIndex,
+		Expanded: a.expandedUnder(key)}
 }
 
 // snapshotTabs turns the live strip into what state.json keeps. Diffs and
@@ -76,7 +96,15 @@ func (a *App) restoreTabs(key string) {
 	a.current = nil
 	a.lastThread = ""
 	a.page = PageHome
+	a.expanded = map[string]bool{}
 	if saved, ok := a.projectTabs[key]; ok {
+		// The tree comes back with the folders that were unfolded in this
+		// project; the workspace reset keeps only these.
+		for _, p := range saved.Expanded {
+			if p == key || strings.HasPrefix(p, key+"/") {
+				a.expanded[p] = true
+			}
+		}
 		for _, ts := range saved.Tabs {
 			switch ts.Kind {
 			case "thread":

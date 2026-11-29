@@ -73,12 +73,14 @@ func (a *App) toggleSidePanel() {
 	if a.panel != PanelNone {
 		a.lastPanel = a.panel
 		a.panel = PanelNone
+		a.saveState()
 		return
 	}
 	if a.lastPanel == PanelNone {
 		a.lastPanel = PanelExplorer
 	}
 	a.panel = a.lastPanel
+	a.saveState()
 	a.syncPanel()
 }
 
@@ -193,6 +195,7 @@ func (a *App) panelHeader(c *ui.Context) {
 				m.Separator()
 				if m.Item("显示隐藏文件").Checked(a.showHidden).Chosen() {
 					a.showHidden = !a.showHidden
+					a.saveState()
 				}
 				if m.Item("折叠全部").Chosen() {
 					a.collapseAll()
@@ -222,11 +225,39 @@ func (a *App) panelHeader(c *ui.Context) {
 func (a *App) togglePanel(p Panel) {
 	if a.panel == p {
 		a.panel = PanelNone
+		a.saveState()
 		return
 	}
 	a.panel = p
 	a.lastPanel = p
+	a.saveState()
 	a.syncPanel()
+}
+
+// panelName is how a panel is written in state.json, and panelFrom reads
+// one back. An unknown name is no panel.
+func panelName(p Panel) string {
+	switch p {
+	case PanelExplorer:
+		return "files"
+	case PanelSearch:
+		return "search"
+	case PanelGit:
+		return "git"
+	}
+	return "none"
+}
+
+func panelFrom(name string) Panel {
+	switch name {
+	case "files":
+		return PanelExplorer
+	case "search":
+		return PanelSearch
+	case "git":
+		return PanelGit
+	}
+	return PanelNone
 }
 
 // syncPanel loads what the freshly opened panel needs.
@@ -234,6 +265,7 @@ func (a *App) syncPanel() {
 	switch a.panel {
 	case PanelExplorer:
 		a.ensureTree(a.workdir())
+		a.ensureExpanded()
 	case PanelGit:
 		a.refreshGit()
 	}

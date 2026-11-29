@@ -325,7 +325,10 @@ func (a *App) gitHistory(c *ui.Context) {
 		ui.Text(c, "最近提交").FontSize(11).FontWeight(600).TextColor(design.Muted).Grow(1)
 		kit.Tag(c, fmt.Sprint(len(a.gitLog)), design.Ink3, design.Inset)
 	})
-	head.OnClick(func() { a.gitHistoryOpen = !a.gitHistoryOpen })
+	head.OnClick(func() {
+		a.gitHistoryOpen = !a.gitHistoryOpen
+		a.saveState()
+	})
 	if !a.gitHistoryOpen {
 		return
 	}

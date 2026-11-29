@@ -209,14 +209,15 @@ type App struct {
 	fileClip *fileClip
 
 	// term is the shell that runs under the conversation.
-	termOpen   bool
-	term       *shell.Term
-	termHeight float32
-	termInput  string
-	termLines  []shell.Line
-	termList   ui.ListState
-	termHist   []string
-	termHistAt int
+	termOpen     bool
+	term         *shell.Term
+	termHeight   float32
+	termDragging bool
+	termInput    string
+	termLines    []shell.Line
+	termList     ui.ListState
+	termHist     []string
+	termHistAt   int
 
 	// clickGuard marks a click a small button inside a row already took, so
 	// the row does not also act on it.
@@ -261,7 +262,7 @@ func New() *App {
 		showHidden:     true,
 		findFolded:     map[string]bool{},
 		tabIndex:       -1,
-		termHeight:     250,
+		termHeight:     termDefaultHeight,
 		projectTabs:    map[string]projectTabs{},
 		pinned:         map[string]bool{},
 		removed:        map[string]bool{},
@@ -293,6 +294,20 @@ func New() *App {
 	}
 	app.recentOpen = st.RecentOpen
 	app.recentArchived = st.RecentArchived
+	// The window's furniture comes back too: the tool beside the rail, the
+	// drawer under the conversation, and how much of the tree was open.
+	app.panel = panelFrom(st.Panel)
+	app.lastPanel = panelFrom(st.LastPanel)
+	if app.lastPanel == PanelNone && app.panel != PanelNone {
+		app.lastPanel = app.panel
+	}
+	app.termOpen = st.TermOpen
+	if st.TermHeight >= termMinHeight && st.TermHeight <= termMaxHeight {
+		app.termHeight = st.TermHeight
+	}
+	app.showHidden = st.ShowHidden
+	app.treeOpen = st.TreeOpen
+	app.gitHistoryOpen = st.GitHistoryOpen
 	if st.SidebarWidth >= 190 && st.SidebarWidth <= 420 {
 		app.sideW = st.SidebarWidth
 	}
@@ -363,6 +378,10 @@ func Run() error {
 	mygo.Theme.SetSource(themeSource(a.themeMode))
 	// Ending the window ends the server too: it has no other client.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		// The snapshot is taken while the page still exists, and written
+		// before the process goes: an async save would not get a turn.
+		a.saveState()
+		flushState()
 		a.mu.Lock()
 		a.closed = true
 		cli := a.cli
@@ -485,6 +504,11 @@ func (a *App) connect() {
 			}
 			// A panel restored from the last session loads its contents.
 			a.syncPanel()
+			// So does the drawer: a terminal left open comes back with a
+			// shell in it, not an empty frame.
+			if a.termOpen && a.term == nil {
+				a.ensureTerm()
+			}
 			if a.startupPrompt != "" {
 				a.draft = a.startupPrompt
 				a.startupPrompt = ""
@@ -728,12 +752,21 @@ func (a *App) syncWorkspace() {
 	a.tree = map[string][]workspace.Entry{}
 	a.treeErr = map[string]string{}
 	a.treeBusy = map[string]bool{}
-	a.expanded = map[string]bool{}
+	// Only the new project's unfolded folders stay: the rest belong to the
+	// project that was on screen before.
+	expanded := map[string]bool{}
+	for p, open := range a.expanded {
+		if open && (p == root || strings.HasPrefix(p, root+"/")) {
+			expanded[p] = true
+		}
+	}
+	a.expanded = expanded
 	a.gitMarks = map[string]workspace.Change{}
 	a.closeDiffTabs()
 	switch a.panel {
 	case PanelExplorer:
 		a.ensureTree(root)
+		a.ensureExpanded()
 		a.refreshGit()
 	case PanelGit:
 		a.refreshGit()
