@@ -128,3 +128,55 @@ func TestTerminalYieldsToCodeEditor(t *testing.T) {
 		t.Fatal("the terminal took the keyboard from the source editor")
 	}
 }
+
+// TestOpenCodeFileDoesNotSoftWrap: opening a code file leaves it on one
+// line, long or not, so the horizontal scroll reaches the rest. Prose keeps
+// folding at the page's width. The tab carries the choice from the moment
+// it opens; loadFile hands it to the editor once the bytes arrive.
+func TestOpenCodeFileDoesNotSoftWrap(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"main.go", "README.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(editorBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(name string) Tab {
+		a := New()
+		a.cwd = dir
+		a.conn = ConnReady
+		a.themeMode = "light"
+		a.openFileTab(filepath.Join(dir, name), 0)
+		if len(a.tabs) != 1 {
+			t.Fatalf("%s: %d tabs", name, len(a.tabs))
+		}
+		return a.tabs[0]
+	}
+	if c := open("main.go"); c.Wrap {
+		t.Fatal("a code tab folds by default")
+	}
+	if p := open("README.md"); !p.Wrap {
+		t.Fatal("a prose tab does not fold by default")
+	}
+	// The editor reads the same choice, so the two never disagree.
+	if st := (&App{}).codeState("main.go", 0, defaultWrap("main.go"), editorBody); st.SoftWrap {
+		t.Fatal("the editor folded the code")
+	}
+}
+
+// TestSourceViewStaysReadOnly: the file tab is a source view, not an editor
+// of the file, so the keys that would change the text — ⌘[ , ⌘] , ⌘/ — do
+// nothing to it. Every other VSCode binding still works, as the tests above
+// check. A paste would be the exception users feel most, so it is the one
+// this names.
+func TestSourceViewStaysReadOnly(t *testing.T) {
+	a, tt, _ := editorApp(t)
+	st := a.tabs[0].Ed
+	before := st.Buffer.String()
+	for _, k := range []ui.Key{ui.KeyBracketLeft, ui.KeyBracketRight, ui.KeySlash} {
+		tt.Key(ui.Cmd, k)
+		tt.Frame()
+	}
+	if got := st.Buffer.String(); got != before {
+		t.Fatalf("the source view changed the text: %q", got)
+	}
+}

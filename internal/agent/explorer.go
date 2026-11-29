@@ -33,6 +33,18 @@ type treeEdit struct {
 	name   string
 }
 
+// label names the inline field for assistive technology.
+func (e *treeEdit) label() string {
+	switch e.kind {
+	case "dir":
+		return "新建文件夹"
+	case "rename":
+		return "重命名"
+	default:
+		return "新建文件"
+	}
+}
+
 // fileClip is the tree's own clipboard: paths cut or copied, and whether a
 // paste moves them.
 type fileClip struct {
@@ -138,7 +150,9 @@ func (a *App) explorerBody(c *ui.Context) {
 	// The keys of the tree live here, in its own subtree: they act on the
 	// selected row while it holds the keyboard, and leave the rest of the
 	// page alone — a ⌘C in the conversation still copies text.
-	a.treeKeys(tree)
+	a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
+		tree.OnShortcut(mods, key, fn)
+	})
 	tree.Children(func() {
 		a.explorerHead(c, root)
 		if !a.treeOpen {
@@ -154,34 +168,49 @@ func (a *App) explorerBody(c *ui.Context) {
 // path copies, the rename and the delete of the selected row, as the row's
 // menu lists them. A naming field takes its own keys first, so typing a
 // name is never interrupted.
-func (a *App) treeKeys(t ui.Element) {
+// treeKeys declares the explorer's file shortcuts. reg puts each one
+// wherever it should fire: on the tree element, so a row that has the
+// keyboard takes them, and on the window, so an explorer just opened with
+// ⌘B needs no click on a row first — the way VSCode's explorer behaves.
+// A key that is registered on both places runs once: the focus chain is
+// routed before the window's.
+//
+// The shortcuts act on a picked row only. Without one they do nothing,
+// unlike the context menu, which falls back to the folder itself.
+func (a *App) treeKeys(reg func(mods ui.Modifiers, key ui.Key, fn func())) {
+	sel := func() (workspace.Entry, bool) {
+		if a.selPath == "" {
+			return workspace.Entry{}, false
+		}
+		return a.selEntry()
+	}
 	cut := func() {
-		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+		if e, ok := sel(); ok && a.treeEdit == nil {
 			a.copyFiles(e, true)
 		}
 	}
 	keep := func() {
-		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+		if e, ok := sel(); ok && a.treeEdit == nil {
 			a.copyFiles(e, false)
 		}
 	}
 	paste := func() {
-		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+		if e, ok := sel(); ok && a.treeEdit == nil {
 			a.pasteFiles(e)
 		}
 	}
 	del := func() {
-		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+		if e, ok := sel(); ok && a.treeEdit == nil {
 			a.deleteEntry(e)
 		}
 	}
 	abs := func() {
-		if e, ok := a.selEntry(); ok {
+		if e, ok := sel(); ok {
 			a.copyToClipboard(e.Path, "已复制路径")
 		}
 	}
 	rel := func() {
-		e, ok := a.selEntry()
+		e, ok := sel()
 		if !ok {
 			return
 		}
@@ -192,17 +221,27 @@ func (a *App) treeKeys(t ui.Element) {
 		a.copyToClipboard(r, "已复制相对路径")
 	}
 	rename := func() {
-		if e, ok := a.selEntry(); ok && a.treeEdit == nil {
+		if e, ok := sel(); ok && a.treeEdit == nil {
 			a.beginRename(e)
 		}
 	}
-	t.OnShortcut(ui.Cmd, ui.KeyC, keep)
-	t.OnShortcut(ui.Cmd, ui.KeyX, cut)
-	t.OnShortcut(ui.Cmd, ui.KeyV, paste)
-	t.OnShortcut(ui.Cmd, ui.KeyBackspace, del)
-	t.OnShortcut(ui.Cmd|ui.Alt, ui.KeyC, abs)
-	t.OnShortcut(ui.Cmd|ui.Alt|ui.Shift, ui.KeyC, rel)
-	t.OnShortcut(0, ui.KeyF2, rename)
+	reg(ui.Cmd, ui.KeyC, keep)
+	reg(ui.Cmd, ui.KeyX, cut)
+	reg(ui.Cmd, ui.KeyV, paste)
+	reg(ui.Cmd, ui.KeyBackspace, del)
+	reg(ui.Cmd|ui.Alt, ui.KeyC, abs)
+	reg(ui.Cmd|ui.Alt|ui.Shift, ui.KeyC, rel)
+	reg(0, ui.KeyF2, rename)
+}
+
+// explorerKeysLive reports whether the explorer's file shortcuts should
+// take keys right now. They are the window's while the panel is up and
+// nothing else wants the key, so a freshly opened explorer answers ⌘C
+// without a click first. They stand down while a text field — the
+// conversation's, the terminal's, a rename box — or the source editor
+// has the keyboard, where those keys belong to the text.
+func (a *App) explorerKeysLive(c *ui.Context) bool {
+	return a.panel == PanelExplorer && !c.FocusTakesText() && !a.codeEditorFocused()
 }
 
 // selEntry is the row the tree's keys act on: the selected entry, or the
@@ -556,33 +595,43 @@ func (a *App) beginRename(e workspace.Entry) {
 	a.treeEdit = &treeEdit{kind: "rename", parent: filepath.Dir(e.Path), target: e.Path, name: e.Name}
 }
 
-// editRow is the inline name field. Its left edge sits on the column the
-// sibling names start at — the guides, the chevron and the icon of a row —
-// so the field reads as that row rather than a box floating over the tree.
+// editRow is the inline name field. It carries the same skeleton a row
+// does — the guides, the chevron's column, the icon's place — so the
+// field's left edge lands exactly where the sibling names start, whatever
+// the tree's spacing turns into later. Padding it by a formula instead put
+// the field 26 DIP to the right of the names.
 func (a *App) editRow(c *ui.Context, depth int) {
 	edit := a.treeEdit
 	if edit == nil {
 		return
 	}
 	ui.Row(c).Key("tree-edit:"+edit.kind).Height(treeRowH).FillWidth().
-		Padding(0, 6, 0, rowTextX(depth)).AlignItems(ui.Center).Children(func() {
-		field := ui.TextInput(c, &a.treeEdit.name).FontSize(12).Height(22).
-			Grow(1).PaddingX(6).
-			Radius(design.RadiusChip).Background(design.Surface).
-			Border(1, design.Accent).TextColor(design.Text)
-		field.AutoFocus()
-		field.OnTextKey(func(k ui.TextKey) bool {
-			switch k.Key {
-			case ui.KeyEnter:
-				a.commitEdit(k.Text())
-				return true
-			case ui.KeyEscape:
-				a.treeEdit = nil
-				return true
-			}
-			return false
+		Padding(0, 6, 0, 10).Gap(0).AlignItems(ui.Center).Justify(ui.Start).
+		Children(func() {
+			a.guides(c, depth)
+			a.chevron(c, false, false)
+			ui.Box(c).Size(16, 16).Shrink(0)
+			ui.Box(c).Width(6)
+			field := ui.TextInput(c, &a.treeEdit.name).FontSize(12).Height(22).
+				Grow(1).PaddingX(6).
+				Radius(design.RadiusChip).Background(design.Surface).
+				Border(1, design.Accent).TextColor(design.Text)
+			// Named for assistive technology, and for the tests that read the
+			// frame's labels to check the field lands where a name does.
+			field.Label(edit.label())
+			field.AutoFocus()
+			field.OnTextKey(func(k ui.TextKey) bool {
+				switch k.Key {
+				case ui.KeyEnter:
+					a.commitEdit(k.Text())
+					return true
+				case ui.KeyEscape:
+					a.treeEdit = nil
+					return true
+				}
+				return false
+			})
 		})
-	})
 }
 
 // treeDrag is what a row drags: the path it moves.
@@ -694,12 +743,6 @@ func (a *App) dropInto(row ui.Element, e workspace.Entry) {
 	if paths := row.DroppedFiles(); len(paths) > 0 {
 		a.fsDrop = &fsDrop{dir: dir, paths: paths}
 	}
-}
-
-// rowTextX is where a row's name starts: the row's own inset, then one
-// indent step per level, the chevron's column and the icon.
-func rowTextX(depth int) float32 {
-	return 10 + float32(depth)*treeIndent + 12 + 16 + 6
 }
 
 // commitEdit writes the new file or folder, or renames the target. The field

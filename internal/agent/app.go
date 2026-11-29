@@ -1573,6 +1573,16 @@ func (a *App) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.KeyK, func() { a.searching = true })
 		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyL, a.toggleAppearance)
 	}
+	// The explorer's file shortcuts are the window's while its panel is up
+	// and nothing else wants the key: a panel opened with ⌘B answers ⌘C,
+	// ⌘X, ⌘V, ⌘⌫ and F2 without a click on a row first, as VSCode's
+	// explorer does. The same handlers also sit on the tree itself, so a
+	// row that has the keyboard takes them through the focus chain.
+	if a.explorerKeysLive(c) {
+		a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
+			c.OnShortcut(mods, key, fn)
+		})
+	}
 	// The bar has no arrows any more; the two brackets still walk history.
 	c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
 	c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.forward)

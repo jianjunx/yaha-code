@@ -245,3 +245,138 @@ func TestMoveEntryRefusesItsOwnInside(t *testing.T) {
 		t.Fatalf("the folder moved into itself: %v", err)
 	}
 }
+
+// awayFromTheTree takes the keyboard off the tree the way a user does after
+// picking a row: a click somewhere that does not take text.
+func awayFromTheTree(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	tt.Press(500, 400)
+	tt.Release(500, 400)
+	tt.Frame()
+	tt.Frame()
+}
+
+// TestExplorerKeysNeedNoClickFirst: the shortcuts the explorer's menu shows
+// work while the panel is up and the keyboard is anywhere else, so a panel
+// just opened with ⌘B answers ⌘C without a click on a row first. They used
+// to sit on the tree element only, which hears keys just while the focus is
+// inside it.
+func TestExplorerKeysNeedNoClickFirst(t *testing.T) {
+	a, tt, dir := treeApp(t)
+	pick(t, tt, "alpha.go")
+	awayFromTheTree(t, tt)
+
+	tt.Key(ui.Cmd, ui.KeyC)
+	tt.Frame()
+	if a.fileClip == nil || len(a.fileClip.paths) != 1 ||
+		a.fileClip.paths[0] != filepath.Join(dir, "alpha.go") || a.fileClip.cut {
+		t.Fatalf("⌘C copied %+v, want alpha.go", a.fileClip)
+	}
+
+	tt.Key(ui.Cmd, ui.KeyX)
+	tt.Frame()
+	if a.fileClip == nil || !a.fileClip.cut {
+		t.Fatalf("⌘X cut %+v, want a cut clipboard", a.fileClip)
+	}
+
+	tt.Key(0, ui.KeyF2)
+	tt.Frame()
+	if a.treeEdit == nil {
+		t.Fatal("F2 did not start the rename of the picked row")
+	}
+}
+
+// TestExplorerKeysDoNothingWithoutARow: with nothing picked the file
+// shortcuts stand aside, the way VSCode's greyed menu items do. The context
+// menu still falls back to the folder itself.
+func TestExplorerKeysDoNothingWithoutARow(t *testing.T) {
+	a, tt, _ := treeApp(t)
+	awayFromTheTree(t, tt)
+	tt.Key(ui.Cmd, ui.KeyC)
+	tt.Frame()
+	if a.fileClip != nil {
+		t.Fatalf("⌘C copied %+v with no row picked", a.fileClip)
+	}
+	tt.Key(0, ui.KeyF2)
+	tt.Frame()
+	if a.treeEdit != nil {
+		t.Fatal("F2 started a rename with no row picked")
+	}
+}
+
+// TestExplorerKeysStandDownForTheEditor: with a source file on screen the
+// ⌘C key belongs to its text, not to the explorer behind the panel.
+func TestExplorerKeysStandDownForTheEditor(t *testing.T) {
+	a, tt, path := editorApp(t)
+	a.panel = PanelExplorer
+	tt.Frame()
+	tt.Frame()
+	if !a.tabs[0].Ed.Focused() {
+		t.Fatal("the editor did not take the keyboard")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyC)
+	tt.Frame()
+	if a.fileClip != nil {
+		t.Fatalf("⌘C filled the tree's clipboard: %+v", a.fileClip)
+	}
+	if got := tt.Clipboard(); got != editorBody {
+		t.Fatalf("⌘C copied %q, want the file's text", got)
+	}
+	_ = path
+}
+
+// TestNewFileFieldLinesUpWithTheNames: the inline field starts on the column
+// the sibling names start at — the row's inset, the chevron's column, the
+// icon's place and the gap. Padding it by a formula of its own put it 44 DIP
+// off, which read as a box floating beside the tree rather than a row in it.
+func TestNewFileFieldLinesUpWithTheNames(t *testing.T) {
+	a, tt, dir := treeApp(t)
+	// The name column, measured on a row that is there already.
+	name, ok := tt.Find("alpha.go")
+	if !ok {
+		t.Fatal("no alpha.go row")
+	}
+	a.beginCreate(dir, "file")
+	tt.Frame()
+	tt.Frame()
+	field, ok := tt.Find("新建文件")
+	if !ok {
+		t.Fatal("no inline field")
+	}
+	// A row's inset (10), the chevron's column (12), the icon (16) and the
+	// gap after it (6). The field carries the same skeleton, so it starts
+	// where the text of the row beside it does.
+	const nameColumn float32 = 10 + 12 + 16 + 6
+	if got := field.X - name.X; got != nameColumn {
+		t.Fatalf("the field starts %.0f DIP into the row, want %.0f", got, nameColumn)
+	}
+}
+
+// TestNewFolderFieldLinesUpAtItsDepth: one level in, the field keeps the
+// guides' indent and still starts on the name column.
+func TestNewFolderFieldLinesUpAtItsDepth(t *testing.T) {
+	a, tt, dir := treeApp(t)
+	sub := filepath.Join(dir, "sub")
+	a.beginCreate(sub, "dir")
+	tt.Frame()
+	tt.Frame()
+	field, ok := tt.Find("新建文件夹")
+	if !ok {
+		t.Fatal("no inline field")
+	}
+	if field.X <= 0 {
+		t.Fatalf("field at %v", field.X)
+	}
+	// The folder is one level down, so its rows — and the field — carry one
+	// indent step more than the top level.
+	top, ok := tt.Find("alpha.go")
+	if !ok {
+		t.Fatal("no alpha.go row")
+	}
+	const deepColumn float32 = 10 + 11 + 12 + 16 + 6
+	if got := field.X - top.X; got != deepColumn {
+		t.Fatalf("the field starts %.0f DIP into the row, want %.0f", got, deepColumn)
+	}
+}
