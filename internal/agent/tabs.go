@@ -305,6 +305,11 @@ func (a *App) activateTab(i int) {
 	if i < 0 || i >= len(a.tabs) {
 		return
 	}
+	// Leaving a file tab for another one is the keyboard walking away from
+	// its editor for good: the focus mode of auto-save writes it there.
+	if a.tabIndex >= 0 && a.tabIndex < len(a.tabs) && a.tabIndex != i {
+		a.autoSaveOnLeaving(&a.tabs[a.tabIndex])
+	}
 	a.tabIndex = i
 	t := &a.tabs[i]
 	// VSCode opens a file with its editor focused. The request is kept by

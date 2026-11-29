@@ -100,7 +100,7 @@ func (a *App) sideMoreMenu(c *ui.Context) {
 		}
 		m.Separator()
 		if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
-			a.showPage(PageCustomizations)
+			a.openSettings(0)
 		}
 	})
 }
@@ -499,7 +499,7 @@ func (a *App) sidebarFooter(c *ui.Context) {
 				}
 				m.Separator()
 				if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
-					a.showPage(PageCustomizations)
+					a.openSettings(0)
 				}
 			})
 		})

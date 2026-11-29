@@ -27,7 +27,6 @@ type Page int
 const (
 	PageHome Page = iota
 	PageChat
-	PageCustomizations
 )
 
 // Conn is the app-server connection state.
@@ -108,6 +107,22 @@ type App struct {
 	// chips show: whether a command asks first, and what it may touch.
 	approvalPolicy string
 	sandbox        string
+
+	// settingsOpen is the settings sheet over the window, settingsTab the
+	// page of it on screen.
+	settingsOpen bool
+	settingsTab  int
+	// autoSave is how a file's text gets back to disk — "off", "focus" or
+	// "delay" — and autoSaveDelay the wait the delay is, in milliseconds.
+	autoSave      string
+	autoSaveDelay int
+	// autoSaveSeen is the buffer version the last frame saw, autoSaveAt
+	// when it last changed, and autoSaveFocus whether the editor held the
+	// keyboard then: together they say when a save is due, in O(1) a
+	// frame, without an edit callback the editor does not have.
+	autoSaveSeen  uint64
+	autoSaveAt    time.Time
+	autoSaveFocus bool
 
 	// attachments are the pictures and files waiting to go with the draft.
 	attachments []Attachment
@@ -294,6 +309,8 @@ func New() *App {
 	app.lastThread = st.LastThread
 	app.collapsed = !st.SidebarOpen
 	app.themeMode = normalizeTheme(st.Theme)
+	app.autoSave = normalizeAutoSave(st.AutoSave)
+	app.autoSaveDelay = normalizeAutoSaveDelay(st.AutoSaveDelay)
 	app.projectTabs = st.Projects
 	if app.projectTabs == nil {
 		app.projectTabs = map[string]projectTabs{}
@@ -393,10 +410,7 @@ func Run() error {
 	// ⌘W with performClose:, which would close the window — and with it
 	// the whole app — instead of closing the tab the strip shows. The Edit
 	// menu stays, for the standard commands of a text field.
-	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
-		{Role: mygo.RoleEditMenu},
-	}))
+	a.installMenu()
 	// Ending the window ends the server too: it has no other client.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		// The snapshot is taken while the page still exists, and written
@@ -1574,36 +1588,54 @@ func (a *App) view(c *ui.Context) {
 	c.SetTheme(design.Theme())
 	a.applyDrop()
 	a.applyTreeDrop()
-	c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
-	c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
-	c.OnShortcut(ui.Cmd, ui.KeyJ, a.toggleTerminal)
-	c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.closeTab(a.tabIndex) })
-	// ⌘S writes the file of the tab on screen. The editor has no save
-	// binding, so the key is the window's wherever a file is open, and
-	// does nothing anywhere else.
-	c.OnShortcut(ui.Cmd, ui.KeyS, a.saveActiveFile)
-	// VSCode owns these two while the source editor has the keyboard:
-	// ⌘K opens a chord (⌘K ⌘0 folds all), ⌘⇧L selects every match. A
-	// window shortcut would claim the key before the editor saw it.
-	// Everywhere else they stay the app's search and appearance toggle.
-	if !a.codeEditorFocused() {
-		c.OnShortcut(ui.Cmd, ui.KeyK, func() { a.searching = true })
-		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyL, a.toggleAppearance)
+	a.autoSaveTick()
+	// The settings sheet owns the keyboard while it is up: Escape leaves
+	// it, ⌘, opens it from anywhere and closes it again. Everything else
+	// stands down, so a stray ⌘N does not start a task behind the sheet.
+	c.OnShortcut(0, ui.KeyEscape, func() {
+		if a.settingsOpen {
+			a.closeSettings()
+		}
+	})
+	c.OnShortcut(ui.Cmd, ui.KeyComma, func() {
+		if a.settingsOpen {
+			a.closeSettings()
+			return
+		}
+		a.openSettings(0)
+	})
+	if !a.settingsOpen {
+		c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
+		c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
+		c.OnShortcut(ui.Cmd, ui.KeyJ, a.toggleTerminal)
+		c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.closeTab(a.tabIndex) })
+		// ⌘S writes the file of the tab on screen. The editor has no save
+		// binding, so the key is the window's wherever a file is open, and
+		// does nothing anywhere else.
+		c.OnShortcut(ui.Cmd, ui.KeyS, a.saveActiveFile)
+		// VSCode owns these two while the source editor has the keyboard:
+		// ⌘K opens a chord (⌘K ⌘0 folds all), ⌘⇧L selects every match. A
+		// window shortcut would claim the key before the editor saw it.
+		// Everywhere else they stay the app's search and appearance toggle.
+		if !a.codeEditorFocused() {
+			c.OnShortcut(ui.Cmd, ui.KeyK, func() { a.searching = true })
+			c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyL, a.toggleAppearance)
+		}
+		// The explorer's file shortcuts are the window's while its panel is
+		// up and nothing else wants the key: a panel opened with ⌘B answers
+		// ⌘C, ⌘X, ⌘V, ⌘⌫ and F2 without a click on a row first, as VSCode's
+		// explorer does. The same handlers also sit on the tree itself, so a
+		// row that has the keyboard takes them through the focus chain.
+		if a.explorerKeysLive(c) {
+			a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
+				c.OnShortcut(mods, key, fn)
+			})
+		}
+		// The bar has no arrows any more; the two brackets still walk history.
+		c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
+		c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.forward)
 	}
-	// The explorer's file shortcuts are the window's while its panel is up
-	// and nothing else wants the key: a panel opened with ⌘B answers ⌘C,
-	// ⌘X, ⌘V, ⌘⌫ and F2 without a click on a row first, as VSCode's
-	// explorer does. The same handlers also sit on the tree itself, so a
-	// row that has the keyboard takes them through the focus chain.
-	if a.explorerKeysLive(c) {
-		a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
-			c.OnShortcut(mods, key, fn)
-		})
-	}
-	// The bar has no arrows any more; the two brackets still walk history.
-	c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
-	c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.forward)
 	if c.Vibrancy() {
 		c.Root().Background(design.Surface)
 	}
@@ -1640,8 +1672,6 @@ func (a *App) view(c *ui.Context) {
 						switch a.page {
 						case PageChat:
 							a.chat(c)
-						case PageCustomizations:
-							a.customizations(c)
 						default:
 							a.home(c)
 						}

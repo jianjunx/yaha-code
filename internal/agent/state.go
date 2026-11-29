@@ -20,6 +20,11 @@ type state struct {
 	SidebarOpen bool   `json:"sidebarOpen"`
 	Workspace   string `json:"workspace"`
 
+	// AutoSave is how a file's text gets back to disk — "off", "focus" or
+	// "delay" — and AutoSaveDelay the wait the delay is, in milliseconds.
+	AutoSave      string `json:"autoSave"`
+	AutoSaveDelay int    `json:"autoSaveDelay"`
+
 	// SidebarWidth and PanelWidth are the widths the dividers were left at.
 	SidebarWidth float32 `json:"sidebarWidth"`
 	PanelWidth   float32 `json:"panelWidth"`
@@ -104,6 +109,8 @@ func (a *App) saveState() {
 		Theme:           a.themeMode,
 		SidebarOpen:     !a.collapsed,
 		Workspace:       a.cwd,
+		AutoSave:        a.autoSave,
+		AutoSaveDelay:   a.autoSaveDelay,
 		SidebarWidth:    a.sideW,
 		PanelWidth:      a.panelW,
 		PinnedThreads:   keysWhere(a.pinned),

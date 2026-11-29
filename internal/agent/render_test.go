@@ -362,10 +362,23 @@ func TestRenderScreens(t *testing.T) {
 	a3.themeMode = "dark"
 	write("error-dark.png", 1180, 820)
 
-	// The settings page, where the three appearances are chosen.
-	a3.page = PageCustomizations
+	// The settings sheet: the appearances, the editor and the agent's
+	// choices, over the window they belong to.
+	a3.settingsOpen = true
+	a3.settingsTab = 0
 	a3.themeMode = "light"
 	write("settings.png", 1180, 820)
+	a3.settingsTab = 2
 	a3.themeMode = "dark"
 	write("settings-dark.png", 1180, 820)
+	a3.autoSave = "delay"
+	a3.settingsTab = 1
+	a3.themeMode = "light"
+	write("settings-editor.png", 1180, 820)
+	a3.settingsTab = 3
+	a3.themeMode = "light"
+	write("settings-workspace.png", 1180, 820)
+	a3.settingsTab = 4
+	a3.themeMode = "dark"
+	write("settings-about.png", 1180, 820)
 }

@@ -12,26 +12,28 @@ import (
 )
 
 // overlays draws floating chrome: the toast, which is Beautiful UI's dark
-// inverse surface with a short fade-up.
+// inverse surface with a short fade-up, and the settings sheet over it.
 func (a *App) overlays(c *ui.Context) {
-	if a.notice == "" {
-		return
+	if a.notice != "" {
+		ui.Box(c).Absolute().Left(0).Right(0).Bottom(26).AlignItems(ui.Center).Justify(ui.Center).
+			PassThrough().Children(func() {
+			card := ui.Row(c).Gap(7).Padding(8, 13).Radius(design.RadiusControl).
+				Background(design.TooltipBg).AlignItems(ui.Center)
+			card = design.Shadow(card, 4)
+			card.Transition(ui.ElementTransition{
+				Duration: design.Pop * time.Millisecond,
+				Ease:     ui.CubicBezier(.23, 1, .32, 1),
+				Enter:    &ui.Motion{Y: 8, Opacity: 0, Scale: .95},
+				Exit:     &ui.Motion{Y: 6, Opacity: 1},
+			})
+			card.Children(func() {
+				ui.Text(c, a.notice).FontSize(12).TextColor(design.TooltipFg)
+			})
+		})
 	}
-	ui.Box(c).Absolute().Left(0).Right(0).Bottom(26).AlignItems(ui.Center).Justify(ui.Center).
-		PassThrough().Children(func() {
-		card := ui.Row(c).Gap(7).Padding(8, 13).Radius(design.RadiusControl).
-			Background(design.TooltipBg).AlignItems(ui.Center)
-		card = design.Shadow(card, 4)
-		card.Transition(ui.ElementTransition{
-			Duration: design.Pop * time.Millisecond,
-			Ease:     ui.CubicBezier(.23, 1, .32, 1),
-			Enter:    &ui.Motion{Y: 8, Opacity: 0, Scale: .95},
-			Exit:     &ui.Motion{Y: 6, Opacity: 1},
-		})
-		card.Children(func() {
-			ui.Text(c, a.notice).FontSize(12).TextColor(design.TooltipFg)
-		})
-	})
+	if a.settingsOpen {
+		a.settingsModal(c)
+	}
 }
 
 // approvalCard is the Approval Card component: a raised white card, radio
