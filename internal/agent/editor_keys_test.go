@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -25,8 +26,9 @@ func editorApp(t *testing.T) (*App, *ui.Tester, string) {
 	a.conn = ConnReady
 	a.themeMode = "light"
 	a.panel = PanelNone
-	a.tabs = []Tab{{Kind: TabFile, Path: path, Wrap: false,
-		Ed: a.codeState(path, 0, false, editorBody)}}
+	ed := a.codeState(path, 0, false, editorBody)
+	a.tabs = []Tab{{Kind: TabFile, Path: path, Wrap: false, Ed: ed,
+		saved: ed.Buffer.Version()}}
 	a.tabIndex = 0
 	a.activateTab(0)
 	tt := ui.NewTester(a.view, 1180, 820)
@@ -163,20 +165,26 @@ func TestOpenCodeFileDoesNotSoftWrap(t *testing.T) {
 	}
 }
 
-// TestSourceViewStaysReadOnly: the file tab is a source view, not an editor
-// of the file, so the keys that would change the text — ⌘[ , ⌘] , ⌘/ — do
-// nothing to it. Every other VSCode binding still works, as the tests above
-// check. A paste would be the exception users feel most, so it is the one
-// this names.
-func TestSourceViewStaysReadOnly(t *testing.T) {
+// TestSourceViewTakesEdits: a file tab is an editor of the file — typing
+// and pasting change its text, and the edit makes the tab dirty (⌘S
+// writes it back; filesave_test.go covers the write).
+func TestSourceViewTakesEdits(t *testing.T) {
 	a, tt, _ := editorApp(t)
 	st := a.tabs[0].Ed
 	before := st.Buffer.String()
-	for _, k := range []ui.Key{ui.KeyBracketLeft, ui.KeyBracketRight, ui.KeySlash} {
-		tt.Key(ui.Cmd, k)
-		tt.Frame()
+	tt.Type("X")
+	tt.Frame()
+	if got := st.Buffer.String(); got == before {
+		t.Fatal("typing did not change the file's text")
 	}
-	if got := st.Buffer.String(); got != before {
-		t.Fatalf("the source view changed the text: %q", got)
+	if !a.tabs[0].dirty() {
+		t.Fatal("an edit did not make the tab dirty")
+	}
+	tt.SetClipboard("pasted")
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if got := st.Buffer.String(); !strings.Contains(got, "pasted") {
+		t.Fatalf("⌘V did not paste into the file: %q", got)
 	}
 }

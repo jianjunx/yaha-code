@@ -139,6 +139,13 @@ func (a *App) openProject(path string) {
 	if path == projectKey(a.cwd) {
 		return
 	}
+	// The strip is stashed and rebuilt from disk on the way back, so edits
+	// that are not saved would be gone: ask about them before switching.
+	// The switch repeats behind the answer, when the tabs read clean.
+	if keys := a.dirtyFileKeys(); len(keys) > 0 {
+		a.askSaveMany(keys, func() { a.openProject(path) })
+		return
+	}
 	a.stashTabs()
 	a.cwd = path
 	a.cwdChosen = true

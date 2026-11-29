@@ -411,6 +411,10 @@ func Run() error {
 			_ = cli.Close()
 		}
 	})
+	// Quitting with unsaved files asks first, the way an editor does:
+	// save them all, drop them, or keep the window open. The quit is held
+	// once and repeated behind the answer.
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { a.quitWithUnsaved(e) })
 	mygo.App.WhenReady(func() {
 		a.mu.Lock()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
@@ -426,6 +430,16 @@ func Run() error {
 		})
 		win := a.win
 		a.mu.Unlock()
+		// The window's own close button asks about unsaved files too:
+		// closing the last window is how the app usually ends, and the
+		// question belongs to the window the user is looking at.
+		win.OnClose(func(e *mygo.CloseEvent) {
+			if len(a.dirtyFileKeys()) == 0 {
+				return
+			}
+			e.PreventDefault()
+			a.askSaveMany(a.dirtyFileKeys(), func() { win.Close() })
+		})
 		a.connect()
 		go capture(win)
 		// Following the system means following it while the app runs too.
@@ -1565,6 +1579,10 @@ func (a *App) view(c *ui.Context) {
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
 	c.OnShortcut(ui.Cmd, ui.KeyJ, a.toggleTerminal)
 	c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.closeTab(a.tabIndex) })
+	// ⌘S writes the file of the tab on screen. The editor has no save
+	// binding, so the key is the window's wherever a file is open, and
+	// does nothing anywhere else.
+	c.OnShortcut(ui.Cmd, ui.KeyS, a.saveActiveFile)
 	// VSCode owns these two while the source editor has the keyboard:
 	// ⌘K opens a chord (⌘K ⌘0 folds all), ⌘⇧L selects every match. A
 	// window shortcut would claim the key before the editor saw it.

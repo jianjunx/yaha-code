@@ -34,12 +34,13 @@ func codeFont() ui.Font {
 // codeLineHeight is the editor's line height as a multiple of its size.
 const codeLineHeight = 1.68
 
-// codeState is a file's source in the editor: read-only, with the
-// language of its name, scrolled to the line a hit pointed at.
+// codeState is a file's source in the editor: editable, with the language
+// of its name, scrolled to the line a hit pointed at. The buffer's version
+// is the saved one — opening a file is not an edit; the first keystroke
+// makes the tab dirty (see Tab.dirty).
 func (a *App) codeState(path string, line int, wrap bool, body string) *editor.State {
 	st := &editor.State{
 		Buffer:      editor.NewBuffer(body),
-		ReadOnly:    true,
 		LineNumbers: editor.LineNumbersOn,
 		SoftWrap:    wrap,
 		Font:        codeFont(),
@@ -161,6 +162,7 @@ func (a *App) loadFile(t *Tab) {
 				tab.Body = string(data)
 			}
 			tab.Ed = ed
+			tab.saved = ed.Buffer.Version()
 			a.revealLine(tab)
 		})
 	}()
@@ -334,7 +336,7 @@ func (a *App) fileView(c *ui.Context, t *Tab) {
 			ui.Scroll(c).Grow(1).TrackScroll(a.previewScroll(t.Path)).Children(func() {
 				ui.Column(c).WidthPercent(100).MaxWidth(760).AlignSelf(ui.Center).
 					Padding(22, 0, 40, 0).Children(func() {
-					markdown.View(c, t.Body, a.docMarkdown())
+					markdown.View(c, a.mdBody(t), a.docMarkdown())
 				})
 			})
 		case t.Ed != nil:
@@ -387,10 +389,18 @@ func (a *App) fileBar(c *ui.Context, t *Tab) {
 		if t.Line > 0 {
 			ui.Textf(c, ":%d", t.Line).Font(design.Mono).FontSize(10.5).TextColor(design.AccentInk)
 		}
+		if t.dirty() {
+			kit.StatusDot(c, design.Accent, false)
+		}
 		if t.Preview && isMarkdownPath(t.Path) {
 			kit.Tag(c, "预览", design.AccentInk, design.AccentTint)
 		}
 		ui.Spacer(c).Grow(1)
+		if t.dirty() {
+			kit.IconButtonSized(c, kit.Save, 24, 12, design.Ink3, "保存  ⌘S", func() {
+				a.saveFile(t.key(), nil)
+			})
+		}
 		b := kit.IconButtonSized(c, kit.PlainText, 24, 12.5, design.Ink3, "自动折行", func() {
 			t.Wrap = !t.Wrap
 		})
@@ -654,6 +664,16 @@ func isPicturePath(p string) bool {
 		return true
 	}
 	return false
+}
+
+// mdBody is what a Markdown preview renders: the editor's text while the
+// file has unsaved edits, so they show up without a reload, and the text
+// loaded — or last saved — otherwise.
+func (a *App) mdBody(t *Tab) string {
+	if t.Ed != nil && t.Ed.Buffer != nil && t.dirty() {
+		return t.Ed.Buffer.String()
+	}
+	return t.Body
 }
 
 // docMarkdown is the Markdown theme for previews, rebuilt when the

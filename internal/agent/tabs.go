@@ -46,6 +46,12 @@ type Tab struct {
 	// click, which opening another file replaces and a double click keeps.
 	Temp bool
 
+	// saved is the buffer version the file on disk holds: the one the tab
+	// was loaded with, or the one its last save wrote. An editor past it
+	// means the tab is dirty. It is not persisted — a launch reloads every
+	// file from disk.
+	saved uint64
+
 	// Ed is a file's source, the code editor's state kept across frames.
 	Ed *editor.State
 	// Diffs are the diff viewers of a change, or one of a commit's files;
@@ -159,6 +165,26 @@ func (a *App) codeEditorFocused() bool {
 	return t != nil && t.Kind == TabFile && t.Ed != nil && t.Ed.Focused()
 }
 
+// dirty reports whether the tab's editor holds text that is not on disk:
+// any edit since the file was opened or last saved. It is the buffer's
+// version against the saved one, so it answers in constant time however
+// large the file is. Undoing back to the saved text keeps the dot — the
+// version moved — until the next save, which writes the same bytes back.
+func (t *Tab) dirty() bool {
+	return t.Kind == TabFile && t.Ed != nil && t.Ed.Buffer != nil &&
+		t.Ed.Buffer.Version() != t.saved
+}
+
+// tabByKey is the tab a key names, or nil: the strip is a slice, so a
+// background job that kept an index would close the wrong tab by the time
+// it ran.
+func (a *App) tabByKey(key string) *Tab {
+	if i := a.tabAt(key); i >= 0 {
+		return &a.tabs[i]
+	}
+	return nil
+}
+
 // threadTab focuses the tab of a conversation, adding it when it is new.
 func (a *App) threadTab(s *Session) {
 	if s == nil {
@@ -212,8 +238,14 @@ func (a *App) openFile(path string, line int, pin bool) {
 	if !pin {
 		if i := a.previewIndex(); i >= 0 {
 			// The temporary tab moves to the new file instead of adding a
-			// second one, and drops what the old file held.
+			// second one, and drops what the old file held. Edits on it
+			// are asked about first: the replacement would lose them.
 			old := a.tabs[i]
+			if old.dirty() {
+				key := old.key()
+				a.askSaveOne(key, func() { a.openFile(path, line, pin) })
+				return
+			}
 			delete(a.fileScroll, old.Path)
 			a.tabs[i] = Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Temp: true}
 			a.activateTab(i)
@@ -314,7 +346,27 @@ func (a *App) activateTab(i int) {
 }
 
 // closeTab closes one tab and picks the neighbour when it was on screen.
+// A tab with unsaved edits asks first: save them, drop them, or keep the
+// tab open (filesave.go).
 func (a *App) closeTab(i int) {
+	if i < 0 || i >= len(a.tabs) {
+		return
+	}
+	if a.tabs[i].dirty() {
+		key := a.tabs[i].key()
+		a.askSaveOne(key, func() {
+			if j := a.tabAt(key); j >= 0 {
+				a.closeTabNow(j)
+			}
+		})
+		return
+	}
+	a.closeTabNow(i)
+}
+
+// closeTabNow closes one tab without asking: the caller already asked, or
+// there is nothing on it to lose.
+func (a *App) closeTabNow(i int) {
 	if i < 0 || i >= len(a.tabs) {
 		return
 	}
@@ -348,6 +400,19 @@ func (a *App) closeOtherTabs() {
 	if a.activeTab() == nil {
 		return
 	}
+	keys := make([]string, 0, len(a.tabs))
+	for i := range a.tabs {
+		if i != a.tabIndex {
+			keys = append(keys, a.tabs[i].key())
+		}
+	}
+	a.askSaveMany(keys, func() { a.closeOtherTabsNow() })
+}
+
+func (a *App) closeOtherTabsNow() {
+	if a.activeTab() == nil {
+		return
+	}
 	keep := *a.activeTab()
 	a.tabs = []Tab{keep}
 	a.tabIndex = 0
@@ -355,6 +420,14 @@ func (a *App) closeOtherTabs() {
 }
 
 func (a *App) closeAllTabs() {
+	keys := make([]string, 0, len(a.tabs))
+	for i := range a.tabs {
+		keys = append(keys, a.tabs[i].key())
+	}
+	a.askSaveMany(keys, a.closeAllTabsNow)
+}
+
+func (a *App) closeAllTabsNow() {
 	a.tabs = nil
 	a.tabIndex = -1
 	a.current = nil
@@ -366,9 +439,15 @@ func (a *App) closeAllTabs() {
 func (a *App) closeTabsUnder(path string) {
 	var kept []Tab
 	changed := false
+	dropped := 0
 	for _, t := range a.tabs {
 		if (t.Kind == TabFile || t.Kind == TabDiff) && (t.Path == path || strings.HasPrefix(t.Path, path+"/")) {
 			changed = true
+			// The file is gone — in the Trash — so its edits cannot be
+			// written back anywhere. Say so rather than lose them quietly.
+			if t.dirty() {
+				dropped++
+			}
 			continue
 		}
 		kept = append(kept, t)
@@ -381,17 +460,20 @@ func (a *App) closeTabsUnder(path string) {
 	if len(a.tabs) == 0 {
 		a.tabIndex = -1
 		a.page = PageHome
-		return
-	}
-	if a.tabIndex >= len(a.tabs) {
-		a.tabIndex = len(a.tabs) - 1
-	}
-	if active != nil {
-		if i := a.tabAt(active.key()); i >= 0 {
-			a.activateTab(i)
-		} else {
-			a.activateTab(min(a.tabIndex, len(a.tabs)-1))
+	} else {
+		if a.tabIndex >= len(a.tabs) {
+			a.tabIndex = len(a.tabs) - 1
 		}
+		if active != nil {
+			if i := a.tabAt(active.key()); i >= 0 {
+				a.activateTab(i)
+			} else {
+				a.activateTab(min(a.tabIndex, len(a.tabs)-1))
+			}
+		}
+	}
+	if dropped > 0 {
+		a.setNotice(fmt.Sprintf("%d 个标签有未保存的修改，随文件一并关闭", dropped))
 	}
 }
 
@@ -643,6 +725,11 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		if t.Temp {
 			name.Italic()
 		}
+		// The dot says the file has edits that are not on disk yet, the
+		// way an editor's tab does; saving takes it away.
+		if t.dirty() {
+			kit.StatusDot(c, design.Accent, false)
+		}
 	})
 	btn.Label(title)
 	btn.Tooltip(a.tabTip(t))
@@ -735,6 +822,9 @@ func (a *App) tabTip(t Tab) string {
 			return t.S.Info.DisplayName()
 		}
 	case TabFile:
+		if t.dirty() {
+			return a.fileRel(t.Path) + " · 有未保存的修改"
+		}
 		return a.fileRel(t.Path)
 	case TabDiff:
 		if t.Staged {
