@@ -265,7 +265,9 @@ func settingsSwitch(c *ui.Context, label, hint string, on bool, onChange func(bo
 		if hint != "" {
 			ui.Text(c, hint).FontSize(11.5).TextColor(design.Ink3).SingleLine()
 		}
-		track := ui.Box(c).Width(34).Height(20).Radius(999).Shrink(0).AlignItems(ui.Center)
+		// The track is a row: a Box would take Justify as its vertical axis
+		// and drop the knob to the floor of the track.
+		track := ui.Row(c).Width(34).Height(20).Radius(999).Shrink(0).AlignItems(ui.Center)
 		if on {
 			track.Background(design.Accent)
 			track.Justify(ui.End).Padding(0, 3, 0, 0)

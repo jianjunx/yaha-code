@@ -612,7 +612,7 @@ func (a *App) editRow(c *ui.Context, depth int) {
 			ui.Box(c).Size(16, 16).Shrink(0)
 			ui.Box(c).Width(6)
 			field := ui.TextInput(c, &a.treeEdit.name).FontSize(12).Height(22).
-				Grow(1).PaddingX(6).
+				Grow(1).Padding(0, 6, 0, 6).
 				Radius(design.RadiusChip).Background(design.Surface).
 				Border(1, design.Accent).TextColor(design.Text)
 			// Named for assistive technology, and for the tests that read the

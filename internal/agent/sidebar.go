@@ -28,28 +28,20 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 		ui.Row(c).Height(maxf(bar.Bottom+13, 34)).FillWidth()
 		a.sideActions(c)
 
-		// Sessions header.
-		ui.Row(c).Padding(10, 2, 6, 12).AlignItems(ui.Center).Children(func() {
-			kit.SectionLabel(c, "项目").Grow(1)
-			if a.searching {
-				kit.IconButtonSized(c, kit.X, 20, 11, design.Muted, "关闭搜索", func() {
-					a.searching = false
-					a.search = ""
-				})
-			} else {
-				a.filterButton(c)
+		// Sessions header. Searching takes the row over instead of adding a
+		// field under it, so the list below stays where it is.
+		if a.searching {
+			ui.Row(c).Padding(5, 8, 5, 8).AlignItems(ui.Center).Children(func() {
+				a.searchField(c)
+			})
+		} else {
+			ui.Row(c).Padding(10, 2, 6, 12).AlignItems(ui.Center).Children(func() {
+				kit.SectionLabel(c, "项目").Grow(1)
 				kit.IconButtonSized(c, kit.Search, 20, 11.5, design.Ink3, "搜索任务  ⌘K", func() {
 					a.searching = true
 				})
 				a.sideMoreMenu(c)
-			}
-		})
-
-		if a.searching {
-			field := ui.TextInput(c, &a.search).Placeholder("搜索任务…").FontSize(12).Height(26).
-				PaddingX(8).Radius(design.RadiusControl).Background(design.Inset).
-				Border(1, design.Line)
-			field.Margin(0, 8, 8, 8).AutoFocus()
+			})
 		}
 
 		ui.Scroll(c).Grow(1).Padding(0, 8, 12, 8).Children(func() {
@@ -57,6 +49,26 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 		})
 
 		a.sidebarFooter(c)
+	})
+}
+
+// searchField is the sidebar's search, in the header row's place: a field
+// that fills the row, with the × that puts 项目 back riding inside its right
+// end. The field keeps no vertical padding of its own — a box barely taller
+// than its line leaves the input no room to center in, and the text would
+// sit on the floor.
+func (a *App) searchField(c *ui.Context) {
+	ui.Row(c).Grow(1).Height(26).Children(func() {
+		field := ui.TextInput(c, &a.search).Placeholder("搜索任务…").FontSize(12).
+			Grow(1).Height(26).Padding(0, 26, 0, 8).
+			Radius(design.RadiusControl).Background(design.Inset).Border(1, design.Line)
+		field.AutoFocus()
+		// Over the field's right end, in the room its padding keeps free.
+		x := kit.IconButtonSized(c, kit.X, 20, 10, design.Muted, "关闭搜索", func() {
+			a.searching = false
+			a.search = ""
+		})
+		x.Absolute().Right(5).Top(3)
 	})
 }
 
@@ -105,30 +117,6 @@ func (a *App) sideMoreMenu(c *ui.Context) {
 	})
 }
 
-// filterButton narrows the list to running sessions or to this folder.
-func (a *App) filterButton(c *ui.Context) {
-	b := kit.IconButtonSized(c, kit.Filter, 22, 12.5, design.Muted, "筛选", nil)
-	if a.onlyActive || a.onlyHere {
-		b.Background(design.AccentTint)
-		b.Tooltip("筛选已启用")
-	}
-	b.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("只看运行中").Checked(a.onlyActive).Chosen() {
-			a.onlyActive = !a.onlyActive
-		}
-		if m.Item("只看当前仓库").Checked(a.onlyHere).Chosen() {
-			a.onlyHere = !a.onlyHere
-		}
-		if a.onlyActive || a.onlyHere {
-			m.Separator()
-			if m.Item("清除筛选").Chosen() {
-				a.onlyActive = false
-				a.onlyHere = false
-			}
-		}
-	})
-}
-
 // hoverSurface is Beautiful UI's gliding row state: 150ms ease-out between
 // rest, hover and pressed, with no hard border.
 func hoverSurface(e ui.Element, rest, hov, act ui.Color) {
@@ -149,6 +137,11 @@ func hoverSurface(e ui.Element, rest, hov, act ui.Color) {
 
 // recentLimit is how many conversations 最近 lists while open.
 const recentLimit = 10
+
+// groupLimit is how many conversations a project lists before the rest wait
+// behind 更多: the sidebar is an index, and a project with a hundred tasks
+// should not push every other project off the screen.
+const groupLimit = 5
 
 type projectGroup struct {
 	path  string
@@ -189,8 +182,17 @@ func (a *App) sessionList(c *ui.Context) {
 			if folded {
 				return
 			}
-			for _, id := range group.items {
+			items := group.items
+			open := a.groupExpanded[group.path]
+			shown := items
+			if !open && len(items) > groupLimit {
+				shown = items[:groupLimit]
+			}
+			for _, id := range shown {
 				a.sessionRow(c, id, 20)
+			}
+			if len(items) > groupLimit {
+				a.groupMoreRow(c, group.path, len(items)-groupLimit, open)
 			}
 			ui.Box(c).Height(8)
 		})
@@ -202,11 +204,30 @@ func (a *App) sessionList(c *ui.Context) {
 		msg := "还没有任务，从上方开始。"
 		if a.search != "" {
 			msg = "没有匹配的任务。"
-		} else if a.onlyActive || a.onlyHere {
-			msg = "筛选之后没有任务。"
 		}
 		ui.Text(c, msg).FontSize(11.5).TextColor(design.Faint).Padding(6, 6)
 	}
+}
+
+// groupMoreRow is the one row a long project grows at its end: the first
+// groupLimit conversations are the index, and the rest sit behind it. It says
+// how many are waiting, and turns into 收起 once they are out.
+func (a *App) groupMoreRow(c *ui.Context, path string, hidden int, open bool) {
+	b := ui.ButtonBase(c).Height(24).Padding(0, 7, 0, 20).Gap(5).Radius(design.RadiusChip).
+		FillWidth().Cursor(ui.CursorPointer).AlignItems(ui.Center).Key("group-more:" + path)
+	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	label := fmt.Sprintf("更多 %d 个", hidden)
+	if open {
+		label = "收起"
+	}
+	b.Children(func() {
+		chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Ink3)
+		if open {
+			chev.Rotate(90)
+		}
+		ui.Text(c, label).FontSize(11.8).TextColor(design.Ink3)
+	})
+	b.OnClick(func() { a.groupExpanded[path] = !open })
 }
 
 // projectMenu is a project row's right-click menu: pin it, look at the
@@ -318,12 +339,6 @@ func (a *App) groups() []projectGroup {
 		if a.search != "" && !matchSession(s.Info, a.search) {
 			continue
 		}
-		if a.onlyActive && !s.Active {
-			continue
-		}
-		if a.onlyHere && s.Info.CWD != a.workdir() {
-			continue
-		}
 		path := s.Info.CWD
 		name := s.Info.ProjectName()
 		if path == "" {
@@ -422,7 +437,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 // renameRow is the inline field a row becomes while it is being renamed.
 func (a *App) renameRow(c *ui.Context, id string, indent float32) {
 	ui.Row(c).Key("rename:"+id).Height(30).FillWidth().Padding(4, 8, 4, indent).Children(func() {
-		field := ui.TextInput(c, &a.renameDraft).FontSize(12.5).Height(26).PaddingX(8).
+		field := ui.TextInput(c, &a.renameDraft).FontSize(12.5).Height(26).Padding(0, 8, 0, 8).
 			Radius(design.RadiusControl).Background(design.Surface).Border(1, design.LineStrong)
 		field.AutoFocus()
 		field.OnTextKey(func(k ui.TextKey) bool {

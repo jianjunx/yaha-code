@@ -130,13 +130,11 @@ type App struct {
 	draft     string
 	search    string
 	searching bool
-	// onlyActive and onlyHere narrow the sidebar to running sessions, or to
-	// the folder this window works in.
-	onlyActive bool
-	onlyHere   bool
-	collapsed  bool
-	// folded are the project groups collapsed in the sidebar.
-	folded map[string]bool
+	collapsed bool
+	// folded are the project groups collapsed in the sidebar, and
+	// groupExpanded the ones whose tail past groupLimit is listed.
+	folded        map[string]bool
+	groupExpanded map[string]bool
 	// renaming is the thread whose row became a text field.
 	renaming    string
 	renameDraft string
@@ -279,6 +277,7 @@ func New() *App {
 		approvalPolicy: "on-request",
 		sandbox:        "workspace-write",
 		folded:         map[string]bool{},
+		groupExpanded:  map[string]bool{},
 		tree:           map[string][]workspace.Entry{},
 		treeErr:        map[string]string{},
 		treeBusy:       map[string]bool{},

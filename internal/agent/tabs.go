@@ -482,9 +482,9 @@ func (a *App) closeTabsUnder(path string) {
 	}
 }
 
-// tabBar is the window's own bar: the open tabs, a plus that never scrolls
-// away, and the button that folds the tool panel. There is no address bar
-// above it; a tab already says where you are.
+// tabBar is the window's own bar: the open tabs, and the button that folds
+// the tool panel. There is no address bar above it; a tab already says where
+// you are.
 func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 	h := barHeight(bar)
 	col := ui.Column(c).FillWidth().Shrink(0).Background(design.Surface).
@@ -515,13 +515,11 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 				a.drop = &tabDrop{from: from.key}
 			}
 		})
-		// The bar's fixed end: a plus that never scrolls away, and the
-		// window's one corner button. Both ride over the strip, so a long
-		// row of tabs cannot push them off the bar.
+		// The bar's fixed end: the window's one corner button. It rides over
+		// the strip, so a long row of tabs cannot push it off the bar.
 		tools := ui.Row(c).Absolute().Right(tabInset).Top(tabLane + (h-tabLane-tabButton)/2).Height(tabButton).
 			Gap(tabGap).AlignItems(ui.Center)
 		tools.Children(func() {
-			kit.IconButtonSized(c, kit.Plus, tabButton, 13, design.Ink3, "新建任务  ⌘N", a.newThread)
 			a.sideToggle(c)
 		})
 		// The indicator shows while the pointer is on the bar, the way a
@@ -530,14 +528,14 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 	})
 }
 
-// The bar's fixed end, measured from the window's right edge: the plus, the
-// corner button and the gap between them. The strip stops short of it, so
-// the two never overlap however many tabs are open.
+// The bar's fixed end, measured from the window's right edge: the corner
+// button. The strip stops short of it, so the two never overlap however many
+// tabs are open.
 const (
 	tabInset  = 10
 	tabButton = 26
 	tabGap    = 8
-	tabEnd    = tabInset + tabButton + tabGap + tabButton
+	tabEnd    = tabInset + tabButton
 	// tabLane is the strip of the indicator above the tabs: just enough for
 	// its hairline, so the tabs sit near the window's top edge rather than
 	// under a band of empty bar. tabMark is the width the icon, the dot and
@@ -558,7 +556,7 @@ func (a *App) tabStripWidth(c *ui.Context) float32 {
 		w -= a.sideW
 	}
 	// The bar's left inset, its fixed end, and a little air between them so
-	// a clipped tab does not touch the plus.
+	// a clipped tab does not touch the button.
 	w -= tabInset + tabEnd + 4
 	return maxf(w, 80)
 }

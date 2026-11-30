@@ -154,6 +154,33 @@ func TestRenderScreens(t *testing.T) {
 	s.started = time.Now().Add(-8 * time.Second)
 	s.Usage = codex.TokenUsage{InputTokens: 17149, OutputTokens: 429, ContextWindow: 475_000}
 
+	// A project with a long tail: the first groupLimit conversations, then
+	// 更多 holding the rest — and the same list once it is clicked.
+	tail := []codex.SessionInfo{
+		{ID: "thr_t1", CWD: a.cwd, Name: "修复结算链路全屏权限错误", UpdatedAt: time.Now().Add(-40 * time.Minute)},
+		{ID: "thr_t2", CWD: a.cwd, Name: "更早 FBU 费用分摊报表字段名", UpdatedAt: time.Now().Add(-2 * time.Hour)},
+		{ID: "thr_t3", CWD: a.cwd, Name: "查找币种下拉接口地址", UpdatedAt: time.Now().Add(-5 * time.Hour)},
+		{ID: "thr_t4", CWD: a.cwd, Name: "FBU 费用分摊报表接口地址", UpdatedAt: time.Now().Add(-26 * time.Hour)},
+		{ID: "thr_t5", CWD: a.cwd, Name: "排查导入模板无法下载", UpdatedAt: time.Now().Add(-30 * time.Hour)},
+		{ID: "thr_t6", CWD: a.cwd, Name: "排查 IsMerger 参数代理异常", UpdatedAt: time.Now().Add(-45 * time.Hour)},
+		{ID: "thr_t7", CWD: a.cwd, Name: "评估 PHP 昨日披露漏洞", UpdatedAt: time.Now().Add(-50 * time.Hour)},
+		{ID: "thr_t8", CWD: a.cwd, Name: "提交 Git 暂存更改", UpdatedAt: time.Now().Add(-60 * time.Hour)},
+	}
+	for _, o := range tail {
+		a.ensureSession(o)
+		a.order = append(a.order, o.ID)
+	}
+	write("group-folded.png", 1180, 820)
+	a.groupExpanded[a.cwd] = true
+	write("group-open.png", 1180, 820)
+	a.groupExpanded = map[string]bool{}
+
+	// The sidebar's search field: its single line has to sit in the middle of
+	// the room the field leaves it.
+	a.searching = true
+	write("search.png", 1180, 820)
+	a.searching = false
+
 	// 最近 unfolded, with the archive showing.
 	a.recentOpen = true
 	a.recentArchived = true
@@ -275,7 +302,11 @@ func TestRenderScreens(t *testing.T) {
 		write("panel-file.png", 1180, 820)
 		writeDark("panel-file-dark.png", 1180, 820)
 	}
-	a.tabs = a.tabs[:2]
+	// The demo tabs above only exist where the repo was read from; on any
+	// other machine the strip keeps the conversation it started with.
+	if len(a.tabs) > 2 {
+		a.tabs = a.tabs[:2]
+	}
 	a.tabIndex = 0
 	a.panel = PanelNone
 

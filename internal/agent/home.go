@@ -15,8 +15,8 @@ import (
 )
 
 // home is the empty state: a brand eyebrow, the greeting, the Prompt Bar
-// composer, a row of Recommendation Cards, and the keyboard hints. The
-// striped page ground of the window shows around them.
+// composer, and the keyboard hints. The striped page ground of the window
+// shows around them.
 func (a *App) home(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Column(c).Grow(1).Justify(ui.Center).AlignItems(ui.Center).Padding(0, 0, 30, 0).Children(func() {
@@ -37,8 +37,6 @@ func (a *App) home(c *ui.Context) {
 			ui.Column(c).Width(a.homeWidth(c)).Children(func() {
 				a.composer(c)
 			})
-			ui.Box(c).Height(16)
-			a.suggestions(c)
 			ui.Box(c).Height(20)
 			a.homeHints(c)
 		})
@@ -58,45 +56,6 @@ func (a *App) homeHints(c *ui.Context) {
 		hint("⌘K", "搜索任务")
 		hint("@", "引用文件")
 		hint("/", "命令")
-	})
-}
-
-// suggestions is Beautiful UI's Recommendation Card: a compact white card
-// with a title, a muted reason, and a tinted confidence tag.
-func (a *App) suggestions(c *ui.Context) {
-	ideas := []struct{ title, detail, tag, tagKind, prompt string }{
-		{"读懂这个仓库", "画出目录结构，说明入口与关键模块", "Explore", "blue", "帮我梳理这个仓库的结构和入口，标出关键模块"},
-		{"跑一遍测试", "执行测试套件，把失败项归纳成清单", "Verify", "green", "跑一遍测试，把失败的原因整理成清单"},
-		{"准备提交", "查看改动、写提交信息并给出建议", "Commit", "orange", "看一下当前改动，帮我写一条提交信息"},
-	}
-	ui.Row(c).Gap(10).Width(a.homeWidth(c)).Children(func() {
-		for _, idea := range ideas {
-			idea := idea
-			card := ui.ButtonBase(c).Height(86).Padding(12, 13).Column().
-				AlignItems(ui.Start).Radius(design.RadiusCard).Background(design.Surface).
-				Grow(1).Cursor(ui.CursorPointer)
-			card = design.Shadow(card, 1)
-			hoverSurface(card, design.Surface, design.SurfaceHi, design.Inset)
-			card.Children(func() {
-				ui.Row(c).Gap(7).AlignItems(ui.Center).FillWidth().Children(func() {
-					ui.Text(c, idea.title).FontSize(12.5).FontWeight(600).
-						TextColor(design.Ink).SingleLine().Grow(1)
-					if card.Hovered() {
-						ui.Icon(c, kit.ArrowUpRight).FontSize(12).TextColor(design.Accent)
-					}
-				})
-				ui.Text(c, idea.detail).FontSize(11.4).TextColor(design.Ink2).
-					LineHeight(1.45).MaxLines(2).Grow(1)
-				kit.StatusTag(c, idea.tag, idea.tagKind)
-			})
-			card.Label(idea.title)
-			card.OnClick(func() {
-				a.update(func() {
-					a.draft = idea.prompt
-					a.focusComposer = true
-				})
-			})
-		}
 	})
 }
 

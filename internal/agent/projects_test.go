@@ -70,7 +70,6 @@ func TestGroupsPinAndRemove(t *testing.T) {
 	a.sessions = map[string]*Session{}
 	a.order = nil
 	a.search = ""
-	a.onlyActive, a.onlyHere = false, false
 	now := time.Now()
 	for _, info := range []codex.SessionInfo{
 		{ID: "a1", CWD: "/proj/a", Name: "A one", UpdatedAt: now},
