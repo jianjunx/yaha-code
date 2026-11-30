@@ -13,7 +13,9 @@ import (
 func termApp(t *testing.T) (*App, *ui.Tester) {
 	t.Helper()
 	a := New()
-	a.cwd = "/Users/jj/Documents/projects/my-codex"
+	// The folder has to exist here: opening the drawer with the one on
+	// screen still shell-less starts a shell in it.
+	a.cwd = t.TempDir()
 	a.conn = ConnReady
 	a.themeMode = "light"
 	a.termHeight = termDefaultHeight
