@@ -348,9 +348,15 @@ func (a *App) recentThreads(limit int) []codex.SessionInfo {
 }
 
 // threadMenu is the conversations' right-click menu, shared by the project
-// rows and 最近.
+// rows and 最近. The same items hang off the row's ⋯ button.
 func (a *App) threadMenu(row ui.Element, id, name string, active, archived bool) {
-	row.PopoverMenu(func(m *ui.Menu) {
+	row.PopoverMenu(a.threadActions(id, name, active, archived))
+}
+
+// threadActions is what a conversation offers: pin it, rename it, copy its
+// id, stop a running turn, archive it, delete it.
+func (a *App) threadActions(id, name string, active, archived bool) func(*ui.Menu) {
+	return func(m *ui.Menu) {
 		pin := "置顶"
 		if a.pinned[id] {
 			pin = "取消置顶"
@@ -384,5 +390,5 @@ func (a *App) threadMenu(row ui.Element, id, name string, active, archived bool)
 		if m.Item("永久删除").Danger().Chosen() {
 			a.deleteThread(id, name)
 		}
-	})
+	}
 }

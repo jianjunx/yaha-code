@@ -40,7 +40,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 				kit.IconButtonSized(c, kit.Search, 20, 11.5, design.Ink3, "搜索任务  ⌘K", func() {
 					a.searching = true
 				})
-				a.sideMoreMenu(c)
+				kit.IconButtonSized(c, kit.Plus, 20, 12.5, design.Ink3, "新建任务  ⌘N", a.newThread)
 			})
 		}
 
@@ -90,31 +90,21 @@ func (a *App) sideActions(c *ui.Context) {
 	})
 }
 
-// sideMoreMenu holds what the sidebar's top row used to: the working
-// directory, a new session, and the settings page.
-func (a *App) sideMoreMenu(c *ui.Context) {
-	btn := kit.IconButtonSized(c, kit.More, 20, 12, design.Ink3, "更多", nil)
-	btn.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("新建任务").Shortcut(ui.Cmd, ui.KeyN).Chosen() {
-			a.newThread()
+// projectPickerItems is the folder switch: the recent directories, radio'd
+// on the current one. It lives in the account's menu now — the sidebar's top
+// row belongs to search and the new task button.
+func (a *App) projectPickerItems(m *ui.Menu) {
+	if m.Item("切换项目…").Chosen() {
+		a.pickFolder()
+	}
+	for _, dir := range a.recentDirs() {
+		d := dir
+		item := m.Item(filepath.Base(d)).Radio(d == a.workdir())
+		item.Subtitle(shortPath(filepath.Dir(d)))
+		if item.Chosen() {
+			a.switchWorkspace(d)
 		}
-		m.Separator()
-		if m.Item("切换项目…").Chosen() {
-			a.pickFolder()
-		}
-		for _, dir := range a.recentDirs() {
-			d := dir
-			item := m.Item(filepath.Base(d)).Radio(d == a.workdir())
-			item.Subtitle(shortPath(filepath.Dir(d)))
-			if item.Chosen() {
-				a.switchWorkspace(d)
-			}
-		}
-		m.Separator()
-		if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
-			a.openSettings(0)
-		}
-	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+	}
 }
 
 // hoverSurface is Beautiful UI's gliding row state: 150ms ease-out between
@@ -162,10 +152,13 @@ func (a *App) sessionList(c *ui.Context) {
 			FillWidth().Cursor(ui.CursorPointer).Key("group:" + group.path)
 		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
 		head.Children(func() {
-			chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Ink3)
+			// The folder is the fold: open while its conversations show,
+			// closed when they are put away.
+			folder := kit.FolderClosed
 			if !folded {
-				chev.Rotate(90)
+				folder = kit.FolderOpen
 			}
+			ui.Icon(c, folder).FontSize(13.5).TextColor(design.Ink3)
 			ui.Text(c, group.name).FontSize(12).FontWeight(500).TextColor(design.Ink2).
 				SingleLine().Ellipsis("…").Grow(1)
 			if pinned {
@@ -419,15 +412,41 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		}
 		ui.Text(c, s.Info.DisplayName()).FontSize(12.4).FontWeight(weight).TextColor(color).
 			SingleLine().Ellipsis("…").Grow(1)
-		if a.pinned[id] {
-			ui.Icon(c, kit.Pin).FontSize(9.5).TextColor(design.Faint)
+		// The row's right end is the conversation's own: a pin, and the
+		// menu. A pinned one keeps its pin in sight; the rest show both
+		// only under the pointer, so the list stays a list of names.
+		pinned := a.pinned[id]
+		if b.Hovered() {
+			pinColor := design.Ink3
+			pinTip := "置顶聊天"
+			if pinned {
+				pinColor, pinTip = design.AccentInk, "取消置顶"
+			}
+			pin := kit.IconButtonSized(c, kit.Pin, 18, 11, pinColor, pinTip, func() {
+				a.guardClick()
+				a.togglePin(id)
+			})
+			pin.Label(pinTip)
+			// The ⋯ opens on the press, so the row must not also open the
+			// conversation under it: guard here, ask above.
+			more := kit.IconButtonSized(c, kit.More, 18, 11.5, design.Ink3, "任务操作", a.guardClick)
+			more.Label("任务操作")
+			more.PopoverMenuButton(a.threadActions(id, s.Info.DisplayName(), s.Active, false),
+				ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
+					Item: func(it ui.Element) { it.FontSize(12.5) }})
+			return
 		}
-		if rel := relativeTime(s.Info.UpdatedAt); rel != "" {
-			ui.Text(c, rel).FontSize(9.8).TextColor(design.Faint).SingleLine()
+		if pinned {
+			ui.Icon(c, kit.Pin).FontSize(10).TextColor(design.Ink3)
 		}
 	})
 	b.Label(s.Info.DisplayName())
-	b.OnClick(func() { a.openThread(id) })
+	b.OnClick(func() {
+		if a.clickGuarded() {
+			return
+		}
+		a.openThread(id)
+	})
 	if s.Active {
 		b.Tooltip("正在运行")
 	}
@@ -503,6 +522,8 @@ func (a *App) sidebarFooter(c *ui.Context) {
 			// menu carries it, next to the settings page.
 			gear := kit.IconButtonSized(c, kit.Settings, 22, 12, design.Faint, "设置与外观", nil)
 			gear.PopoverMenuButton(func(m *ui.Menu) {
+				a.projectPickerItems(m)
+				m.Separator()
 				for _, ap := range appearances {
 					item := m.Item(ap.label).Radio(a.themeMode == ap.value)
 					if ap.hint != "" {
