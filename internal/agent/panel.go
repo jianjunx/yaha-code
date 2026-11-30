@@ -89,6 +89,7 @@ func (a *App) sideToggle(c *ui.Context) {
 
 // toggleSidePanel folds the panel away, and brings back the last one.
 func (a *App) toggleSidePanel() {
+	a.closeGitQuick()
 	if a.panel != PanelNone {
 		a.lastPanel = a.panel
 		a.panel = PanelNone
@@ -223,8 +224,14 @@ func (a *App) panelHeader(c *ui.Context) {
 	ui.Row(c).Height(34).Padding(0, 8, 0, 12).Gap(2).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, title).FontSize(12.2).FontWeight(600).TextColor(design.Ink).
 			PaddingX(4).Grow(1).SingleLine()
+		// The status panel reads the repository again from here, as an
+		// editor's source control toolbar does.
+		if a.panel == PanelGit {
+			kit.IconButtonSized(c, kit.Refresh, 22, 13, design.Ink3, "刷新", a.refreshGit)
+		}
 		menu := kit.IconButtonSized(c, kit.More, 22, 13, design.Ink3, "面板操作", nil)
-		menu.PopoverMenu(func(m *ui.Menu) {
+		menu.Label("面板操作")
+		menu.PopoverMenuButton(func(m *ui.Menu) {
 			switch a.panel {
 			case PanelExplorer:
 				if m.Item("刷新").Chosen() {
@@ -261,20 +268,23 @@ func (a *App) panelHeader(c *ui.Context) {
 					a.replaceAll()
 				}
 			case PanelGit:
-				if m.Item("刷新").Chosen() {
-					a.refreshGit()
-				}
+				a.gitMenu(m)
 			}
 			m.Separator()
 			if m.Item("收起面板").Chosen() {
 				a.toggleSidePanel()
 			}
+		}, ui.PopoverMenuButtonOptions{
+			At:   ui.AnchorBottomEnd,
+			Self: ui.AnchorTopEnd,
+			Item: func(item ui.Element) { item.FontSize(12.5) },
 		})
 	})
 }
 
 // togglePanel opens a view, or closes it when it is already open.
 func (a *App) togglePanel(p Panel) {
+	a.closeGitQuick()
 	if a.panel == p {
 		a.panel = PanelNone
 		a.saveState()

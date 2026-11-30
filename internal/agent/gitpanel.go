@@ -36,15 +36,18 @@ func (a *App) refreshGit() {
 		st := workspace.ReadStatus(ctx, root)
 		var log []workspace.CommitEntry
 		var branches []string
+		var remotes []string
 		if st.Repo {
 			log, _ = workspace.Log(ctx, st.Root, 15)
 			branches, _ = workspace.Branches(ctx, st.Root)
+			remotes, _ = workspace.RemoteBranches(ctx, st.Root)
 		}
 		a.update(func() {
 			a.gitBusy = false
 			a.git = st
 			a.gitLog = log
 			a.branches = branches
+			a.remotes = remotes
 			a.markChanges()
 			if a.gitPending {
 				a.refreshGit()
@@ -79,8 +82,9 @@ func (a *App) markChanges() {
 	}
 }
 
-// gitBody is the source control panel: branch, changes, commit box and the
-// recent history.
+// gitBody is the source control panel, laid out as an editor's is: the
+// branch, the message with the button that commits it, then the changes
+// and the recent history.
 func (a *App) gitBody(c *ui.Context) {
 	if a.git.Root == "" {
 		ui.Column(c).Grow(1).Justify(ui.Center).AlignItems(ui.Center).Padding(0, 18).Gap(6).Children(func() {
@@ -114,6 +118,8 @@ func (a *App) gitBody(c *ui.Context) {
 	ui.Column(c).Grow(1).Children(func() {
 		a.gitBranchRow(c)
 		kit.Hairline(c)
+		a.commitBox(c)
+		kit.Hairline(c)
 		ui.Scroll(c).Grow(1).Padding(2, 2, 8, 4).Children(func() {
 			if !a.git.Dirty() {
 				ui.Column(c).Padding(14, 8).Gap(4).Children(func() {
@@ -121,80 +127,113 @@ func (a *App) gitBody(c *ui.Context) {
 					ui.Text(c, "Codex 改过的文件会出现在这里。").FontSize(10.5).TextColor(design.Faint)
 				})
 			} else {
-				a.gitSection(c, "暂存的更改", a.git.Staged, true)
-				a.gitSection(c, "更改", a.git.Changed, false)
-				a.gitSection(c, "未跟踪", a.git.Untracked, false)
+				a.gitSection(c, "暂存的更改", a.git.Staged, gitStaged)
+				a.gitSection(c, "更改", a.git.Changed, gitChanged)
+				a.gitSection(c, "未跟踪", a.git.Untracked, gitUntracked)
 			}
 			a.gitHistory(c)
 		})
-		kit.Hairline(c)
-		a.commitBox(c)
 	})
 }
 
-// gitBranchRow is the current branch, its divergence, and a menu to switch.
+// gitBranchRow is the current branch, its divergence, and the way to
+// another one: the name itself opens the picker of every branch local and
+// remote, the chevron beside it the menu of operations on them.
 func (a *App) gitBranchRow(c *ui.Context) {
-	row := ui.ButtonBase(c).Height(34).Padding(0, 9, 0, 11).Gap(7).
-		Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	row := ui.Row(c).Height(34).Padding(0, 9, 0, 5).Gap(2).AlignItems(ui.Center)
 	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
 	row.Children(func() {
-		ui.Icon(c, kit.GitBranch).FontSize(13).TextColor(design.AccentInk)
-		ui.Text(c, a.git.Branch).Font(design.Mono).FontSize(11.5).FontWeight(500).
-			TextColor(design.Text).SingleLine().Ellipsis("…").Grow(1)
-		if a.gitBusy {
-			ui.Spinner(c).FontSize(10).TextColor(design.Faint)
-		}
-		if a.git.Ahead > 0 {
-			kit.StatusTag(c, fmt.Sprintf("↑%d", a.git.Ahead), "blue")
-		}
-		if a.git.Behind > 0 {
-			kit.StatusTag(c, fmt.Sprintf("↓%d", a.git.Behind), "orange")
-		}
-		if a.git.Dirty() {
-			kit.StatusDot(c, design.Orange, false)
-		}
-		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
-	})
-	row.Label("切换分支")
-	row.Tooltip("当前分支 · 点击切换")
-	row.PopoverMenu(func(m *ui.Menu) {
-		if len(a.branches) == 0 {
-			m.Item("没有其他分支").Disabled(true)
-		}
-		for _, name := range a.branches {
-			n := name
-			if m.Item(n).Radio(n == a.git.Branch).Chosen() {
-				a.checkout(n)
+		pick := ui.ButtonBase(c).Grow(1).Height(28).Gap(7).
+			Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+		pick.Children(func() {
+			ui.Icon(c, kit.GitBranch).FontSize(13).TextColor(design.AccentInk)
+			ui.Text(c, a.git.Branch).Font(design.Mono).FontSize(11.5).FontWeight(500).
+				TextColor(design.Text).SingleLine().Ellipsis("…").Grow(1)
+			if a.gitBusy || a.gitRemoteBusy {
+				ui.Spinner(c).FontSize(10).TextColor(design.Faint)
 			}
-		}
-		if a.git.Upstream != "" {
+			if a.git.Ahead > 0 {
+				kit.StatusTag(c, fmt.Sprintf("↑%d", a.git.Ahead), "blue")
+			}
+			if a.git.Behind > 0 {
+				kit.StatusTag(c, fmt.Sprintf("↓%d", a.git.Behind), "orange")
+			}
+			if a.git.Dirty() {
+				kit.StatusDot(c, design.Orange, false)
+			}
+		})
+		pick.Label("切换分支")
+		pick.Tooltip("当前分支 · 点击选择本地或远程分支")
+		// The dropdown hangs off this row, and a second click on the name
+		// puts it away, as a repeated click on a dropdown's button does.
+		a.branchAnchor = pick
+		pick.OnClick(func() {
+			if a.gitQuick != nil && a.gitQuick.verb == "checkout" {
+				a.closeGitQuick()
+				return
+			}
+			a.openGitQuick("checkout")
+		})
+
+		more := ui.ButtonBase(c).Size(20, 20).Radius(design.RadiusChip).
+			Cursor(ui.CursorPointer).AlignItems(ui.Center).Justify(ui.Center)
+		hoverSurface(more, ui.Transparent, design.Hover2, design.Hover2)
+		more.Children(func() {
+			ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
+		})
+		more.Label("分支操作")
+		more.Tooltip("分支操作 · 新建、重命名、合并、删除")
+		more.PopoverMenuButton(func(m *ui.Menu) {
+			a.gitBranchMenu(m)
 			m.Separator()
-			m.Item("上游 " + a.git.Upstream).Disabled(true)
-		}
-		m.Separator()
-		if m.Item("刷新").Chosen() {
-			a.refreshGit()
-		}
-		if m.Item("在 Finder 中显示").Chosen() {
-			a.revealInFinder(a.git.Root)
-		}
+			a.gitSyncMenu(m)
+			if a.git.Upstream != "" {
+				m.Separator()
+				m.Item("上游 " + a.git.Upstream).Disabled(true)
+			}
+			m.Separator()
+			if m.Item("刷新").Chosen() {
+				a.refreshGit()
+			}
+			if m.Item("在 Finder 中显示").Chosen() {
+				a.revealInFinder(a.git.Root)
+			}
+		}, ui.PopoverMenuButtonOptions{
+			At:   ui.AnchorBottomEnd,
+			Self: ui.AnchorTopEnd,
+			// The panel's text is 11.5: a menu a size and a half larger
+			// than what it drops from reads as another app's.
+			Item: func(item ui.Element) { item.FontSize(12.5) },
+		})
 	})
 }
 
-func (a *App) checkout(branch string) {
+// checkout takes the tree to a branch. A remote-tracking name comes down
+// as a local branch that tracks it: leaving for someone else's work means
+// wanting that work, not a detached HEAD.
+func (a *App) checkout(ref string) {
 	st := a.git
-	if branch == "" || branch == st.Branch {
+	if ref == "" || ref == st.Branch {
 		return
 	}
+	remote := a.isRemoteRef(ref)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
-		if err := workspace.Checkout(ctx, st.Root, branch); err != nil {
+		var err error
+		done := "已切换到 " + ref
+		if remote {
+			err = workspace.CheckoutRemote(ctx, st.Root, ref)
+			done = "已切到 " + localBranchName(ref) + "（跟踪 " + ref + "）"
+		} else {
+			err = workspace.Checkout(ctx, st.Root, ref)
+		}
+		if err != nil {
 			a.update(func() { a.setNotice("切换失败：" + shortErr(err.Error())) })
 			return
 		}
 		a.update(func() {
-			a.setNotice("已切换到 " + branch)
+			a.setNotice(done)
 			a.closeDiffTabs()
 			a.refreshTree(a.workdir())
 			a.refreshGit()
@@ -202,52 +241,143 @@ func (a *App) checkout(branch string) {
 	}()
 }
 
-// gitSection is one group of changes: staged, unstaged, or untracked.
-func (a *App) gitSection(c *ui.Context, title string, items []workspace.Change, staged bool) {
+// isRemoteRef reports whether a name the panel holds is one of the
+// remote's branches rather than a local one with a slash in it.
+func (a *App) isRemoteRef(name string) bool {
+	for _, remote := range a.remotes {
+		if remote == name {
+			return true
+		}
+	}
+	return false
+}
+
+// localBranchName is what Git will call the local branch a remote ref
+// becomes: everything after the remote's own name.
+func localBranchName(ref string) string {
+	if i := strings.Index(ref, "/"); i >= 0 {
+		return ref[i+1:]
+	}
+	return ref
+}
+
+// gitGroup is which kind of rows a section holds: the actions its header
+// offers, and whether its rows are in the index, follow from it.
+type gitGroup int
+
+const (
+	gitStaged gitGroup = iota
+	gitChanged
+	gitUntracked
+)
+
+// gitSection is one group of changes: staged, unstaged, or untracked. Its
+// header folds it away, and carries the bulk actions Git offers on that
+// group, as an editor's header does.
+func (a *App) gitSection(c *ui.Context, title string, items []workspace.Change, group gitGroup) {
 	if len(items) == 0 {
 		return
 	}
-	ui.Row(c).Height(30).Padding(4, 7).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(11).FontWeight(600).TextColor(design.Muted).Grow(1)
-		kit.Tag(c, fmt.Sprint(len(items)), design.Ink3, design.Inset)
-		label := "全部暂存"
-		if staged {
-			label = "全部取消"
+	folded := a.gitFolded[group]
+	head := ui.ButtonBase(c).Height(28).Padding(0, 5).Gap(4).FillWidth().
+		Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+	head.Children(func() {
+		chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
+		if !folded {
+			chev.Rotate(90)
 		}
-		b := ui.ButtonBase(c).Height(22).PaddingX(7).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
-		b.Children(func() {
-			ui.Text(c, label).FontSize(10.2).FontWeight(500).TextColor(design.Ink2)
-		})
-		b.Label(label)
-		b.OnClick(func() {
-			paths := make([]string, 0, len(items))
-			for _, ch := range items {
-				paths = append(paths, ch.Path)
-			}
-			a.stagePaths(paths, !staged)
-		})
+		ui.Text(c, title).FontSize(11).FontWeight(600).TextColor(design.Muted).
+			SingleLine().Grow(1)
+		a.gitSectionActions(c, items, group)
+		kit.Tag(c, fmt.Sprint(len(items)), design.Ink3, design.Inset)
 	})
+	head.Label(title)
+	head.Tooltip(title)
+	head.OnClick(func() {
+		// A bulk button beside the name took the click, not the fold.
+		if a.clickGuarded() {
+			return
+		}
+		if a.gitFolded == nil {
+			a.gitFolded = map[gitGroup]bool{}
+		}
+		a.gitFolded[group] = !folded
+	})
+	if folded {
+		return
+	}
 	for _, ch := range items {
-		item := ch
-		a.gitRow(c, item, staged)
+		a.gitRow(c, ch, group)
 	}
 }
 
-// gitRow is one changed file: its letter, path, counts, and the actions the
-// editor shows on hover.
-func (a *App) gitRow(c *ui.Context, ch workspace.Change, staged bool) {
-	row := ui.ButtonBase(c).Height(26).FillWidth().Radius(design.RadiusControl).
-		Padding(0, 6, 0, 7).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+// gitSectionActions is the row of buttons beside a section's name: what the
+// group's rows all offer at once.
+func (a *App) gitSectionActions(c *ui.Context, items []workspace.Change, group gitGroup) {
+	paths := make([]string, 0, len(items))
+	for _, ch := range items {
+		paths = append(paths, ch.Path)
+	}
+	if group == gitStaged {
+		a.gitBulk(c, kit.Minus, "全部取消暂存", func() {
+			a.stagePaths(paths, false)
+		})
+		return
+	}
+	a.gitBulk(c, kit.Check, "全部暂存", func() {
+		a.stagePaths(paths, true)
+	})
+	if group == gitUntracked {
+		return
+	}
+	a.gitBulk(c, kit.Undo, "全部丢弃…", func() {
+		a.discardPaths(paths)
+	})
+}
+
+// gitBulk is one bulk action on a section's header: quiet until the header
+// is under the pointer, so the list stays calm.
+func (a *App) gitBulk(c *ui.Context, ic *ui.SVG, tip string, onClick func()) {
+	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).
+		Cursor(ui.CursorPointer).KeepFocus()
+	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	b.Children(func() {
+		color := design.Ink3
+		if b.Hovered() {
+			color = design.Ink
+		}
+		ui.Icon(c, ic).FontSize(10.5).TextColor(color)
+	})
+	b.Label(tip)
+	b.Tooltip(tip)
+	b.OnClick(func() {
+		a.guardClick()
+		onClick()
+	})
+}
+
+// gitRow is one changed file, as an editor lists it: its icon, its name,
+// the folder it sits in, and its status letter at the right.
+func (a *App) gitRow(c *ui.Context, ch workspace.Change, group gitGroup) {
+	staged := group == gitStaged
+	row := ui.ButtonBase(c).Height(24).FillWidth().Radius(design.RadiusControl).
+		Padding(0, 5, 0, 6).Gap(5).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
-	_, name := filepath.Split(ch.Path)
+	dir, name := filepath.Split(ch.Path)
+	// The name keeps most of the row, but a long one ellipsizes instead of
+	// pushing the folder and the letter out of it.
+	nameW := a.panelWidth(c) * .58
 	row.Children(func() {
-		ui.Text(c, ch.Letter()).Font(design.Mono).FontSize(10.5).
-			FontWeight(600).TextColor(changeColor(ch)).Width(12)
-		// The panel is narrow: the file's own name earns the room, and the
-		// folder it is in is in the tooltip.
+		ui.Image(c, kit.FileGlyph(name)).Size(14, 14).Shrink(0)
 		ui.Text(c, name).Font(design.Mono).FontSize(11).TextColor(design.Text).
-			SingleLine().Ellipsis("…").Grow(1)
+			SingleLine().Ellipsis("…").MaxWidth(nameW)
+		if dir != "" {
+			ui.Text(c, strings.TrimSuffix(dir, "/")).Font(design.Mono).FontSize(9.8).
+				TextColor(design.Faint).SingleLine().Ellipsis("…").Grow(1)
+		} else {
+			ui.Spacer(c).Grow(1)
+		}
 		if row.Hovered() {
 			tip := "暂存"
 			ic := kit.Plus
@@ -259,19 +389,15 @@ func (a *App) gitRow(c *ui.Context, ch workspace.Change, staged bool) {
 				a.stage(ch, !staged)
 			})
 			if !staged && !ch.Untracked {
-				kit.IconButtonSized(c, kit.ArrowLeft, 18, 10, design.Ink3, "丢弃改动", func() {
+				kit.IconButtonSized(c, kit.Undo, 18, 10, design.Ink3, "丢弃改动", func() {
 					a.guardClick()
 					a.discard(ch)
 				})
 			}
 			return
 		}
-		if ch.Adds > 0 {
-			ui.Textf(c, "+%d", ch.Adds).Font(design.Mono).FontSize(10).TextColor(design.Green)
-		}
-		if ch.Dels > 0 {
-			ui.Textf(c, "-%d", ch.Dels).Font(design.Mono).FontSize(10).TextColor(design.Red)
-		}
+		ui.Text(c, ch.Letter()).Font(design.Mono).FontSize(10.5).
+			FontWeight(600).TextColor(changeColor(ch))
 	})
 	row.Label(ch.Path)
 	row.Tooltip(ch.Path)
@@ -404,6 +530,56 @@ func (a *App) discard(ch workspace.Change) {
 	}()
 }
 
+// discardPaths throws away the changes of a whole section, asking once for
+// all of them the way it does for a single row.
+func (a *App) discardPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	go func() {
+		message := "丢弃 " + paths[0] + " 的改动？"
+		detail := "这一步无法撤销。已暂存的改动也会一起丢掉。"
+		if len(paths) > 1 {
+			message = fmt.Sprintf("丢弃这 %d 个文件的改动？", len(paths))
+			detail = "所有这些文件的改动都会丢掉，已暂存的也一起，无法撤销。"
+		}
+		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Type:               mygo.MessageWarning,
+			Title:              "丢弃改动",
+			Message:            message,
+			Detail:             detail,
+			Buttons:            []string{"取消", "丢弃"},
+			DefaultButton:      0,
+			CancelButton:       0,
+			DestructiveButtons: []int{1},
+		})
+		if err != nil || res.Button != 1 {
+			return
+		}
+		st := a.git
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			failed := 0
+			for _, p := range paths {
+				if err := workspace.Discard(ctx, st, p); err != nil {
+					failed++
+				}
+			}
+			a.update(func() {
+				if failed > 0 {
+					a.setNotice(fmt.Sprintf("有 %d 个文件没能丢弃", failed))
+				} else {
+					a.setNotice("已丢弃改动")
+				}
+				a.closeDiffTabs()
+				a.refreshGit()
+				a.refreshTree(a.workdir())
+			})
+		}()
+	}()
+}
+
 func (a *App) initRepo() {
 	root := a.git.Root
 	if root == "" {
@@ -423,36 +599,80 @@ func (a *App) initRepo() {
 	}()
 }
 
-// commitBox is the message field and the button that records the index.
+// commitBox is the message and the button that records the index, where an
+// editor puts them: right above the changes they commit. The message is
+// one line, as an editor's is: a commit's subject never needs more, and a
+// box that grows would push the files it is about off the panel.
 func (a *App) commitBox(c *ui.Context) {
-	ui.Column(c).Padding(8, 9, 9, 9).Gap(7).Background(design.Inset).Children(func() {
-		ta := ui.TextAreaBase(c, &a.commitDraft).Lines(2, 5).FontSize(12.5).
-			TextColor(design.Text).Placeholder("提交信息（⌘↵ 提交）").
-			PlaceholderColor(design.Ink3).Padding(8).Radius(design.RadiusControl).
-			Background(design.Surface).Border(1, design.LineStrong).FillWidth()
-		ta.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEnter && k.Mods&ui.Cmd != 0 {
+	ui.Column(c).Padding(9, 9).Gap(6).Children(func() {
+		placeholder := "提交信息（↵ 提交）"
+		if a.git.Branch != "" {
+			placeholder = fmt.Sprintf("提交信息（↵ 在 “%s” 提交）", a.git.Branch)
+		}
+		f := ui.TextInputBase(c, &a.commitDraft).FontSize(12).Height(30).PaddingX(8).
+			Radius(design.RadiusControl).Background(design.Surface).
+			Border(1, design.LineStrong).TextColor(design.Text).
+			PlaceholderColor(design.Ink3).Placeholder(placeholder).FillWidth()
+		f.OnTextKey(func(k ui.TextKey) bool {
+			switch k.Key {
+			case ui.KeyEnter:
 				a.commitDraft = k.Text()
 				a.commit()
+				return true
+			case ui.KeyEscape:
+				k.SetText("")
+				a.commitDraft = ""
 				return true
 			}
 			return false
 		})
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			if a.gitBusy {
-				ui.Spinner(c).FontSize(10).TextColor(design.Faint)
-			}
-			ui.Textf(c, "%d 个已暂存", len(a.git.Staged)).Font(design.Mono).
-				FontSize(9.8).TextColor(design.Faint)
-			ui.Spacer(c).Grow(1)
-			btn := kit.PrimaryButton(c, "提交", a.commit)
-			btn.Disabled(!a.canCommit())
-		})
+		a.commitButton(c)
 	})
 }
 
+// commitButton is the full-width button under the message, carrying the
+// number of files the commit will record.
+func (a *App) commitButton(c *ui.Context) {
+	can := a.canCommit()
+	b := ui.ButtonBase(c).Height(30).FillWidth().Radius(design.RadiusControl).
+		Cursor(ui.CursorPointer)
+	bg := design.Accent
+	switch {
+	case !can:
+		bg = design.Field
+	case b.Pressed():
+		bg = design.AccentPressed
+		b.Scale(.99, .99)
+	case b.Hovered():
+		bg = design.AccentHover
+	}
+	b.Background(bg)
+	b.Transition(ui.ElementTransition{Colors: true, Duration: design.Base * time.Millisecond})
+	b.Children(func() {
+		fg := design.OnAccent
+		if !can {
+			fg = design.Faint
+		}
+		ui.Icon(c, kit.Check).FontSize(11).TextColor(fg)
+		label := "提交"
+		if n := len(a.git.Staged); n > 0 {
+			label = fmt.Sprintf("提交（%d）", n)
+		}
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(fg)
+	})
+	b.Label("提交")
+	if a.gitBusy {
+		b.Label("正在提交")
+	}
+	b.OnClick(a.commit)
+	b.Disabled(!can)
+}
+
+// canCommit reports whether the box has what a commit needs: somewhere
+// to put the message, and something to record — staged, or stageable once
+// the box has asked.
 func (a *App) canCommit() bool {
-	return a.git.Repo && len(a.git.Staged) > 0 && strings.TrimSpace(a.commitDraft) != "" && !a.gitBusy
+	return a.git.Repo && a.git.Dirty() && strings.TrimSpace(a.commitDraft) != "" && !a.gitBusy
 }
 
 func (a *App) commit() {
@@ -463,6 +683,29 @@ func (a *App) commit() {
 	msg := strings.TrimSpace(a.commitDraft)
 	a.gitBusy = true
 	go func() {
+		// Nothing in the index: an editor asks whether the changes it can
+		// see should be staged and committed together, rather than
+		// refusing the button the user just pressed.
+		if len(st.Staged) == 0 {
+			if !a.askStageAll(st) {
+				a.update(func() {
+					a.gitBusy = false
+					a.refreshGit()
+				})
+				return
+			}
+			stageCtx, stageCancel := context.WithTimeout(context.Background(), 60*time.Second)
+			err := workspace.StageAll(stageCtx, st)
+			stageCancel()
+			if err != nil {
+				a.update(func() {
+					a.gitBusy = false
+					a.setNotice("暂存失败：" + shortErr(err.Error()))
+					a.refreshGit()
+				})
+				return
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		out, err := workspace.Commit(ctx, st, msg)
@@ -479,4 +722,20 @@ func (a *App) commit() {
 			a.refreshGit()
 		})
 	}()
+}
+
+// askStageAll is the question the commit box asks when the index is empty
+// but the working tree is not, with the count of what it would record.
+func (a *App) askStageAll(st workspace.Status) bool {
+	n := len(st.Changed) + len(st.Untracked)
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Type:          mygo.MessageInfo,
+		Title:         "没有已暂存的改动",
+		Message:       "要把这些改动全部暂存并提交吗？",
+		Detail:        fmt.Sprintf("%d 个文件会被暂存，然后一起提交。", n),
+		Buttons:       []string{"取消", "全部暂存并提交"},
+		DefaultButton: 1,
+		CancelButton:  0,
+	})
+	return err == nil && res.Button == 1
 }

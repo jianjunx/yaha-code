@@ -188,7 +188,7 @@ func (a *App) contextStrip(c *ui.Context) {
 // dialog or the clipboard.
 func (a *App) attachButton(c *ui.Context) {
 	b := kit.IconButtonSized(c, kit.Plus, 26, 14, design.Muted, "添加文件或图片", nil)
-	b.PopoverMenu(func(m *ui.Menu) {
+	b.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("选择文件或图片…").Chosen() {
 			a.pickFiles()
 		}
@@ -296,7 +296,7 @@ func (a *App) approvalChip(c *ui.Context) {
 	})
 	b.Label("审批策略")
 	b.Tooltip(approvalHint(a.approvalPolicy))
-	b.PopoverMenu(func(m *ui.Menu) {
+	b.PopoverMenuButton(func(m *ui.Menu) {
 		for _, mode := range approvalModes {
 			item := m.Item(mode.label).Radio(a.approvalPolicy == mode.value)
 			if mode.hint != "" {
@@ -320,7 +320,7 @@ func (a *App) sandboxChip(c *ui.Context) {
 	})
 	b.Label("沙盒")
 	b.Tooltip(sandboxHint(a.sandbox))
-	b.PopoverMenu(func(m *ui.Menu) {
+	b.PopoverMenuButton(func(m *ui.Menu) {
 		for _, mode := range sandboxModes {
 			item := m.Item(mode.label).Radio(a.sandbox == mode.value)
 			if mode.hint != "" {
@@ -392,7 +392,7 @@ func (a *App) modelChip(c *ui.Context) {
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
 	b.Label("选择模型")
-	b.PopoverMenu(func(m *ui.Menu) {
+	b.PopoverMenuButton(func(m *ui.Menu) {
 		for _, mo := range a.models {
 			label := mo.DisplayName
 			if label == "" {
@@ -429,7 +429,7 @@ func (a *App) effortChip(c *ui.Context) {
 		ui.Text(c, contextLabel(a)).Font(design.Mono).FontSize(10.5).TextColor(design.Faint)
 	})
 	b.Label("推理强度")
-	b.PopoverMenu(func(m *ui.Menu) {
+	b.PopoverMenuButton(func(m *ui.Menu) {
 		for _, e := range effortOptions {
 			if m.Item(e.label).Radio(a.effort == e.value).Chosen() {
 				a.effort = e.value

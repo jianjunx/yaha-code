@@ -278,6 +278,54 @@ func TestRenderScreens(t *testing.T) {
 	write("panel-git.png", 1180, 820)
 	writeDark("panel-git-dark.png", 1180, 820)
 
+	// The same panel with a repository behind it: a branch, one staged
+	// file, changed and untracked ones, and a draft message. The root has
+	// to exist on this machine, not only in the app's story.
+	root, _ := os.Getwd()
+	a.git = workspace.Status{
+		Repo: true, Root: root, Branch: "feature/v0.0.1",
+		Upstream: "origin/feature/v0.0.1", Ahead: 1,
+		Staged: []workspace.Change{
+			{Path: "internal/agent/finder.go", XY: "M ", Staged: true},
+		},
+		Changed: []workspace.Change{
+			{Path: "internal/agent/gitpanel.go", XY: " M"},
+			{Path: "docs/design-language.md", XY: " M"},
+			{Path: "internal/agent/render_test.go", XY: " M"},
+			{Path: "docs/a-rather-long-documentation-page-name.md", XY: " M"},
+		},
+		Untracked: []workspace.Change{
+			{Path: "docs/new-notes.md", XY: "??", Untracked: true},
+		},
+	}
+	a.gitLog = []workspace.CommitEntry{
+		{Hash: "c1a8b22", Short: "c1a8b22", Author: "jj",
+			Subject: "feat: 搜索面板改成编辑器形态，选项收进框内", When: time.Now().Add(-40 * time.Minute)},
+		{Hash: "746b2fb", Short: "746b2fb", Author: "jj",
+			Subject: "feat: 侧栏项目列表默认 5 条", When: time.Now().Add(-3 * time.Hour)},
+	}
+	a.gitHistoryOpen = true
+	a.commitDraft = "feat: 源代码管理面板按编辑器重排"
+	a.markChanges()
+	write("panel-git-filled.png", 1180, 820)
+	writeDark("panel-git-filled-dark.png", 1180, 820)
+
+	// The branch card, as the panel's "…" menu opens it: a field and the
+	// branches it filters, with the current one marked.
+	a.branches = []string{"feature/v0.0.1", "main", "feat/search-panel", "fix/terminal-focus"}
+	a.remotes = []string{"origin/main", "origin/feat/branch-picker", "origin/release/1.0"}
+	a.openGitQuick("checkout")
+	a.gitQuick.value = "f"
+	write("panel-git-branch.png", 1180, 820)
+	writeDark("panel-git-branch-dark.png", 1180, 820)
+	a.closeGitQuick()
+	a.branches = nil
+	a.remotes = nil
+	a.git = workspace.Status{}
+	a.gitLog = nil
+	a.commitDraft = ""
+	a.gitHistoryOpen = false
+
 	// A changed file, as a tab shows it: the whole file with its changes.
 	if body, err := os.ReadFile(a.cwd + "/internal/agent/tabs.go"); err == nil {
 		head := strings.Join(strings.Split(string(body), "\n")[:70], "\n")

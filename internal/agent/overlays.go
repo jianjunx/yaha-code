@@ -34,6 +34,7 @@ func (a *App) overlays(c *ui.Context) {
 	if a.settingsOpen {
 		a.settingsModal(c)
 	}
+	a.gitQuickCard(c)
 }
 
 // approvalCard is the Approval Card component: a raised white card, radio

@@ -56,6 +56,7 @@ var (
 	Book              = icon(`<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"/>`)
 	Command           = icon(`<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>`)
 	Corner            = icon(`<path d="M9 10l-5 5 5 5"/><path d="M4 15h9a7 7 0 0 0 7-7V4"/>`)
+	Undo              = icon(`<path d="M9 14l-5-5 5-5"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-4"/>`)
 	Refresh           = icon(`<path d="M3 11a9 9 0 0 1 15-6l3 3M21 13a9 9 0 0 1-15 6l-3-3"/><path d="M21 4v4h-4M3 20v-4h4"/>`)
 	Alert             = icon(`<path d="M12 3l9 16H3z"/><path d="M12 9v5M12 17.2v.1"/>`)
 	Calendar          = icon(`<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/>`)

@@ -94,7 +94,7 @@ func (a *App) sideActions(c *ui.Context) {
 // directory, a new session, and the settings page.
 func (a *App) sideMoreMenu(c *ui.Context) {
 	btn := kit.IconButtonSized(c, kit.More, 20, 12, design.Ink3, "更多", nil)
-	btn.PopoverMenu(func(m *ui.Menu) {
+	btn.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("新建任务").Shortcut(ui.Cmd, ui.KeyN).Chosen() {
 			a.newThread()
 		}
@@ -114,7 +114,7 @@ func (a *App) sideMoreMenu(c *ui.Context) {
 		if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
 			a.openSettings(0)
 		}
-	})
+	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
 }
 
 // hoverSurface is Beautiful UI's gliding row state: 150ms ease-out between
@@ -502,7 +502,7 @@ func (a *App) sidebarFooter(c *ui.Context) {
 			// The top bar lost its appearance switch, so the account's own
 			// menu carries it, next to the settings page.
 			gear := kit.IconButtonSized(c, kit.Settings, 22, 12, design.Faint, "设置与外观", nil)
-			gear.PopoverMenu(func(m *ui.Menu) {
+			gear.PopoverMenuButton(func(m *ui.Menu) {
 				for _, ap := range appearances {
 					item := m.Item(ap.label).Radio(a.themeMode == ap.value)
 					if ap.hint != "" {

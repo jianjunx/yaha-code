@@ -437,12 +437,127 @@ func Branches(ctx context.Context, root string) ([]string, error) {
 	return names, nil
 }
 
+// RemoteBranches lists the remote-tracking branches by the name Git uses
+// for them, "origin/main", less the symbolic "<remote>/HEAD": that one is a
+// pointer to a pointer, not a branch anyone can leave the tree on.
+func RemoteBranches(ctx context.Context, root string) ([]string, error) {
+	out, err := gitOutput(ctx, root, "for-each-ref", "--format=%(refname:short)", "refs/remotes")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" || strings.HasSuffix(name, "/HEAD") {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+// CheckoutRemote brings a remote branch into the working tree as a local
+// branch that tracks it, which is what picking "origin/x" means: the work
+// on x, not a detached HEAD. A local branch of that name already exists
+// when --track refuses, so the plain switch — which lands on it — is the
+// answer then.
+func CheckoutRemote(ctx context.Context, root, ref string) error {
+	local := ref
+	if i := strings.Index(ref, "/"); i >= 0 {
+		local = ref[i+1:]
+	}
+	if _, err := gitOutput(ctx, root, "switch", "--track", ref); err == nil {
+		return nil
+	}
+	// No remote of that name is configured, so there is nothing to track:
+	// start the local branch at the ref's commit instead.
+	if _, err := gitOutput(ctx, root, "switch", "-c", local, ref); err == nil {
+		return nil
+	}
+	// A local branch of that name is already here: it is where the choice
+	// leads, tracking or not.
+	_, err := gitOutput(ctx, root, "switch", local)
+	return err
+}
+
 // Checkout switches the working tree to another branch.
 func Checkout(ctx context.Context, root, branch string) error {
 	if _, err := gitOutput(ctx, root, "switch", branch); err == nil {
 		return nil
 	}
 	_, err := gitOutput(ctx, root, "checkout", branch)
+	return err
+}
+
+// Pull brings the upstream's commits into the current branch the way the
+// user's Git is configured to: a merge or a rebase, never a guess of ours.
+func Pull(ctx context.Context, root string) (string, error) {
+	return gitOutput(ctx, root, "pull")
+}
+
+// Push sends the branch's commits away. A branch that has never been
+// pushed goes to origin and remembers it, as an editor's "publish" does.
+func Push(ctx context.Context, st Status) (string, error) {
+	if st.Upstream == "" {
+		return gitOutput(ctx, st.Root, "push", "-u", "origin", st.Branch)
+	}
+	return gitOutput(ctx, st.Root, "push")
+}
+
+// Sync pulls and then pushes, stopping after a failed pull so a rejection
+// never leaves the remote with half of what the button promised.
+func Sync(ctx context.Context, st Status) (string, error) {
+	out, err := Pull(ctx, st.Root)
+	if err != nil {
+		return out, err
+	}
+	more, err := Push(ctx, st)
+	return out + more, err
+}
+
+// Fetch reads the remote's branches and tags without touching the
+// working tree, so the branch row's counts become true.
+func Fetch(ctx context.Context, root string) (string, error) {
+	return gitOutput(ctx, root, "fetch", "--all", "--prune")
+}
+
+// CreateBranch starts a branch at HEAD and switches to it, which is what
+// "new branch" means in an editor: the work you do next belongs to it.
+func CreateBranch(ctx context.Context, root, name string) error {
+	if _, err := gitOutput(ctx, root, "switch", "-c", name); err == nil {
+		return nil
+	}
+	_, err := gitOutput(ctx, root, "checkout", "-b", name)
+	return err
+}
+
+// RenameBranch renames a local branch without switching to it.
+func RenameBranch(ctx context.Context, root, from, to string) error {
+	_, err := gitOutput(ctx, root, "branch", "-m", from, to)
+	return err
+}
+
+// DeleteBranch removes a local branch. force also removes one whose
+// commits are on no other branch, which plain -d refuses.
+func DeleteBranch(ctx context.Context, root, name string, force bool) error {
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	_, err := gitOutput(ctx, root, "branch", flag, name)
+	return err
+}
+
+// Merge brings another branch into the current one.
+func Merge(ctx context.Context, root, branch string) (string, error) {
+	return gitOutput(ctx, root, "merge", "--no-edit", branch)
+}
+
+// StageAll puts every change in the working tree into the index in one
+// pass — new files, edits, and deletions alike — which is what an
+// editor's "stage all" does, without a command per file.
+func StageAll(ctx context.Context, st Status) error {
+	_, err := gitOutput(ctx, st.Root, "add", "-A")
 	return err
 }
 

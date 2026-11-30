@@ -222,11 +222,22 @@ type App struct {
 	git             workspace.Status
 	gitBusy         bool
 	gitPending      bool
+	gitRemoteBusy   bool
 	gitMarks        map[string]workspace.Change
 	gitLog          []workspace.CommitEntry
 	gitHistoryOpen  bool
-	branches        []string
-	commitDraft     string
+	gitFolded       map[gitGroup]bool
+	gitQuick        *gitQuick
+	gitQuickOpen    bool
+	// branchAnchor is the branch row the picker drops down from; the row
+	// is rebuilt every frame, so this is this frame's.
+	branchAnchor ui.Element
+	branches     []string
+	// remotes is what the picker adds under the local branches: the
+	// remote-tracking refs, "origin/main" and the like, which switching to
+	// brings down as a local branch.
+	remotes     []string
+	commitDraft string
 	// findFocus asks the replacement field to take the keyboard once, in
 	// the frame the chevron unfolds it.
 	findFocus bool
@@ -870,7 +881,7 @@ func (a *App) recentDirs() []string {
 
 // workspaceMenu is the folder menu the breadcrumb and the composer share.
 func (a *App) workspaceMenu(e ui.Element) {
-	e.PopoverMenu(func(m *ui.Menu) {
+	e.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("选择文件夹…").Chosen() {
 			a.pickFolder()
 		}
@@ -1594,13 +1605,18 @@ func (a *App) view(c *ui.Context) {
 	// The settings sheet owns the keyboard while it is up: Escape leaves
 	// it, ⌘, opens it from anywhere and closes it again. Everything else
 	// stands down, so a stray ⌘N does not start a task behind the sheet.
+	// The branch card is the same, one Escape smaller.
 	c.OnShortcut(0, ui.KeyEscape, func() {
+		if a.gitQuick != nil {
+			a.closeGitQuick()
+			return
+		}
 		if a.settingsOpen {
 			a.closeSettings()
 		}
 	})
 	c.OnShortcut(ui.Cmd, ui.KeyComma, a.toggleSettings)
-	if !a.settingsOpen {
+	if !a.settingsOpen && a.gitQuick == nil {
 		c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
 		c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
 		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
