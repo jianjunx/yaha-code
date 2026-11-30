@@ -249,6 +249,17 @@ func (a *App) panelHeader(c *ui.Context) {
 				if m.Item("重新搜索").Chosen() {
 					a.runFind()
 				}
+				if m.Item("显示替换").Checked(a.findReplaceOpen).Chosen() {
+					a.findReplaceOpen = !a.findReplaceOpen
+					a.findFocus = a.findReplaceOpen
+				}
+				if m.Item("包含与排除").Checked(a.findFiltersOpen).Chosen() {
+					a.findFiltersOpen = !a.findFiltersOpen
+				}
+				m.Separator()
+				if m.Item("全部替换…").Chosen() {
+					a.replaceAll()
+				}
 			case PanelGit:
 				if m.Item("刷新").Chosen() {
 					a.refreshGit()

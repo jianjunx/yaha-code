@@ -260,6 +260,19 @@ func TestRenderScreens(t *testing.T) {
 	write("panel-search.png", 1180, 820)
 	writeDark("panel-search-dark.png", 1180, 820)
 
+	// The same search with the replacement unfolded, and with the filters
+	// row under the fields.
+	a.findReplaceOpen = true
+	a.findReplace = "PanelGit"
+	write("panel-search-replace.png", 1180, 820)
+	writeDark("panel-search-replace-dark.png", 1180, 820)
+	a.findReplaceOpen = false
+	a.findReplace = ""
+	a.findFiltersOpen = true
+	write("panel-search-filters.png", 1180, 820)
+	writeDark("panel-search-filters-dark.png", 1180, 820)
+	a.findFiltersOpen = false
+
 	a.panel = PanelGit
 	a.findQuery = ""
 	write("panel-git.png", 1180, 820)

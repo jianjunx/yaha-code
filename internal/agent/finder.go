@@ -56,19 +56,12 @@ func (a *App) runFind() {
 	}()
 }
 
-// findBody is the search panel: the field and its options, the summary, and
-// the hits grouped by file. A hit opens the file at its line.
+// findBody is the search panel: the two fields and their options, the
+// summary, and the hits grouped by file. A hit opens the file at its line.
 func (a *App) findBody(c *ui.Context) {
 	ui.Column(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(8, 9).Gap(6).Children(func() {
-			a.findField(c)
-			a.findOptions(c)
-			if a.findOpts.Include != "" || a.findOpts.Exclude != "" || a.findFiltersOpen {
-				a.findFilters(c)
-			}
-			if a.findReplaceOpen {
-				a.findReplaceRow(c)
-			}
+			a.findFields(c)
 		})
 		kit.SoftRule(c)
 		a.findSummary(c)
@@ -78,15 +71,62 @@ func (a *App) findBody(c *ui.Context) {
 	})
 }
 
-// findField is the query box: search glyph, input, clear.
-func (a *App) findField(c *ui.Context) {
-	row := ui.Row(c).Height(34).Padding(0, 8).Gap(7).Radius(design.RadiusControl).
-		AlignItems(ui.Center).Background(design.Surface).Border(1, design.LineStrong)
-	row = design.Shadow(row, 1)
-	row.Children(func() {
-		ui.Icon(c, kit.Search).FontSize(13).TextColor(design.Ink3)
-		field := ui.TextInputBase(c, &a.findQuery).FontSize(12.5).Placeholder("在仓库中搜索…").
-			Grow(1).Height(26).TextColor(design.Text).PlaceholderColor(design.Ink3)
+// findFields is the query, the replacement beneath it while that is shown,
+// and the include / exclude row: the chevron at their left folds the
+// replacement away, as the search in an editor does.
+func (a *App) findFields(c *ui.Context) {
+	ui.Row(c).Gap(2).AlignItems(ui.Start).Children(func() {
+		a.findReplaceToggle(c)
+		ui.Column(c).Grow(1).Gap(4).Children(func() {
+			a.findSearchField(c)
+			if a.findReplaceOpen {
+				a.findReplaceField(c)
+			}
+			if a.findOpts.Include != "" || a.findOpts.Exclude != "" || a.findFiltersOpen {
+				a.findFilters(c)
+			}
+		})
+	})
+}
+
+// findReplaceToggle is the chevron beside the fields: it points right while
+// the replacement is folded away, and down while it is shown.
+func (a *App) findReplaceToggle(c *ui.Context) {
+	tip := "替换"
+	if a.findReplaceOpen {
+		tip = "收起替换"
+	}
+	b := ui.ButtonBase(c).Size(15, 26).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
+	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	b.Children(func() {
+		ic := ui.Icon(c, kit.ChevronRight).FontSize(12).TextColor(design.Ink3)
+		if a.findReplaceOpen {
+			ic.Rotate(90)
+		}
+	})
+	b.Label(tip)
+	b.Tooltip(tip)
+	b.OnClick(func() {
+		a.findReplaceOpen = !a.findReplaceOpen
+		// The keyboard follows the chevron into the row it just opened.
+		a.findFocus = a.findReplaceOpen
+	})
+}
+
+// findBox is the look both fields share: a filled, hairline-edged box a
+// little shorter than the panel's header, so the results keep the room.
+func findBox(c *ui.Context) ui.Element {
+	return ui.Row(c).Height(26).PaddingX(6).Gap(1).Radius(design.RadiusControl).
+		AlignItems(ui.Center).Background(design.Field).Border(1, design.Line)
+}
+
+// findSearchField is the query: the input, the toggles that say how it
+// matches and the filter button, all inside the one box.
+func (a *App) findSearchField(c *ui.Context) {
+	box := findBox(c)
+	box.Children(func() {
+		field := ui.TextInputBase(c, &a.findQuery).FontSize(12).Placeholder("搜索").
+			Grow(1).Height(22).TextColor(design.Text).PlaceholderColor(design.Ink3)
 		field.AutoFocus()
 		field.OnChange(func() {
 			a.findSeq++
@@ -106,8 +146,12 @@ func (a *App) findField(c *ui.Context) {
 			return false
 		})
 		if a.findQuery != "" {
-			kit.IconButtonSized(c, kit.X, 18, 9, design.Ink3, "清空", a.clearFind)
+			kit.IconButtonSized(c, kit.X, 18, 10, design.Ink3, "清空", a.clearFind)
 		}
+		a.findToggle(c, kit.CaseSensitive, "区分大小写", &a.findOpts.CaseSensitive)
+		a.findWordToggle(c)
+		a.findRegexToggle(c)
+		a.findFilterToggle(c)
 	})
 }
 
@@ -121,31 +165,10 @@ func (a *App) clearFind() {
 	a.findBusy = false
 }
 
-// findOptions is the row of toggles, the filter toggle and the replace
-// toggle, as the one the editor's search shows.
-func (a *App) findOptions(c *ui.Context) {
-	ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-		a.findToggle(c, kit.CaseSensitive, "区分大小写", &a.findOpts.CaseSensitive)
-		a.findWordToggle(c)
-		a.findRegexToggle(c)
-		ui.Spacer(c).Grow(1)
-		b := kit.IconButtonSized(c, kit.Filter, 22, 11.5, design.Ink3, "包含与排除", func() {
-			a.findFiltersOpen = !a.findFiltersOpen
-		})
-		if a.findFiltersOpen || a.findOpts.Include != "" || a.findOpts.Exclude != "" {
-			b.Background(design.Field)
-		}
-		b = kit.IconButtonSized(c, kit.ChevronsLeftRight, 22, 11.5, design.Ink3, "替换", func() {
-			a.findReplaceOpen = !a.findReplaceOpen
-		})
-		if a.findReplaceOpen {
-			b.Background(design.Field)
-		}
-	})
-}
-
+// findToggle is one of the letter toggles that change how the query
+// matches: its glyph takes the accent while it is on.
 func (a *App) findToggle(c *ui.Context, ic *ui.SVG, tip string, on *bool) {
-	b := ui.ButtonBase(c).Size(22, 22).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
 	if *on {
 		b.Background(design.AccentTint)
 	} else {
@@ -156,7 +179,7 @@ func (a *App) findToggle(c *ui.Context, ic *ui.SVG, tip string, on *bool) {
 		if *on {
 			color = design.AccentInk
 		}
-		ui.Icon(c, ic).FontSize(12).TextColor(color)
+		ui.Icon(c, ic).FontSize(10.5).TextColor(color)
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
@@ -167,7 +190,7 @@ func (a *App) findToggle(c *ui.Context, ic *ui.SVG, tip string, on *bool) {
 }
 
 func (a *App) findWordToggle(c *ui.Context) {
-	b := ui.ButtonBase(c).Size(22, 22).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
 	if a.findOpts.WholeWord {
 		b.Background(design.AccentTint)
 	} else {
@@ -178,8 +201,10 @@ func (a *App) findWordToggle(c *ui.Context) {
 		if a.findOpts.WholeWord {
 			color = design.AccentInk
 		}
-		ui.Text(c, "ab").Font(design.Mono).FontSize(10.5).FontWeight(500).TextColor(color)
-		ui.Box(c).Height(1).Width(11).Background(color).Margin(0, 0, 0, 0)
+		ui.Column(c).Gap(1).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "ab").Font(design.Mono).FontSize(9).FontWeight(500).TextColor(color)
+			ui.Box(c).Height(1).Width(10).Background(color)
+		})
 	})
 	b.Label("全字匹配")
 	b.Tooltip("全字匹配")
@@ -190,7 +215,7 @@ func (a *App) findWordToggle(c *ui.Context) {
 }
 
 func (a *App) findRegexToggle(c *ui.Context) {
-	b := ui.ButtonBase(c).Size(22, 22).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
 	if a.findOpts.Regex {
 		b.Background(design.AccentTint)
 	} else {
@@ -201,7 +226,7 @@ func (a *App) findRegexToggle(c *ui.Context) {
 		if a.findOpts.Regex {
 			color = design.AccentInk
 		}
-		ui.Text(c, ".*").Font(design.Mono).FontSize(11).TextColor(color)
+		ui.Text(c, ".*").Font(design.Mono).FontSize(9.5).TextColor(color)
 	})
 	b.Label("正则表达式")
 	b.Tooltip("正则表达式")
@@ -211,7 +236,29 @@ func (a *App) findRegexToggle(c *ui.Context) {
 	})
 }
 
-// findFilters is the include and exclude row.
+// findFilterToggle shows the include and exclude row, painted while that
+// row is open or already narrowing the search.
+func (a *App) findFilterToggle(c *ui.Context) {
+	active := a.findFiltersOpen || a.findOpts.Include != "" || a.findOpts.Exclude != ""
+	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
+	if active {
+		b.Background(design.AccentTint)
+	} else {
+		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	}
+	b.Children(func() {
+		color := design.Ink3
+		if active {
+			color = design.AccentInk
+		}
+		ui.Icon(c, kit.Filter).FontSize(10.5).TextColor(color)
+	})
+	b.Label("包含与排除")
+	b.Tooltip("包含与排除")
+	b.OnClick(func() { a.findFiltersOpen = !a.findFiltersOpen })
+}
+
+// findFilters is the include and exclude row, under the fields it narrows.
 func (a *App) findFilters(c *ui.Context) {
 	ui.Column(c).Gap(4).Children(func() {
 		a.filterField(c, "包含：*.go, src/**", &a.findOpts.Include)
@@ -220,8 +267,8 @@ func (a *App) findFilters(c *ui.Context) {
 }
 
 func (a *App) filterField(c *ui.Context, placeholder string, value *string) {
-	f := ui.TextInputBase(c, value).FontSize(11).Height(26).PaddingX(8).
-		Radius(design.RadiusChip).Background(design.Inset).Border(1, design.Line).
+	f := ui.TextInputBase(c, value).FontSize(11).Height(24).PaddingX(7).
+		Radius(design.RadiusControl).Background(design.Field).Border(1, design.Line).
 		Placeholder(placeholder).PlaceholderColor(design.Ink3).TextColor(design.Text)
 	f.OnChange(func() {
 		a.findSeq++
@@ -236,17 +283,39 @@ func (a *App) filterField(c *ui.Context, placeholder string, value *string) {
 	})
 }
 
-// findReplaceRow is the replacement text and the button that applies it.
-func (a *App) findReplaceRow(c *ui.Context) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		box := ui.Row(c).Grow(1).Height(28).PaddingX(8).Radius(design.RadiusChip).
-			AlignItems(ui.Center).Background(design.Inset).Border(1, design.Line)
-		box.Children(func() {
-			ui.Text(c, "→").Font(design.Mono).FontSize(11).TextColor(design.Ink3)
-			ui.TextInputBase(c, &a.findReplace).FontSize(11.5).Grow(1).Height(24).
-				Placeholder("替换为…").PlaceholderColor(design.Ink3).TextColor(design.Text)
+// findReplaceField is the replacement, in a box aligned with the query: the
+// text, and the button that rewrites it through the whole repository.
+func (a *App) findReplaceField(c *ui.Context) {
+	box := findBox(c)
+	box.Children(func() {
+		field := ui.TextInputBase(c, &a.findReplace).FontSize(12).Placeholder("替换").
+			Grow(1).Height(22).TextColor(design.Text).PlaceholderColor(design.Ink3)
+		// Only the row the chevron just unfolded takes the keyboard; a
+		// panel that opens with the replacement already shown leaves it
+		// in the query.
+		if a.findFocus {
+			field.AutoFocus()
+			a.findFocus = false
+		}
+		field.OnTextKey(func(k ui.TextKey) bool {
+			switch k.Key {
+			case ui.KeyEnter:
+				a.replaceAll()
+				return true
+			case ui.KeyEscape:
+				a.findReplaceOpen = false
+				return true
+			}
+			return false
 		})
-		btn := kit.QuietButton(c, "全部替换", a.replaceAll)
+		btn := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
+		hoverSurface(btn, ui.Transparent, design.Hover, design.Hover2)
+		btn.Children(func() {
+			ui.Icon(c, kit.ChevronsLeftRight).FontSize(12).TextColor(design.Ink2)
+		})
+		btn.Label("全部替换")
+		btn.Tooltip("全部替换")
+		btn.OnClick(a.replaceAll)
 		btn.Disabled(strings.TrimSpace(a.findQuery) == "" || a.findBusy)
 	})
 }

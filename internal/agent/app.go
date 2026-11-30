@@ -227,6 +227,9 @@ type App struct {
 	gitHistoryOpen  bool
 	branches        []string
 	commitDraft     string
+	// findFocus asks the replacement field to take the keyboard once, in
+	// the frame the chevron unfolds it.
+	findFocus bool
 	// selPath is the tree row the pointer last chose, and treeEdit the row
 	// being named in place.
 	selPath    string
