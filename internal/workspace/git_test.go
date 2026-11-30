@@ -282,3 +282,79 @@ func TestRemoteBranchesAndCheckout(t *testing.T) {
 		t.Fatalf("topic does not track origin: %q %v", strings.TrimSpace(string(out)), err)
 	}
 }
+
+// gitIn runs one git command and fails the test if it does not succeed.
+func gitIn(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// bareRemote makes an empty bare repository to publish into.
+func bareRemote(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	gitIn(t, "init", "-q", "--bare", dir)
+	return dir
+}
+
+// TestPushPublishesToTheRepositorysRemote: a branch that was never pushed
+// goes to the remote the repo has, which need not be called origin, and
+// remembers it. A hardcoded "origin" here is git's own fatal instead.
+func TestPushPublishesToTheRepositorysRemote(t *testing.T) {
+	dir := gitRepo(t)
+	remote := bareRemote(t)
+	gitIn(t, "-C", dir, "remote", "add", "github", remote)
+
+	ctx := context.Background()
+	st := ReadStatus(ctx, dir)
+	if !st.Repo || st.Upstream != "" {
+		t.Fatalf("a fresh repo has no upstream: %+v", st)
+	}
+	if _, err := Push(ctx, st); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if st = ReadStatus(ctx, dir); st.Upstream != "github/main" {
+		t.Fatalf("after publishing the upstream is %q, want github/main", st.Upstream)
+	}
+}
+
+// TestPushPrefersOriginAmongSeveralRemotes: with more than one remote the
+// convention decides, not the order they were added in.
+func TestPushPrefersOriginAmongSeveralRemotes(t *testing.T) {
+	dir := gitRepo(t)
+	gitIn(t, "-C", dir, "remote", "add", "backup", bareRemote(t))
+	gitIn(t, "-C", dir, "remote", "add", "origin", bareRemote(t))
+
+	ctx := context.Background()
+	if _, err := Push(ctx, ReadStatus(ctx, dir)); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if st := ReadStatus(ctx, dir); st.Upstream != "origin/main" {
+		t.Fatalf("the upstream is %q, want origin/main", st.Upstream)
+	}
+}
+
+// TestPushSaysWhatIsMissing: no remote is a state the panel has to word,
+// not a git fatal about a remote named origin that nobody configured.
+func TestPushSaysWhatIsMissing(t *testing.T) {
+	dir := gitRepo(t)
+	ctx := context.Background()
+	if _, err := Push(ctx, ReadStatus(ctx, dir)); err == nil {
+		t.Fatal("Push into a repo with no remote succeeded")
+	} else if !strings.Contains(err.Error(), "远端") || strings.Contains(err.Error(), "origin") {
+		t.Fatalf("the message is git's, not ours: %v", err)
+	}
+
+	// Several remotes and no origin: name them rather than pick one.
+	gitIn(t, "-C", dir, "remote", "add", "work", bareRemote(t))
+	gitIn(t, "-C", dir, "remote", "add", "mirror", bareRemote(t))
+	if _, err := Push(ctx, ReadStatus(ctx, dir)); err == nil {
+		t.Fatal("Push with two remotes and no origin picked one anyway")
+	} else if !strings.Contains(err.Error(), "work") || !strings.Contains(err.Error(), "mirror") {
+		t.Fatalf("the message does not name the remotes: %v", err)
+	}
+}

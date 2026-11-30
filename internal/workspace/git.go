@@ -513,13 +513,58 @@ func Pull(ctx context.Context, root string) (string, error) {
 	return gitOutput(ctx, root, "pull")
 }
 
-// Push sends the branch's commits away. A branch that has never been
-// pushed goes to origin and remembers it, as an editor's "publish" does.
-func Push(ctx context.Context, st Status) (string, error) {
-	if st.Upstream == "" {
-		return gitOutput(ctx, st.Root, "push", "-u", "origin", st.Branch)
+// Remotes lists the repository's configured remote names, in Git's order.
+func Remotes(ctx context.Context, root string) ([]string, error) {
+	out, err := gitOutput(ctx, root, "remote")
+	if err != nil {
+		return nil, err
 	}
-	return gitOutput(ctx, st.Root, "push")
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		if s := strings.TrimSpace(line); s != "" {
+			names = append(names, s)
+		}
+	}
+	return names, nil
+}
+
+// Push sends the branch's commits away. A branch that has never been pushed
+// goes to the repository's remote and remembers it, as an editor's "publish"
+// does. That remote is origin only when origin is one of the names the repo
+// actually has: pushing to a remote that is not there puts git's own
+// "fatal: 'origin' does not appear to be a git repository" in the panel.
+func Push(ctx context.Context, st Status) (string, error) {
+	if st.Upstream != "" {
+		return gitOutput(ctx, st.Root, "push")
+	}
+	remote, err := publishRemote(ctx, st.Root)
+	if err != nil {
+		return "", err
+	}
+	return gitOutput(ctx, st.Root, "push", "-u", remote, st.Branch)
+}
+
+// publishRemote is where a never-pushed branch goes: origin when the repo
+// has one, the only remote when there is exactly one, and otherwise nothing —
+// with several remotes and no origin there is no honest default to pick.
+func publishRemote(ctx context.Context, root string) (string, error) {
+	names, err := Remotes(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	switch len(names) {
+	case 0:
+		return "", fmt.Errorf("这个仓库没有配置远端，先 git remote add 一个")
+	case 1:
+		return names[0], nil
+	}
+	for _, name := range names {
+		if name == "origin" {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("仓库有 %d 个远端（%s），没有 origin，不知道推哪一个",
+		len(names), strings.Join(names, "、"))
 }
 
 // Sync pulls and then pushes, stopping after a failed pull so a rejection
