@@ -142,14 +142,11 @@ func TestRenderScreens(t *testing.T) {
 		}},
 	})
 	s.output["f1"] = true
-	add(&codex.Item{
-		ID: "p1", Kind: codex.KindPlan, Complete: true,
-		Plan: []codex.TurnPlanStep{
-			{Step: "找到路由注册的位置", Status: "completed"},
-			{Step: "添加 /healthz handler", Status: "completed"},
-			{Step: "补测试并跑一遍", Status: "inProgress"},
-		},
-	})
+	s.Plan = []codex.TurnPlanStep{
+		{Step: "找到路由注册的位置", Status: "completed"},
+		{Step: "添加 /healthz handler", Status: "completed"},
+		{Step: "补测试并跑一遍", Status: "inProgress"},
+	}
 	s.Active = true
 	s.started = time.Now().Add(-8 * time.Second)
 	s.Usage = codex.TokenUsage{InputTokens: 17149, OutputTokens: 429, ContextWindow: 475_000}
@@ -406,23 +403,24 @@ func TestRenderScreens(t *testing.T) {
 	writeDark("chat-terminal-dark.png", 1180, 900)
 
 	// The approval card.
-	a.approval = &Approval{
+	a.approvals = []*Approval{{
 		ReqID: 9, Kind: "command", Title: "运行命令",
 		Detail:    "go test ./... -count=1",
 		Reason:    "运行全量测试需要写入构建缓存。",
 		CWD:       a.cwd,
 		Decisions: []string{"accept", "acceptForSession", "cancel"},
-	}
+	}}
 	write("approval.png", 1180, 820)
 	writeDark("approval-dark.png", 1180, 820)
 
 	// A question the agent asked mid-turn.
-	a.approval = &Approval{
+	a.approvals = []*Approval{{
 		ReqID: 10, Kind: "userInput", Title: "选择部署方式",
-		Detail:    "探针要部署到哪里？",
-		Choices:   []string{"这台机器", "内网 x96", "先不部署"},
-		Questions: []string{"q1", "q1", "q1"},
-	}
+		Questions: []InputQuestion{{
+			ID: "q1", Question: "探针要部署到哪里？",
+			Options: []InputOption{{Label: "这台机器"}, {Label: "内网 x96"}, {Label: "先不部署"}},
+		}},
+	}}
 	write("question.png", 1180, 820)
 	writeDark("question-dark.png", 1180, 820)
 

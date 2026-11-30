@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -39,8 +38,7 @@ func (a *App) overlays(c *ui.Context) {
 
 // approvalCard is the Approval Card component: a raised white card, radio
 // choices as plain rows, and a blue pill for the primary decision.
-func (a *App) approvalCard(c *ui.Context) {
-	ap := a.approval
+func (a *App) approvalCard(c *ui.Context, ap *Approval) {
 	// Closing the card answers with a decision the server accepts, or with
 	// an empty answer for a question.
 	closeDecision := "cancel"
@@ -52,12 +50,12 @@ func (a *App) approvalCard(c *ui.Context) {
 	}
 	closeAnswer := func() {
 		if ap.Kind == "userInput" {
-			a.answer("")
+			a.answer(ap, "")
 		} else {
-			a.answer(closeDecision)
+			a.answer(ap, closeDecision)
 		}
 	}
-	card := ui.Column(c).Radius(design.RadiusCard).Background(design.Surface).Clip()
+	card := ui.Column(c).Radius(design.RadiusCard).Background(design.Surface).Clip().Disabled(ap.Busy)
 	card = design.Shadow(card, 4)
 	card.Transition(ui.ElementTransition{
 		Animation: &design.EaseOutStrong,
@@ -93,8 +91,6 @@ func (a *App) approvalCard(c *ui.Context) {
 					ui.Text(c, ap.Detail).Font(design.Mono).FontSize(12).
 						TextColor(design.Ink2).MaxLines(4).Selectable()
 				}
-			case "userInput":
-				ui.Text(c, ap.Detail).FontSize(13.5).TextColor(design.Ink).LineHeight(1.5)
 			}
 			if ap.Reason != "" && ap.Reason != ap.Detail {
 				ui.Text(c, ap.Reason).FontSize(12).TextColor(design.Ink2).MaxLines(3)
@@ -104,41 +100,12 @@ func (a *App) approvalCard(c *ui.Context) {
 					TextColor(design.Ink3).SingleLine()
 			}
 
-			if ap.Kind == "userInput" && len(ap.Choices) > 0 {
-				ui.Column(c).Gap(2).Margin(3, 0, 0, 0).Children(func() {
-					for i, choice := range ap.Choices {
-						value := choice
-						opt := ui.ButtonBase(c).Height(32).FillWidth().PaddingX(10).Gap(10).
-							Radius(design.RadiusControl).Cursor(ui.CursorPointer)
-						hoverSurface(opt, ui.Transparent, design.Hover, design.Hover2)
-						opt.Children(func() {
-							ui.Icon(c, kit.CircleDot).FontSize(13).TextColor(design.Ink3)
-							ui.Text(c, value).FontSize(12.5).TextColor(design.Ink).Grow(1).SingleLine()
-							kit.Key(c, fmt.Sprint(i+1))
-						})
-						opt.Label(value)
-						opt.OnClick(func() { a.answer(value) })
-					}
-					elseBtn := ui.ButtonBase(c).Height(28).FillWidth().PaddingX(10).Gap(8).
-						Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-					hoverSurface(elseBtn, ui.Transparent, design.Hover, design.Hover2)
-					elseBtn.Children(func() {
-						ui.Icon(c, kit.Plus).FontSize(11).TextColor(design.Ink3)
-						ui.Text(c, "其他…").FontSize(12.5).TextColor(design.Ink3).Grow(1)
-					})
-					elseBtn.Label("其他")
-					elseBtn.OnClick(func() {
-						a.setNotice("直接在输入框里写下你的选择，再发送")
-					})
-					ui.Row(c).Gap(8).Justify(ui.End).Margin(10, 0, 0, 0).Children(func() {
-						kit.PillButton(c, "跳过", false, func() { a.answer("") })
-						kit.PillButton(c, "继续", true, func() {
-							if len(ap.Choices) > 0 {
-								a.answer(ap.Choices[0])
-							}
-						})
-					})
-				})
+			if ap.Kind == "elicitation" {
+				a.elicitationCard(c, ap)
+				return
+			}
+			if ap.Kind == "userInput" {
+				a.questionForm(c, ap)
 				return
 			}
 
@@ -156,14 +123,14 @@ func (a *App) approvalCard(c *ui.Context) {
 					if decision == "accept" {
 						continue
 					}
-					kit.PillButton(c, decisionLabel(decision), false, func() { a.answer(decision) })
+					kit.PillButton(c, decisionLabel(decision), false, func() { a.answer(ap, decision) })
 				}
 				for _, d := range decisions {
 					decision := d
 					if decision != "accept" {
 						continue
 					}
-					kit.PillButton(c, decisionLabel(decision), true, func() { a.answer(decision) })
+					kit.PillButton(c, decisionLabel(decision), true, func() { a.answer(ap, decision) })
 				}
 			})
 		})
@@ -195,6 +162,8 @@ func kindLabel(kind string) string {
 		return "权限"
 	case "userInput":
 		return "选择"
+	case "elicitation":
+		return "表单"
 	}
 	return strings.ToUpper(kind)
 }

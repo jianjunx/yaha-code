@@ -162,12 +162,18 @@ func TestPromptChipOpensOnAClick(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 820)
 	tt.Frame()
 	tt.Frame()
-	if err := tt.Click("审批策略"); err != nil {
+	if err := tt.Click("权限模式"); err != nil {
 		t.Fatalf("clicking the chip: %v", err)
 	}
 	tt.Frame()
 	if menu := tt.Menu(); len(menu) == 0 {
 		t.Fatal("the chip opened no menu on a left click")
+	}
+	if err := tt.Click("帮我批准"); err != nil {
+		t.Fatal(err)
+	}
+	if a.approvalPolicy != "on-request" || a.approvalReviewer != "auto_review" || a.sandbox != "workspace-write" {
+		t.Fatal("automatic review did not select the workspace sandbox and reviewer")
 	}
 }
 

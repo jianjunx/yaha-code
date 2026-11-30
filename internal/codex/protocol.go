@@ -170,6 +170,7 @@ type ThreadOptions struct {
 	Effort   string
 	Sandbox  string // read-only | workspace-write | danger-full-access
 	Approval string // untrusted | on-request | never
+	Reviewer string
 }
 
 type threadSettings struct {
@@ -196,6 +197,9 @@ func (c *Client) StartThread(ctx context.Context, opts ThreadOptions) (SessionIn
 	}
 	if opts.Approval != "" {
 		params["approvalPolicy"] = opts.Approval
+	}
+	if opts.Reviewer != "" {
+		params["approvalsReviewer"] = opts.Reviewer
 	}
 	var res struct {
 		Thread threadPayload `json:"thread"`
@@ -310,23 +314,29 @@ type TurnOptions struct {
 	// Approval overrides the thread's policy for this turn, so a session can
 	// go from asking to running unattended without a new thread.
 	Approval string
+	Reviewer string
+	Sandbox  string
 	// Images are absolute paths to pictures the model should look at, as
 	// pasted screenshots and attached files.
 	Images []string
 }
 
-// StartTurn sends a user message and returns the new turn's id.
-func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts TurnOptions) (string, error) {
+func turnInput(text string, images []string) []map[string]any {
 	input := []map[string]any{}
 	if text != "" {
 		input = append(input, map[string]any{"type": "text", "text": text, "text_elements": []any{}})
 	}
-	for _, path := range opts.Images {
+	for _, path := range images {
 		input = append(input, map[string]any{"type": "localImage", "path": path})
 	}
+	return input
+}
+
+// StartTurn sends a user message and returns the new turn's id.
+func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts TurnOptions) (string, error) {
 	params := map[string]any{
 		"threadId": threadID,
-		"input":    input,
+		"input":    turnInput(text, opts.Images),
 	}
 	if opts.Model != "" {
 		params["model"] = opts.Model
@@ -336,6 +346,17 @@ func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts Turn
 	}
 	if opts.Approval != "" {
 		params["approvalPolicy"] = opts.Approval
+	}
+	if opts.Reviewer != "" {
+		params["approvalsReviewer"] = opts.Reviewer
+	}
+	switch opts.Sandbox {
+	case "read-only":
+		params["sandboxPolicy"] = map[string]string{"type": "readOnly"}
+	case "workspace-write":
+		params["sandboxPolicy"] = map[string]string{"type": "workspaceWrite"}
+	case "danger-full-access":
+		params["sandboxPolicy"] = map[string]string{"type": "dangerFullAccess"}
 	}
 	var res struct {
 		Turn struct {
@@ -349,13 +370,11 @@ func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts Turn
 }
 
 // SteerTurn adds input to a turn already in flight.
-func (c *Client) SteerTurn(ctx context.Context, threadID, turnID, text string) error {
+func (c *Client) SteerTurn(ctx context.Context, threadID, turnID, text string, images ...string) error {
 	params := map[string]any{
 		"threadId":       threadID,
 		"expectedTurnId": turnID,
-		"input": []map[string]any{
-			{"type": "text", "text": text, "text_elements": []any{}},
-		},
+		"input":          turnInput(text, images),
 	}
 	return c.Call(ctx, "turn/steer", params, nil)
 }

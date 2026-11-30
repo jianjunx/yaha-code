@@ -419,6 +419,7 @@ func (a *App) closeOtherTabsNow() {
 		return
 	}
 	keep := *a.activeTab()
+	a.current = keep.S
 	a.tabs = []Tab{keep}
 	a.tabIndex = 0
 	a.activateTab(0)

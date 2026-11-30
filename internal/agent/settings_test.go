@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"my-codex/internal/codex"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -226,4 +228,50 @@ func waitForFile(t *testing.T, path, want string) {
 	}
 	got, _ := os.ReadFile(path)
 	t.Fatalf("the file never held %q; it has %q", want, got)
+}
+
+func TestComposerEffortSlider(t *testing.T) {
+	a := New()
+	a.effort = "medium"
+	a.model = "gpt-6-luna"
+	a.models = []codex.Model{
+		{Model: "gpt-6-sol", DisplayName: "GPT-6 Sol"},
+		{Model: a.model, DisplayName: "GPT-6 Luna"},
+	}
+	tt := ui.NewTester(a.composer, 540, 220)
+	if !tt.HasText("GPT-6 Luna 高") {
+		t.Fatal("composer does not show the model and current effort")
+	}
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("高") {
+		t.Fatal("selected model does not show its current effort")
+	}
+	slider, ok := tt.Find("推理强度")
+	if !ok {
+		t.Fatal("model menu does not contain the effort slider")
+	}
+	x, y := slider.X+slider.W/2, slider.Y+slider.H/2
+	before := tt.Image().RGBAAt(int(x), int(slider.Y+1))
+	tt.Move(x, y)
+	if after := tt.Image().RGBAAt(int(x), int(slider.Y+1)); after != before {
+		t.Fatalf("slider background changed on hover: %v to %v", before, after)
+	}
+	if err := tt.Click("推理强度"); err != nil {
+		t.Fatal(err)
+	}
+	a.effort = "medium"
+	tt.Frame()
+	tt.Key(0, ui.KeyRight)
+	if a.effort != "high" {
+		t.Fatalf("right arrow selected %q, want high", a.effort)
+	}
+	tt.Frame()
+	if a.effort != "high" {
+		t.Fatalf("selection changed after rebuilding: %q", a.effort)
+	}
+	if !tt.HasText("GPT-6 Luna 极高") || !tt.HasText("极高") {
+		t.Fatal("composer label did not update after changing effort")
+	}
 }

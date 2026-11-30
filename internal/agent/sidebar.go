@@ -390,10 +390,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		a.renameRow(c, id, indent)
 		return
 	}
-	active := false
-	if t := a.activeTab(); t != nil && t.S != nil && t.S.Info.ID == id {
-		active = true
-	}
+	active := a.current == s
 	b := ui.ButtonBase(c).Key("session:"+id).Height(28).Radius(design.RadiusChip).FillWidth().
 		Padding(0, 7, 0, indent).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 	rest := ui.Transparent

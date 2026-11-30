@@ -1,16 +1,16 @@
 package agent
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -89,14 +89,14 @@ func (a *App) errorBanner(c *ui.Context) {
 }
 
 // composer is Beautiful UI's Prompt Bar: a white window-rounded card with a
-// hairline and a layered lift, a source strip, the text area, and a row of
+// hairline and a layered lift, a text area, and a row of
 // compact controls ending in the blue send action.
 func (a *App) composer(c *ui.Context) {
 	outer := ui.Column(c).Radius(design.RadiusWindow).Background(design.Surface).Clip()
 	outer = design.Shadow(outer, 2)
 	outer.Children(func() {
-		a.contextStrip(c)
-
+		a.composerSuggestions(c)
+		a.hookReviewCard(c)
 		if len(a.attachments) > 0 {
 			ui.Row(c).Gap(6).Padding(8, 12, 0, 12).Wrap().Children(func() {
 				for i, att := range a.attachments {
@@ -120,10 +120,15 @@ func (a *App) composer(c *ui.Context) {
 		}
 
 		ui.Box(c).Padding(11, 14, 3, 14).Children(func() {
-			ta := ui.TextAreaBase(c, &a.draft).Placeholder("描述你要做的事，@ 引用文件").
-				Lines(1, 8).FontSize(13.5).TextColor(design.Text).
+			ta := ui.TextAreaBase(c, &a.draft).Placeholder("描述你要做的事，/ 指令，@ 引用文件").
+				Lines(3, 8).FontSize(13.5).TextColor(design.Text).
 				PlaceholderColor(design.Faint).WidthPercent(100).MinHeight(26)
 			ta.Label("描述你要做的事")
+			ta.OnChange(a.searchMention)
+			services := c.Services()
+			ta.OnPaste(func(text string) bool {
+				return text == "" && a.pasteImage(services)
+			})
 			if a.focusComposer {
 				a.focusComposer = false
 				ta.Focus()
@@ -131,8 +136,8 @@ func (a *App) composer(c *ui.Context) {
 			ta.OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEnter && k.Mods == 0 {
 					text := strings.TrimSpace(k.Text())
-					k.SetText("")
 					a.submit(text)
+					k.SetText(a.draft)
 					return true
 				}
 				return false
@@ -143,44 +148,12 @@ func (a *App) composer(c *ui.Context) {
 
 		ui.Row(c).Padding(5, 8, 8, 8).Gap(1).AlignItems(ui.Center).Children(func() {
 			a.attachButton(c)
-			a.approvalChip(c)
-			a.sandboxChip(c)
+			a.permissionChip(c)
 			ui.Spacer(c).Grow(1)
 			a.modelChip(c)
-			a.effortChip(c)
-			kit.IconButtonSized(c, kit.Mic, 26, 13.5, design.Ink3, "语音输入（即将支持）", func() {
-				a.setNotice("语音输入即将到来")
-			})
 			ui.Box(c).Width(4)
 			a.sendButton(c)
 		})
-	})
-}
-
-// contextStrip is the row of Context Cards / source chips above the input.
-func (a *App) contextStrip(c *ui.Context) {
-	ui.Row(c).Height(38).Padding(4, 9, 0, 9).Gap(3).AlignItems(ui.Center).Children(func() {
-		kit.Chip(c, kit.Monitor, "This Computer", func() {
-			a.setNotice("本机环境：命令直接在这台 Mac 上运行")
-		}).TextColor(design.Muted)
-
-		folder := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).
-			Background(design.Inset).Cursor(ui.CursorPointer)
-		hoverSurface(folder, design.Inset, design.Hover2, design.Hover2)
-		folder.Children(func() {
-			ui.Icon(c, kit.Folder).FontSize(11.5).TextColor(design.Ink3)
-			ui.Text(c, a.projectName()).FontSize(11.5).FontWeight(500).TextColor(design.Ink).SingleLine()
-			ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Ink3)
-		})
-		folder.Label("切换项目")
-		folder.Tooltip("项目文件夹 " + a.workdir())
-		a.workspaceMenu(folder)
-
-		ui.Spacer(c).Grow(1)
-		if a.current != nil && a.current.Usage.Total() > 0 {
-			ui.Text(c, "context "+a.current.Usage.String()).
-				Font(design.Mono).FontSize(10).TextColor(design.Faint).PaddingX(6)
-		}
 	})
 }
 
@@ -188,12 +161,15 @@ func (a *App) contextStrip(c *ui.Context) {
 // dialog or the clipboard.
 func (a *App) attachButton(c *ui.Context) {
 	b := kit.IconButtonSized(c, kit.Plus, 26, 14, design.Muted, "添加文件或图片", nil)
+	services := c.Services()
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("选择文件或图片…").Chosen() {
 			a.pickFiles()
 		}
 		if m.Item("粘贴剪贴板里的图片").Chosen() {
-			a.pasteImage()
+			if !a.pasteImage(services) {
+				a.setNotice("剪贴板里没有图片")
+			}
 		}
 	})
 }
@@ -219,18 +195,34 @@ func (a *App) pickFiles() {
 
 // pasteImage writes the clipboard's picture to a temporary file, which is
 // what the server takes as an input.
-func (a *App) pasteImage() {
-	data := mygo.Clipboard.ReadImage()
+func (a *App) pasteImage(services ui.Services) bool {
+	var data []byte
+	for _, item := range services.ReadClipboardData(transfer.PNG).Items() {
+		data, _ = item.Read(transfer.PNG)
+		if len(data) != 0 {
+			break
+		}
+	}
 	if len(data) == 0 {
-		a.setNotice("剪贴板里没有图片")
-		return
+		data = mygo.Clipboard.ReadImage()
 	}
-	path := filepath.Join(os.TempDir(), fmt.Sprintf("yaha-code-paste-%d.png", time.Now().UnixNano()))
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if len(data) == 0 {
+		return false
+	}
+	f, err := os.CreateTemp("", "yaha-code-paste-*.png")
+	if err != nil {
+		a.setNotice("创建临时文件失败：" + err.Error())
+		return true
+	}
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		_ = os.Remove(f.Name())
 		a.setNotice("写入临时文件失败：" + err.Error())
-		return
+		return true
 	}
-	a.addAttachment(path)
+	a.attachments = append(a.attachments, Attachment{Path: f.Name(), Name: "粘贴的图片", Image: true})
+	return true
 }
 
 func (a *App) addAttachment(path string) {
@@ -286,48 +278,32 @@ func (a *App) attachmentNotes() string {
 	return b.String()
 }
 
-// approvalChip chooses when Codex may act without asking.
-func (a *App) approvalChip(c *ui.Context) {
-	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
-	b.Children(func() {
-		ui.Icon(c, kit.Corner).FontSize(12).TextColor(design.Ink3)
-		ui.Text(c, approvalLabel(a.approvalPolicy)).FontSize(11.5).TextColor(design.Ink2).SingleLine()
-	})
-	b.Label("审批策略")
-	b.Tooltip(approvalHint(a.approvalPolicy))
-	b.PopoverMenuButton(func(m *ui.Menu) {
-		for _, mode := range approvalModes {
-			item := m.Item(mode.label).Radio(a.approvalPolicy == mode.value)
-			if mode.hint != "" {
-				item.Subtitle(mode.hint)
-			}
-			if item.Chosen() {
-				a.approvalPolicy = mode.value
-				a.saveState()
-			}
+func (a *App) permissionChip(c *ui.Context) {
+	label := "自定义权限"
+	switch {
+	case a.sandbox == "danger-full-access" && a.approvalPolicy == "never":
+		label = "完全访问"
+	case a.sandbox == "workspace-write" && a.approvalPolicy == "on-request":
+		label = "请求批准"
+		if a.approvalReviewer == "auto_review" || a.approvalReviewer == "guardian_subagent" {
+			label = "帮我批准"
 		}
-	})
-}
-
-// sandboxChip chooses what the agent may touch on this machine.
-func (a *App) sandboxChip(c *ui.Context) {
-	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
+	}
+	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).
+		Radius(design.RadiusChip).Cursor(ui.CursorPointer)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Icon(c, kit.Pin).FontSize(12).TextColor(design.Ink3)
-		ui.Text(c, sandboxLabel(a.sandbox)).FontSize(11.5).TextColor(design.Ink2).SingleLine()
+		ui.Text(c, label).FontSize(11.5).TextColor(design.Ink2).SingleLine()
+		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
-	b.Label("沙盒")
-	b.Tooltip(sandboxHint(a.sandbox))
-	b.PopoverMenuButton(func(m *ui.Menu) {
-		for _, mode := range sandboxModes {
-			item := m.Item(mode.label).Radio(a.sandbox == mode.value)
-			if mode.hint != "" {
-				item.Subtitle(mode.hint)
-			}
-			if item.Chosen() {
-				a.sandbox = mode.value
+	b.Label("权限模式").PopoverMenuButton(func(m *ui.Menu) {
+		for _, mode := range []struct{ label, approval, reviewer, sandbox string }{
+			{"请求批准", "on-request", "user", "workspace-write"},
+			{"帮我批准", "on-request", "auto_review", "workspace-write"},
+			{"完全访问", "never", "user", "danger-full-access"},
+		} {
+			if m.Item(mode.label).Checked(label == mode.label).Chosen() {
+				a.approvalPolicy, a.approvalReviewer, a.sandbox = mode.approval, mode.reviewer, mode.sandbox
 				a.saveState()
 			}
 		}
@@ -341,66 +317,37 @@ var approvalModes = []struct{ value, label, hint string }{
 	{"never", "自动执行", "从不询问，只在沙盒里跑"},
 }
 
-func approvalLabel(v string) string {
-	for _, m := range approvalModes {
-		if m.value == v {
-			return m.label
-		}
-	}
-	return "交互式"
-}
-
-func approvalHint(v string) string {
-	for _, m := range approvalModes {
-		if m.value == v {
-			return "审批：" + m.hint
-		}
-	}
-	return ""
-}
-
 var sandboxModes = []struct{ value, label, hint string }{
 	{"workspace-write", "工作区可写", "读整台机器，只写当前仓库"},
 	{"read-only", "只读", "只能读，改动一律先问你"},
 	{"danger-full-access", "完全访问", "不加沙盒，可写整台机器"},
 }
 
-func sandboxLabel(v string) string {
-	for _, m := range sandboxModes {
-		if m.value == v {
-			return m.label
-		}
-	}
-	return "工作区可写"
-}
-
-func sandboxHint(v string) string {
-	for _, m := range sandboxModes {
-		if m.value == v {
-			return "沙盒：" + m.hint
-		}
-	}
-	return ""
-}
-
 func (a *App) modelChip(c *ui.Context) {
 	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Icon(c, kit.CPU).FontSize(11).TextColor(design.Ink3)
-		ui.Text(c, modelLabel(a.model)).FontSize(11.5).TextColor(design.Ink2).SingleLine()
+		ui.Text(c, modelLabel(a.model)+" "+effortLabel(a.effort)).FontSize(11.5).TextColor(design.Ink2).SingleLine()
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
 	b.Label("选择模型")
+	rowIndex := 0
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		for _, mo := range a.models {
 			label := mo.DisplayName
 			if label == "" {
 				label = mo.Model
 			}
-			item := m.Item(label).Radio(a.model == mo.Model)
-			if mo.Description != "" {
-				item.Subtitle(mo.Description)
+			item := m.Item(label)
+			if a.model == mo.Model {
+				item.Content(func(content ui.MenuItemContent) {
+					ui.Row(content.Context).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(content.Context, label).TextColor(content.Text).SingleLine()
+						ui.Text(content.Context, effortLabel(a.effort)).TextColor(content.Muted).SingleLine()
+						ui.Spacer(content.Context).Grow(1)
+						ui.Icon(content.Context, kit.Check).FontSize(13).TextColor(content.Text).Shrink(0)
+					})
+				})
 			}
 			if item.Chosen() {
 				a.model = mo.Model
@@ -410,48 +357,71 @@ func (a *App) modelChip(c *ui.Context) {
 		if len(a.models) > 0 {
 			m.Separator()
 		}
-		m.Submenu("推理强度", func(sm *ui.Menu) {
-			for _, e := range effortOptions {
-				if sm.Item(e.label).Radio(a.effort == e.value).Chosen() {
-					a.effort = e.value
-				}
-			}
+		m.Item("推理强度").Content(func(content ui.MenuItemContent) {
+			a.effortSlider(content.Context)
 		})
-	})
+	}, ui.PopoverMenuButtonOptions{Item: func(row ui.Element) {
+		// The slider follows the model rows. Separators do not call Item.
+		if rowIndex == len(a.models) {
+			row.Background(ui.Transparent)
+		}
+		rowIndex++
+	}})
 }
 
-func (a *App) effortChip(c *ui.Context) {
-	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
-	b.Children(func() {
-		ui.Text(c, effortLabel(a.effort)).FontSize(11.5).TextColor(design.Ink2)
-		ui.Text(c, "·").FontSize(10).TextColor(design.Faint)
-		ui.Text(c, contextLabel(a)).Font(design.Mono).FontSize(10.5).TextColor(design.Faint)
-	})
-	b.Label("推理强度")
-	b.PopoverMenuButton(func(m *ui.Menu) {
-		for _, e := range effortOptions {
-			if m.Item(e.label).Radio(a.effort == e.value).Chosen() {
-				a.effort = e.value
-				a.saveState()
-			}
+func (a *App) effortSlider(c *ui.Context) {
+	value := float64(effortIndex(a.effort))
+	last := len(effortOptions) - 1
+	const knobSize = 22
+	slider := ui.SliderBase(c, &value, 0, float64(last)).Step(1).Size(152, 28).
+		PaddingX(knobSize / 2).Label("推理强度")
+	if slider.Changed() {
+		a.effort = effortOptions[int(value)].value
+		a.saveState()
+	}
+	slider.Tooltip("推理强度 · " + effortLabel(a.effort))
+	slider.Draw(func(p *ui.Painter, r ui.Rect) {
+		cy := r.Y + r.H/2
+		track := ui.Rect{X: r.X, Y: cy - 9, W: r.W, H: 18}
+		p.Fill(track, design.Field, 9)
+		p.Stroke(track, design.Line, 9, 1)
+		step := (r.W - knobSize) / float32(last)
+		start := r.X + knobSize/2
+		x := start + float32(value)*step
+		p.Fill(ui.Rect{X: track.X, Y: track.Y, W: x - track.X, H: track.H}, design.Accent, 9)
+		for i := int(value) + 1; i <= last; i++ {
+			x := start + float32(i)*step
+			p.Fill(ui.Rect{X: x - 1.5, Y: cy - 1.5, W: 3, H: 3}, design.Faint, 1.5)
 		}
+		knob := ui.Rect{X: x - knobSize/2, Y: cy - knobSize/2, W: knobSize, H: knobSize}
+		p.Fill(knob, design.Surface, knobSize/2)
+		p.Stroke(knob, design.LineStrong, knobSize/2, 1)
 	})
 }
 
 func (a *App) sendButton(c *ui.Context) {
 	active := a.current != nil && a.current.Active
-	enabled := strings.TrimSpace(a.draft) != "" && a.cli != nil
+	starting := a.current != nil && a.current.Loading && a.current.Info.ID == ""
+	enabled := (strings.TrimSpace(a.draft) != "" || len(a.attachments) != 0) && a.cli != nil
+	for _, command := range composerCommands {
+		enabled = enabled || strings.TrimSpace(a.draft) == command.name
+	}
 	if active {
 		kit.SendButton(c, false, true, a.interrupt)
 		return
 	}
-	kit.SendButton(c, enabled, false, func() { a.submit(strings.TrimSpace(a.draft)) })
+	kit.SendButton(c, enabled && !starting, false, func() { a.submit(strings.TrimSpace(a.draft)) })
 }
 
 // submit sends text, keeping the composer in sync with keyboard submits.
 func (a *App) submit(text string) {
-	if text == "" {
+	for _, command := range composerCommands {
+		if text == command.name {
+			a.runComposerCommand(command.name)
+			return
+		}
+	}
+	if text == "" && len(a.attachments) == 0 {
 		return
 	}
 	a.draft = text
@@ -467,47 +437,23 @@ func modelLabel(id string) string {
 	case "gpt-6-astra":
 		return "GPT-6 Astra"
 	}
-	return shortModel(id)
+	label := shortModel(id)
+	if strings.HasPrefix(label, "Gpt ") {
+		return "GPT-" + strings.TrimPrefix(label, "Gpt ")
+	}
+	return label
 }
 
 var effortOptions = []struct{ value, label string }{
-	{"minimal", "最低"},
-	{"low", "低"},
-	{"medium", "中"},
-	{"high", "高"},
-	{"xhigh", "最高"},
+	{"minimal", "轻度"},
+	{"low", "中"},
+	{"medium", "高"},
+	{"high", "极高"},
+	{"xhigh", "Ultra"},
 }
 
 func effortLabel(v string) string {
-	for _, e := range effortOptions {
-		if e.value == v {
-			return e.label
-		}
-	}
-	return "中"
-}
-
-func contextLabel(a *App) string {
-	if a.current != nil {
-		if w := a.current.Usage.ContextWindow; w > 0 {
-			return fmtTokens(w)
-		}
-		if n := a.current.Usage.Total(); n > 0 {
-			return fmtTokens(n)
-		}
-	}
-	return "500K"
-}
-
-func fmtTokens(n int64) string {
-	switch {
-	case n >= 1_000_000:
-		return trimZero(fmt.Sprintf("%.1f", float64(n)/1_000_000)) + "M"
-	case n >= 1000:
-		return trimZero(fmt.Sprintf("%.1f", float64(n)/1000)) + "K"
-	default:
-		return "0"
-	}
+	return effortOptions[effortIndex(v)].label
 }
 
 func trimZero(s string) string {

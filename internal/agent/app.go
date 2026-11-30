@@ -40,15 +40,16 @@ const (
 
 // Session is one Codex thread, open in the window.
 type Session struct {
-	Info    codex.SessionInfo
-	Items   []*codex.Item
-	index   map[string]*codex.Item
-	Active  bool
-	TurnID  string
-	Usage   codex.TokenUsage
-	Plan    []codex.TurnPlanStep
-	Err     string
-	Loading bool
+	Info     codex.SessionInfo
+	Items    []*codex.Item
+	index    map[string]*codex.Item
+	Active   bool
+	TurnID   string
+	Usage    codex.TokenUsage
+	Plan     []codex.TurnPlanStep
+	planOpen bool
+	Err      string
+	Loading  bool
 
 	started  time.Time
 	thinking map[string]bool
@@ -75,8 +76,10 @@ type Approval struct {
 	Reason    string
 	CWD       string
 	Decisions []string // what the server accepts for a command or file change
-	Choices   []string // the options of a question
-	Questions []string // the ids of the questions, parallel to Choices
+	Questions []InputQuestion
+	ThreadID  string
+	Form      *elicitationForm
+	Busy      bool
 	Raw       json.RawMessage
 }
 
@@ -105,8 +108,9 @@ type App struct {
 
 	// approvalPolicy and sandbox are the Codex permission modes the composer's
 	// chips show: whether a command asks first, and what it may touch.
-	approvalPolicy string
-	sandbox        string
+	approvalPolicy   string
+	approvalReviewer string
+	sandbox          string
 
 	// settingsOpen is the settings sheet over the window, settingsTab the
 	// page of it on screen.
@@ -127,10 +131,15 @@ type App struct {
 	// attachments are the pictures and files waiting to go with the draft.
 	attachments []Attachment
 
-	draft     string
-	search    string
-	searching bool
-	collapsed bool
+	draft        string
+	mentionQuery string
+	mentionRoot  string
+	mentionFiles []string
+	mentionSeq   uint64
+	hookReview   *hookReview
+	search       string
+	searching    bool
+	collapsed    bool
 	// folded are the project groups collapsed in the sidebar, and
 	// groupExpanded the ones whose tail past groupLimit is listed.
 	folded        map[string]bool
@@ -143,9 +152,9 @@ type App struct {
 	hist []string
 	hi   int
 
-	approval *Approval
-	notice   string
-	noticeAt time.Time
+	approvals []*Approval
+	notice    string
+	noticeAt  time.Time
 
 	errText string
 
@@ -376,6 +385,7 @@ func New() *App {
 	if st.Approval != "" {
 		app.approvalPolicy = st.Approval
 	}
+	app.approvalReviewer = st.ApprovalReviewer
 	if st.Sandbox != "" {
 		app.sandbox = st.Sandbox
 	}
@@ -618,7 +628,9 @@ func (a *App) ensureSession(info codex.SessionInfo) *Session {
 	s.list.FollowEnd = true
 	s.list.FollowAnimation = &ui.Smooth
 	s.list.Key = func(i int) any { return s.Items[i].ID }
-	a.sessions[info.ID] = s
+	if info.ID != "" {
+		a.sessions[info.ID] = s
+	}
 	return s
 }
 
@@ -632,7 +644,7 @@ func (a *App) newThread() {
 	a.saveState()
 	a.page = PageHome
 	a.draft = ""
-	a.approval = nil
+	a.clearAttachments()
 	a.pushHist("")
 	a.syncWorkspace()
 }
@@ -684,7 +696,6 @@ func (a *App) visit(id string) {
 		a.lastThread = ""
 		a.tabIndex = -1
 		a.page = PageHome
-		a.approval = nil
 		a.saveState()
 		return
 	}
@@ -695,7 +706,6 @@ func (a *App) visit(id string) {
 		a.current = s
 		a.lastThread = id
 		a.page = PageChat
-		a.approval = nil
 		a.threadTab(s)
 	}
 }
@@ -725,7 +735,6 @@ func (a *App) openThread(id string) {
 	a.lastThread = id
 	a.saveState()
 	a.page = PageChat
-	a.approval = nil
 	a.pushHist(id)
 	a.threadTab(s)
 }
@@ -879,130 +888,117 @@ func (a *App) recentDirs() []string {
 	return out
 }
 
-// workspaceMenu is the folder menu the breadcrumb and the composer share.
-func (a *App) workspaceMenu(e ui.Element) {
-	e.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("选择文件夹…").Chosen() {
-			a.pickFolder()
-		}
-		m.Separator()
-		for _, dir := range a.recentDirs() {
-			d := dir
-			item := m.Item(filepath.Base(d)).Radio(d == a.workdir())
-			item.Subtitle(shortPath(filepath.Dir(d)))
-			if item.Chosen() {
-				a.switchWorkspace(d)
-			}
-		}
-		m.Separator()
-		if m.Item("在 Finder 中打开").Chosen() {
-			a.revealInFinder(a.workdir())
-		}
-	})
-}
-
 // send sends the composer's text: it starts a thread the first time.
 func (a *App) send() {
 	text := strings.TrimSpace(a.draft)
-	images := a.attachmentImages()
-	if text == "" && len(images) == 0 || a.cli == nil {
+	s, cli := a.current, a.cli
+	if cli == nil || text == "" && len(a.attachments) == 0 ||
+		s != nil && (s.Loading && s.Info.ID == "" || s.Active && s.TurnID == "") {
 		return
 	}
-	// Files that are not pictures travel as mentions, which the agent reads
-	// as paths to open.
-	text += a.attachmentNotes()
+	opts := codex.TurnOptions{
+		Model: a.model, Effort: a.effort, Approval: a.approvalPolicy,
+		Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Images: a.attachmentImages(),
+	}
+	// File references carry their path in the text the agent sees.
+	prompt := text + a.attachmentNotes()
+	attachments := a.attachments
 	a.draft = ""
 	a.clearAttachments()
-	s := a.current
 	if s == nil {
 		s = a.ensureSession(codex.SessionInfo{CWD: a.cwd, UpdatedAt: time.Now()})
-		s.Info.ID = ""
 		a.current = s
-		a.page = PageChat
+	}
+	if s.Info.ID == "" {
+		s.Loading, s.Err = true, ""
 		a.threadTab(s)
-		go a.startAndSend(s, text, images)
+		go a.startAndSend(cli, s, s.Info.CWD, prompt, opts, func() {
+			if a.current == s && a.draft == "" && len(a.attachments) == 0 {
+				a.draft, a.attachments = text, attachments
+			}
+		})
 		return
 	}
+	a.appendLocalUser(s, prompt, opts.Images)
 	if s.Active {
-		// Steer the turn in flight instead of queueing a new one.
-		a.appendLocalUser(s, text)
+		threadID, turnID := s.Info.ID, s.TurnID
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			err := a.cli.SteerTurn(ctx, s.Info.ID, s.TurnID, text)
-			if err != nil {
+			if err := cli.SteerTurn(ctx, threadID, turnID, prompt, opts.Images...); err != nil {
 				a.update(func() { s.Err = err.Error() })
 			}
 		}()
 		return
 	}
-	a.appendLocalUser(s, text)
-	go a.startTurn(s, text, images)
+	a.startTurn(cli, s, prompt, opts)
 }
 
-func (a *App) startAndSend(s *Session, text string, images []string) {
+func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text string, opts codex.TurnOptions, restoreDraft func()) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	info, err := a.cli.StartThread(ctx, codex.ThreadOptions{
-		CWD:      a.cwd,
-		Model:    a.model,
-		Effort:   a.effort,
-		Sandbox:  a.sandbox,
-		Approval: a.approvalPolicy,
+	info, err := cli.StartThread(ctx, codex.ThreadOptions{
+		CWD: cwd, Model: opts.Model, Effort: opts.Effort,
+		Sandbox: opts.Sandbox, Approval: opts.Approval, Reviewer: opts.Reviewer,
 	})
-	if err != nil {
-		a.update(func() { s.Err = err.Error(); s.Loading = false })
-		return
-	}
-	a.debugf("thread started id=%s cwd=%s", info.ID, info.CWD)
 	a.update(func() {
+		s.Loading = false
+		if err != nil {
+			s.Err = err.Error()
+			restoreDraft()
+			return
+		}
 		old := s.Info
 		info.Preview = text
 		if old.Name != "" && info.Name == "" {
 			info.Name = old.Name
 		}
 		s.Info = info
-		s.Loading = false
 		a.sessions[info.ID] = s
-		a.order = append([]string{info.ID}, a.order...)
-		a.appendLocalUser(s, text)
+		a.touch(info.ID)
+		if a.current == s {
+			a.lastThread = info.ID
+			a.saveState()
+		}
+		a.appendLocalUser(s, text, opts.Images)
+		a.startTurn(cli, s, text, opts)
 	})
-	a.startTurn(s, text, images)
 }
 
-func (a *App) startTurn(s *Session, text string, images []string) {
-	if s.Info.ID == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
+func (a *App) startTurn(cli *codex.Client, s *Session, text string, opts codex.TurnOptions) {
+	threadID := s.Info.ID
+	s.Plan, s.planOpen = nil, false
 	s.Active = true
 	s.Err = ""
 	s.started = time.Now()
-	id, err := a.cli.StartTurn(ctx, s.Info.ID, text, codex.TurnOptions{
-		Model:    a.model,
-		Effort:   a.effort,
-		Approval: a.approvalPolicy,
-		Images:   images,
-	})
-	a.debugf("turn start id=%s err=%v", id, err)
-	a.update(func() {
-		if err != nil {
-			s.Active = false
-			s.Err = err.Error()
-			return
-		}
-		s.TurnID = id
-	})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		id, err := cli.StartTurn(ctx, threadID, text, opts)
+		a.debugf("turn start id=%s err=%v", id, err)
+		a.update(func() {
+			if err != nil {
+				s.Active = false
+				s.Err = err.Error()
+				return
+			}
+			if s.Active && s.TurnID == "" {
+				s.TurnID = id
+			}
+		})
+	}()
 }
 
-func (a *App) appendLocalUser(s *Session, text string) {
+func (a *App) appendLocalUser(s *Session, text string, images []string) {
 	a.reqSeq++
 	it := &codex.Item{
 		ID:        fmt.Sprintf("local-%d", a.reqSeq),
 		Kind:      codex.KindUserMessage,
 		Text:      text,
 		StartedAt: time.Now(),
+	}
+	for _, path := range images {
+		it.Inputs = append(it.Inputs, codex.UserPart{Type: "localImage", Path: path})
 	}
 	a.upsert(s, it)
 	s.list.ScrollToEnd()
@@ -1017,7 +1013,7 @@ func (a *App) upsert(s *Session, it *codex.Item) {
 		return
 	}
 	// The server's own copy of a message replaces the optimistic one.
-	if it.Kind == codex.KindUserMessage {
+	if it.Kind == codex.KindUserMessage && !strings.HasPrefix(it.ID, "local-") {
 		for i, existing := range s.Items {
 			if strings.HasPrefix(existing.ID, "local-") {
 				s.Items = append(s.Items[:i], s.Items[i+1:]...)
@@ -1157,20 +1153,6 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 	_ = json.Unmarshal(params, &base)
 	s := a.session(base.ThreadID)
 	switch method {
-	case "thread/started":
-		var p struct {
-			Thread struct {
-				ID      string  `json:"id"`
-				Preview string  `json:"preview"`
-				Name    *string `json:"name"`
-			} `json:"thread"`
-		}
-		_ = json.Unmarshal(params, &p)
-		if p.Thread.ID != "" {
-			if a.current != nil && a.current.Info.ID == "" {
-				a.current.Info.ID = p.Thread.ID
-			}
-		}
 	case "turn/started":
 		var p struct {
 			Turn struct {
@@ -1184,6 +1166,9 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		s.Active = true
 		s.Err = ""
 		if p.Turn.ID != "" {
+			if s.TurnID != p.Turn.ID {
+				s.Plan, s.planOpen = nil, false
+			}
 			s.TurnID = p.Turn.ID
 		}
 		s.started = time.Now()
@@ -1258,10 +1243,6 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			return
 		}
 		s.Plan = p.Plan
-		if len(p.Plan) > 0 {
-			it := a.itemFor(s, "plan:"+p.TurnID, codex.KindPlan)
-			it.Plan = p.Plan
-		}
 	case "thread/tokenUsage/updated":
 		var p struct {
 			TokenUsage struct {
@@ -1312,10 +1293,8 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			RequestID json.Number `json:"requestId"`
 		}
 		_ = json.Unmarshal(params, &p)
-		if a.approval != nil {
-			if id, err := p.RequestID.Int64(); err == nil && id == a.approval.ReqID {
-				a.approval = nil
-			}
+		if id, err := p.RequestID.Int64(); err == nil {
+			a.removeApproval(id)
 		}
 	}
 }
@@ -1366,6 +1345,11 @@ func (a *App) touch(id string) {
 
 func (a *App) onRequest(req codex.ServerRequest) {
 	ap := &Approval{ReqID: req.ID, Raw: req.Params}
+	var identity struct {
+		ThreadID string `json:"threadId"`
+	}
+	_ = json.Unmarshal(req.Params, &identity)
+	ap.ThreadID = identity.ThreadID
 	switch req.Method {
 	case "item/commandExecution/requestApproval":
 		var p struct {
@@ -1427,100 +1411,97 @@ func (a *App) onRequest(req codex.ServerRequest) {
 		ap.Decisions = []string{"accept", "decline"}
 	case "item/tool/requestUserInput":
 		var p struct {
-			Questions []struct {
-				ID       string `json:"id"`
-				Header   string `json:"header"`
-				Question string `json:"question"`
-				Options  []struct {
-					Label       string `json:"label"`
-					Description string `json:"description"`
-				} `json:"options"`
-			} `json:"questions"`
+			Questions []InputQuestion `json:"questions"`
 		}
-		_ = json.Unmarshal(req.Params, &p)
+		if err := json.Unmarshal(req.Params, &p); err != nil || len(p.Questions) == 0 {
+			if a.cli != nil {
+				_ = a.cli.RespondError(req.ID, -32602, "missing questions")
+			}
+			return
+		}
 		ap.Kind = "userInput"
-		ap.Title = "需要你的选择"
-		if len(p.Questions) > 0 {
-			q := p.Questions[0]
-			if q.Header != "" {
-				ap.Title = q.Header
+		ap.Title = "需要你的回答"
+		ap.Questions = p.Questions
+	case "mcpServer/elicitation/request":
+		form, err := parseElicitation(req.Params)
+		if err != nil {
+			if a.cli != nil {
+				_ = a.cli.RespondError(req.ID, -32602, err.Error())
 			}
-			ap.Detail = q.Question
-			id := q.ID
-			if id == "" {
-				id = fmt.Sprint(0)
-			}
-			for _, o := range q.Options {
-				ap.Choices = append(ap.Choices, o.Label)
-				ap.Questions = append(ap.Questions, id)
-			}
-			if len(ap.Choices) == 0 {
-				ap.Choices = []string{"继续"}
-				ap.Questions = []string{id}
-			}
+			return
 		}
+		ap.Kind, ap.Title, ap.Form = "elicitation", form.ServerName, form
 	default:
 		if err := a.cli.RespondError(req.ID, -32601, "unsupported: "+req.Method); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
 		return
 	}
-	a.approval = ap
+	a.approvals = append(a.approvals, ap)
 }
 
-// answer replies to the request on screen. Command and file change approvals
-// take an object with a decision; a question takes the answers by question id.
-func (a *App) answer(value string) {
-	ap := a.approval
-	if ap == nil || a.cli == nil {
+func (a *App) removeApproval(id int64) {
+	for i, ap := range a.approvals {
+		if ap.ReqID == id {
+			a.approvals = append(a.approvals[:i], a.approvals[i+1:]...)
+			return
+		}
+	}
+}
+
+func (a *App) approvalFor(threadID string) *Approval {
+	for _, ap := range a.approvals {
+		if ap.ThreadID == "" || ap.ThreadID == threadID {
+			return ap
+		}
+	}
+	return nil
+}
+
+func (a *App) answer(ap *Approval, value string) {
+	cli := a.cli
+	if ap.Busy || cli == nil {
 		return
 	}
-	a.approval = nil
-	question := ""
-	if ap.Kind == "userInput" {
-		for i, choice := range ap.Choices {
-			if choice == value && i < len(ap.Questions) {
-				question = ap.Questions[i]
-				break
-			}
+	var result any
+	switch ap.Kind {
+	case "command", "fileChange":
+		result = map[string]any{"decision": value}
+	case "permissions":
+		var p struct {
+			Permissions json.RawMessage `json:"permissions"`
 		}
-		if question == "" {
-			if len(ap.Questions) > 0 {
-				question = ap.Questions[0]
-			} else {
-				question = "0"
-			}
+		_ = json.Unmarshal(ap.Raw, &p)
+		perms := json.RawMessage("{}")
+		if value == "accept" && len(p.Permissions) != 0 {
+			perms = p.Permissions
 		}
+		result = map[string]any{"permissions": perms, "scope": "turn"}
+	case "userInput":
+		result = map[string]any{"answers": questionAnswers(ap.Questions, value == "submit")}
+	case "elicitation":
+		reply := map[string]any{"action": value}
+		if value == "accept" {
+			content, err := ap.Form.content()
+			if err != nil {
+				ap.Form.Error = err.Error()
+				return
+			}
+			reply["content"] = content
+		}
+		result = reply
 	}
+	ap.Busy = true
 	go func() {
-		var err error
-		switch ap.Kind {
-		case "command", "fileChange":
-			err = a.cli.Respond(ap.ReqID, map[string]any{"decision": value})
-		case "permissions":
-			var p struct {
-				Permissions json.RawMessage `json:"permissions"`
-			}
-			_ = json.Unmarshal(ap.Raw, &p)
-			if value == "accept" {
-				err = a.cli.Respond(ap.ReqID, map[string]any{
-					"permissions": p.Permissions,
-					"scope":       "turn",
-				})
+		err := cli.Respond(ap.ReqID, result)
+		a.update(func() {
+			if err == nil {
+				a.removeApproval(ap.ReqID)
 			} else {
-				err = a.cli.Respond(ap.ReqID, map[string]any{"permissions": nil, "scope": "turn"})
+				ap.Busy = false
+				a.setNotice("提交失败：" + err.Error())
 			}
-		case "userInput":
-			err = a.cli.Respond(ap.ReqID, map[string]any{
-				"answers": map[string]any{
-					question: map[string]any{"answers": []string{value}},
-				},
-			})
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "respond:", err)
-			a.update(func() { a.setNotice("回应审批失败：" + err.Error()) })
-		}
+		})
 	}()
 }
 
@@ -1569,16 +1550,6 @@ func (a *App) greetingName() string {
 		return strings.ToUpper(name)
 	}
 	return strings.ToUpper(name[:1]) + name[1:]
-}
-
-func (a *App) projectName() string {
-	if a.current != nil && a.current.Info.CWD != "" {
-		return filepath.Base(a.current.Info.CWD)
-	}
-	if a.cwd != "" {
-		return filepath.Base(a.cwd)
-	}
-	return "No folder"
 }
 
 func (a *App) branch() string {

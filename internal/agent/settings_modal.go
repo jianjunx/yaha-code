@@ -380,7 +380,16 @@ func (a *App) agentSettings(c *ui.Context) {
 					label = mo.Model
 				}
 				model := mo.Model
-				settingsRadio(c, label, mo.Description, a.model == model, func() {
+				b := ui.ButtonBase(c).Height(34).FillWidth().PaddingX(9).Gap(9).
+					Radius(design.RadiusControl).Cursor(ui.CursorPointer)
+				hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+				b.Children(func() {
+					ui.Text(c, label).FontSize(12.5).TextColor(design.Ink).SingleLine().Grow(1)
+					if a.model == model {
+						ui.Icon(c, kit.Check).FontSize(14).TextColor(design.Accent)
+					}
+				})
+				b.Label(label).AccessSelected(a.model == model).OnClick(func() {
 					a.model = model
 					a.saveState()
 				})
@@ -388,10 +397,8 @@ func (a *App) agentSettings(c *ui.Context) {
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
 			ui.Text(c, "推理强度").FontSize(12).TextColor(design.Ink2)
-			kit.Segmented(c, effortLabels(), effortIndex(a.effort), func(i int) {
-				a.effort = effortOptions[i].value
-				a.saveState()
-			})
+			a.effortSlider(c)
+			ui.Text(c, effortLabel(a.effort)).FontSize(11.5).TextColor(design.Ink2)
 		})
 	})
 	settingsCard(c, kit.Corner, "权限", nil, func() {
@@ -419,21 +426,13 @@ func (a *App) agentSettings(c *ui.Context) {
 	})
 }
 
-func effortLabels() []string {
-	out := make([]string, len(effortOptions))
-	for i, e := range effortOptions {
-		out[i] = e.label
-	}
-	return out
-}
-
 func effortIndex(v string) int {
 	for i, e := range effortOptions {
 		if e.value == v {
 			return i
 		}
 	}
-	return 0
+	return 1
 }
 
 // workspaceSettings is the folder this window works in.

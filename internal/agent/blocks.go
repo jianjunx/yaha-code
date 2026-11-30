@@ -332,16 +332,9 @@ func (a *App) diffBody(c *ui.Context, diff string) {
 	})
 }
 
-// planRow is the Task Rows component: a card of checklist rows, each with a
-// state dot, the step, and a tinted state tag.
-func (a *App) planRow(c *ui.Context, s *Session, it *codex.Item) {
-	steps := it.Plan
-	if len(steps) == 0 {
-		steps = s.Plan
-	}
-	if len(steps) == 0 {
-		return
-	}
+// taskList shows the current turn's checklist above the composer.
+func (a *App) taskList(c *ui.Context, s *Session) {
+	steps := s.Plan
 	done := 0
 	for _, st := range steps {
 		if strings.EqualFold(st.Status, "completed") {
@@ -357,35 +350,50 @@ func (a *App) planRow(c *ui.Context, s *Session, it *codex.Item) {
 		Exit:      &ui.Motion{},
 	})
 	card.Children(func() {
-		ui.Row(c).Height(34).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		header := ui.ButtonBase(c).FillWidth().Height(34).Padding(0, 12).Gap(8).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		hoverSurface(header, ui.Transparent, design.Hover, design.Hover2)
+		header.Label("待办任务").AccessSelected(s.planOpen).OnClick(func() { s.planOpen = !s.planOpen })
+		header.Children(func() {
 			ui.Icon(c, kit.Layers).FontSize(12).TextColor(design.Ink3)
-			ui.Text(c, "计划").FontSize(12).FontWeight(600).TextColor(design.Ink).Grow(1)
+			ui.Text(c, "待办任务").FontSize(12).FontWeight(600).TextColor(design.Ink).Grow(1)
 			ui.Textf(c, "%d/%d", done, len(steps)).Font(design.Mono).FontSize(10).
 				TextColor(design.Ink3)
-		})
-		for _, st := range steps {
-			status := strings.ToLower(st.Status)
-			tag, kind := "待办", ""
-			switch status {
-			case "completed":
-				tag, kind = "完成", "green"
-			case "inprogress":
-				tag, kind = "进行中", "blue"
+			chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
+			if s.planOpen {
+				chevron.Rotate(90)
 			}
-			kit.Hairline(c)
-			ui.Row(c).Height(32).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-				switch status {
-				case "completed":
-					ui.Icon(c, kit.Check).FontSize(12).TextColor(design.Green)
-				case "inprogress":
-					kit.StatusDot(c, design.Accent, true)
-				default:
-					ui.Box(c).Size(7, 7).Radius(999).Border(1, design.LineStrong)
-				}
-				ui.Text(c, st.Step).FontSize(12.2).TextColor(design.Ink).Grow(1).SingleLine().Ellipsis("…")
-				kit.StatusTag(c, tag, kind)
-			})
+		})
+		if !s.planOpen {
+			return
 		}
+		ui.Scroll(c).MaxHeight(150).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				for _, st := range steps {
+					status := strings.ToLower(st.Status)
+					tag, kind := "待办", ""
+					switch status {
+					case "completed":
+						tag, kind = "完成", "green"
+					case "inprogress":
+						tag, kind = "进行中", "blue"
+					}
+					kit.Hairline(c)
+					ui.Row(c).Height(32).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+						switch status {
+						case "completed":
+							ui.Icon(c, kit.Check).FontSize(12).TextColor(design.Green)
+						case "inprogress":
+							kit.StatusDot(c, design.Accent, true)
+						default:
+							ui.Box(c).Size(7, 7).Radius(999).Border(1, design.LineStrong)
+						}
+						ui.Text(c, st.Step).FontSize(12.2).TextColor(design.Ink).Grow(1).SingleLine().Ellipsis("…")
+						kit.StatusTag(c, tag, kind)
+					})
+				}
+			})
+		})
 	})
 }
 
@@ -404,10 +412,35 @@ func (a *App) toolRow(c *ui.Context, s *Session, it *codex.Item) {
 		label = "查看图片"
 	case codex.KindCompaction:
 		ic = kit.Archive
+	case codex.KindHookPrompt:
+		ic, label = kit.Wrench, "钩子提示"
 	}
-	compactChip(c, ic, label, "", func() {
-		if it.Status != "" {
-			kit.StatusTag(c, it.Status, "")
+	detail := strings.TrimSpace(strings.Join([]string{it.Args, it.Result}, "\n\n"))
+	if it.Kind == codex.KindHookPrompt {
+		detail = it.Text
+	}
+	open := s.output[it.ID]
+	ui.Column(c).Gap(5).FillWidth().Children(func() {
+		chip := compactChip(c, ic, label, "", func() {
+			if it.Status != "" {
+				a.statusBadge(c, it)
+			}
+			if detail != "" {
+				chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
+				if open {
+					chevron.Rotate(90)
+				}
+			}
+		})
+		if detail == "" {
+			return
+		}
+		kit.Pressable(chip, label, func() { s.output[it.ID] = !open })
+		if open {
+			ui.Scroll(c).MaxHeight(180).Padding(8).Background(design.Inset).
+				Radius(design.RadiusControl).Children(func() {
+				ui.Text(c, detail).Font(design.Mono).FontSize(11.2).TextColor(design.Ink2).Selectable()
+			})
 		}
 	})
 }

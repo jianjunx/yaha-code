@@ -59,6 +59,18 @@ func fakeServer() {
 			}})
 			notify("thread/started", map[string]any{"thread": map[string]any{"id": "thr_1"}})
 		case "turn/start":
+			var turn struct {
+				ApprovalPolicy, ApprovalsReviewer string
+				SandboxPolicy                     struct{ Type string }
+				Input                             []struct{ Type, Path string }
+			}
+			if err := json.Unmarshal(msg.Params, &turn); err != nil ||
+				turn.ApprovalPolicy != "on-request" || turn.ApprovalsReviewer != "auto_review" ||
+				turn.SandboxPolicy.Type != "workspaceWrite" || len(turn.Input) != 2 ||
+				turn.Input[1].Type != "localImage" || turn.Input[1].Path != "/tmp/paste.png" {
+				send(map[string]any{"id": *msg.ID, "error": map[string]any{"code": -32602, "message": "invalid turn configuration"}})
+				continue
+			}
 			send(map[string]any{"id": *msg.ID, "result": map[string]any{
 				"turn": map[string]any{"id": "turn_1", "status": "inProgress"},
 			}})
@@ -157,7 +169,9 @@ func TestClientLifecycle(t *testing.T) {
 		approvals <- req
 	}
 
-	turnID, err := c.StartTurn(ctx, thread.ID, "hello", TurnOptions{})
+	turnID, err := c.StartTurn(ctx, thread.ID, "hello", TurnOptions{
+		Approval: "on-request", Reviewer: "auto_review", Sandbox: "workspace-write", Images: []string{"/tmp/paste.png"},
+	})
 	if err != nil {
 		t.Fatalf("start turn: %v", err)
 	}

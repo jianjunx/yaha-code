@@ -99,8 +99,6 @@ type Item struct {
 
 	Changes []Change
 
-	Plan []TurnPlanStep
-
 	Tool   string
 	Server string
 	Args   string
@@ -210,6 +208,16 @@ func ParseItem(raw json.RawMessage) *Item {
 		it.Text = v.Path
 	case KindCompaction:
 		it.Text = "压缩了上下文"
+	case KindHookPrompt:
+		var v struct {
+			Fragments []struct{ Text string }
+		}
+		_ = json.Unmarshal(raw, &v)
+		var fragments []string
+		for _, fragment := range v.Fragments {
+			fragments = append(fragments, fragment.Text)
+		}
+		it.Text = strings.Join(fragments, "\n\n")
 	case KindEnteredReview:
 		it.Text = "开始审查"
 	case KindExitedReview:

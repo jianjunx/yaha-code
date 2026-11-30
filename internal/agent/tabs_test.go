@@ -299,3 +299,26 @@ func TestPanelGivesWayToTheRail(t *testing.T) {
 		t.Fatalf("cramped page: panel %v, want %v", got, panelMin)
 	}
 }
+
+func TestSidebarSelectionSurvivesFileTab(t *testing.T) {
+	a := New()
+	s := a.ensureSession(codex.SessionInfo{ID: "thread", Name: "Conversation"})
+	a.tabs = []Tab{{Kind: TabThread, S: s}, {Kind: TabFile, Path: "file.go"}}
+	renderRow := func() *image.RGBA {
+		return ui.Render(func(c *ui.Context) {
+			a.sessionRow(c, s.Info.ID, 12)
+		}, 240, 32, 1)
+	}
+
+	a.activateTab(0)
+	selected := renderRow()
+	a.activateTab(1)
+	if !bytes.Equal(selected.Pix, renderRow().Pix) {
+		t.Fatal("switching to a file changed the sidebar selection")
+	}
+
+	a.closeOtherTabsNow()
+	if bytes.Equal(selected.Pix, renderRow().Pix) {
+		t.Fatal("closing the conversation tab kept the sidebar selection")
+	}
+}

@@ -18,18 +18,28 @@ import (
 // composer, and the approval card when the agent is waiting on you.
 func (a *App) chat(c *ui.Context) {
 	s := a.current
-	if s == nil || s.Info.ID == "" && len(s.Items) == 0 {
+	if s == nil || s.Info.ID == "" && len(s.Items) == 0 && !s.Loading && s.Err == "" {
 		a.home(c)
 		return
 	}
 	ui.Column(c).Fill().Background(design.Page).Children(func() {
-		ui.Column(c).Width(a.contentWidth(c)).Grow(1).AlignSelf(ui.Center).Children(func() {
-			s.list.Key = func(i int) any { return s.Items[i].ID }
+		ui.Column(c).Width(a.contentWidth(c)).PaddingX(16).Grow(1).AlignSelf(ui.Center).Children(func() {
+			groups := chatGroups(s.Items)
+			s.list.Key = func(i int) any { return groups[i][0].ID }
 			s.list.FollowEnd = true
 			s.list.FollowAnimation = &ui.Smooth
-			ui.List(c, &s.list, len(s.Items), func(i int) {
-				a.chatRow(c, s, s.Items[i])
-			}).Height(0).Grow(1).Padding(22, 0, 20, 0).Gap(16).Justify(ui.Start).Children(func() {
+			bottom := float32(20)
+			if len(s.Plan) > 0 {
+				bottom += 40
+			}
+			ui.List(c, &s.list, len(groups), func(i int) {
+				items := groups[i]
+				if activityItem(items[0].Kind) {
+					a.activityGroup(c, s, items)
+				} else {
+					a.chatRow(c, s, items[0])
+				}
+			}).Height(0).Grow(1).Padding(22, 0, bottom, 0).Gap(16).Justify(ui.Start).Children(func() {
 				if len(s.Items) == 0 && s.Loading {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).FillWidth().Padding(0, 0, 40, 0).Children(func() {
 						ui.Spinner(c).FontSize(13).TextColor(design.Faint)
@@ -50,11 +60,66 @@ func (a *App) chat(c *ui.Context) {
 // the pane allows.
 func (a *App) contentWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	w -= a.sideW + a.sideWidth(c)
+	w -= a.sideWidth(c)
+	if !a.collapsed {
+		w -= a.sideW
+	}
 	if w > 796 {
 		return 796
 	}
 	return maxf(w, 0)
+}
+
+func activityItem(kind codex.ItemKind) bool {
+	switch kind {
+	case codex.KindReasoning, codex.KindCommand, codex.KindFileChange, codex.KindMCPTool,
+		codex.KindWebSearch, codex.KindImageView, codex.KindCompaction,
+		codex.KindDynamicTool, codex.KindCollabTool, codex.KindHookPrompt:
+		return true
+	}
+	return false
+}
+
+func chatGroups(items []*codex.Item) [][]*codex.Item {
+	var groups [][]*codex.Item
+	for i := 0; i < len(items); {
+		end := i + 1
+		if activityItem(items[i].Kind) {
+			for end < len(items) && activityItem(items[end].Kind) {
+				end++
+			}
+		}
+		groups = append(groups, items[i:end])
+		i = end
+	}
+	return groups
+}
+
+func (a *App) activityGroup(c *ui.Context, s *Session, items []*codex.Item) {
+	key := "activity:" + items[0].ID
+	open := s.thinking[key]
+	ui.Column(c).Gap(5).FillWidth().Children(func() {
+		head := ui.ButtonBase(c).Height(30).PaddingX(8).Gap(7).
+			Radius(design.RadiusControl).Cursor(ui.CursorPointer)
+		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+		label := fmt.Sprintf("思考与工具 · %d 项", len(items))
+		head.Label(label).AccessSelected(open).OnClick(func() { s.thinking[key] = !open })
+		head.Children(func() {
+			ui.Icon(c, kit.Sparkle).FontSize(12).TextColor(design.Accent)
+			ui.Text(c, label).FontSize(12).TextColor(design.Muted).Grow(1)
+			chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
+			if open {
+				chevron.Rotate(90)
+			}
+		})
+		if open {
+			for _, item := range items {
+				ui.Column(c).Key(item.ID).PaddingX(8).Children(func() {
+					a.chatRow(c, s, item)
+				})
+			}
+		}
+	})
 }
 
 func (a *App) chatRow(c *ui.Context, s *Session, it *codex.Item) {
@@ -71,9 +136,9 @@ func (a *App) chatRow(c *ui.Context, s *Session, it *codex.Item) {
 		case codex.KindFileChange:
 			a.changeRow(c, s, it)
 		case codex.KindPlan:
-			a.planRow(c, s, it)
+			a.agentRow(c, s, it)
 		case codex.KindMCPTool, codex.KindWebSearch, codex.KindImageView,
-			codex.KindCompaction, codex.KindDynamicTool, codex.KindCollabTool:
+			codex.KindCompaction, codex.KindDynamicTool, codex.KindCollabTool, codex.KindHookPrompt:
 			a.toolRow(c, s, it)
 		}
 	})
@@ -100,15 +165,22 @@ func (a *App) turnFooter(c *ui.Context, s *Session) {
 
 // dockComposer pins the composer to the bottom of a conversation.
 func (a *App) dockComposer(c *ui.Context, s *Session) {
-	ui.Column(c).FillWidth().Children(func() {
-		if a.approval != nil {
-			ui.Column(c).FillWidth().Padding(8, 0, 0, 0).Children(func() {
-				a.approvalCard(c)
-			})
+	ui.Column(c).FillWidth().Padding(10, 0, 16, 0).Children(func() {
+		a.composer(c)
+		ap := a.approvalFor(s.Info.ID)
+		if ap == nil && len(s.Plan) == 0 {
+			return
 		}
-		ui.Column(c).FillWidth().Padding(10, 0, 16, 0).Children(func() {
-			a.composer(c)
-		})
+		ui.Column(c).Absolute().BottomPercent(100).Margin(0, 0, -2, 0).
+			Width(420).MaxWidthPercent(100).AlignSelf(ui.Center).Gap(6).ZIndex(1).
+			Children(func() {
+				if len(s.Plan) != 0 {
+					a.taskList(c, s)
+				}
+				if ap != nil {
+					a.approvalCard(c, ap)
+				}
+			})
 	})
 }
 
