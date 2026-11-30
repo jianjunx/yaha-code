@@ -157,8 +157,8 @@ func (a *App) gitChangeMenu(m *ui.Menu) {
 	if unstageAll.Chosen() {
 		a.stagePaths(a.stagedPaths(), false)
 	}
-	if m.Item("全部丢弃…").Danger().Disabled(!st.Dirty()).Chosen() {
-		a.discardPaths(a.dirtyPaths())
+	if m.Item("全部丢弃…").Danger().Disabled(len(st.Staged)+len(st.Changed) == 0).Chosen() {
+		a.discardPaths(a.discardablePaths())
 	}
 }
 
@@ -181,8 +181,16 @@ func (a *App) unstagedPaths() []string {
 	return out
 }
 
-func (a *App) dirtyPaths() []string {
-	return append(a.stagedPaths(), a.unstagedPaths()...)
+// discardablePaths is what 全部丢弃 acts on: the staged and the changed
+// files. An untracked file has no earlier version to go back to — discarding
+// it would mean deleting it — so it stays out, as it does from the row menu.
+func (a *App) discardablePaths() []string {
+	out := make([]string, 0, len(a.git.Staged)+len(a.git.Changed))
+	out = append(out, a.stagedPaths()...)
+	for _, ch := range a.git.Changed {
+		out = append(out, ch.Path)
+	}
+	return out
 }
 
 // gitRemote runs a pull, push, sync, or fetch away from the UI thread and

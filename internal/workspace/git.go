@@ -323,24 +323,48 @@ func untrackedDiff(root, path string) (string, error) {
 
 // Stage adds a file to the index, or takes it back out.
 func Stage(ctx context.Context, st Status, path string, stage bool) error {
-	var err error
+	return stagePaths(ctx, st, []string{path}, stage)
+}
+
+// stagePaths is one `git` for whatever paths fit on its command line: `git
+// add` takes many pathspecs, so a group of files costs one process, not one
+// each.
+func stagePaths(ctx context.Context, st Status, paths []string, stage bool) error {
+	if len(paths) == 0 {
+		return nil
+	}
 	if stage {
-		_, err = gitOutput(ctx, st.Root, "add", "--", path)
+		_, err := gitOutput(ctx, st.Root, append([]string{"add", "--"}, paths...)...)
 		return err
 	}
-	if _, err = gitOutput(ctx, st.Root, "restore", "--staged", "--", path); err != nil {
-		_, err = gitOutput(ctx, st.Root, "reset", "-q", "HEAD", "--", path)
+	// restore is the modern spelling; reset -q is the one every Git since
+	// forever has, for the case where the paths are not in the index.
+	if _, err := gitOutput(ctx, st.Root, append([]string{"restore", "--staged", "--"}, paths...)...); err == nil {
+		return nil
 	}
+	_, err := gitOutput(ctx, st.Root, append([]string{"reset", "-q", "HEAD", "--"}, paths...)...)
 	return err
 }
 
 // Discard throws away a file's uncommitted changes, staged or not.
 func Discard(ctx context.Context, st Status, path string) error {
-	if _, err := gitOutput(ctx, st.Root, "restore", "--staged", "--", path); err != nil {
-		_, _ = gitOutput(ctx, st.Root, "reset", "-q", "HEAD", "--", path)
+	return discardPaths(ctx, st, []string{path})
+}
+
+// discardPaths empties the index of these paths and then restores them from
+// it: two commands for the batch instead of two per file.
+func discardPaths(ctx context.Context, st Status, paths []string) error {
+	if len(paths) == 0 {
+		return nil
 	}
-	if _, err := gitOutput(ctx, st.Root, "restore", "--worktree", "--", path); err != nil {
-		if _, err2 := gitOutput(ctx, st.Root, "checkout", "--", path); err2 != nil {
+	// The index first: a staged change is the one HEAD still disagrees
+	// with, and restoring the worktree before it would resurrect the file
+	// only to overwrite it again.
+	if _, err := gitOutput(ctx, st.Root, append([]string{"restore", "--staged", "--"}, paths...)...); err != nil {
+		_, _ = gitOutput(ctx, st.Root, append([]string{"reset", "-q", "HEAD", "--"}, paths...)...)
+	}
+	if _, err := gitOutput(ctx, st.Root, append([]string{"restore", "--worktree", "--"}, paths...)...); err != nil {
+		if _, err2 := gitOutput(ctx, st.Root, append([]string{"checkout", "--"}, paths...)...); err2 != nil {
 			return err2
 		}
 	}
@@ -555,12 +579,69 @@ func StageAll(ctx context.Context, st Status) error {
 	return err
 }
 
-// StageMany adds or removes several paths in one pass.
+// StageMany adds or removes several paths. They go in batches, as many
+// pathspecs as one command line holds, rather than one `git` per file: a
+// group of three hundred took twenty-six seconds to unstage that way, and
+// did not finish inside the panel's timeout at all. A batch Git refuses
+// falls back to one call per path, so an odd pathspec names itself in the
+// error instead of failing the whole run.
 func StageMany(ctx context.Context, st Status, paths []string, stage bool) error {
-	for _, p := range paths {
-		if err := Stage(ctx, st, p, stage); err != nil {
-			return err
+	return eachBatch(ctx, paths, func(ctx context.Context, batch []string) error {
+		return stagePaths(ctx, st, batch, stage)
+	})
+}
+
+// DiscardMany throws away the changes of several files, two commands per
+// batch — index, then worktree — for the same reason StageMany batches.
+func DiscardMany(ctx context.Context, st Status, paths []string) error {
+	return eachBatch(ctx, paths, func(ctx context.Context, batch []string) error {
+		return discardPaths(ctx, st, batch)
+	})
+}
+
+// eachBatch runs op over the paths in command-line-sized batches, and — when
+// a batch fails as a whole — once more per path, so one bad name costs that
+// name alone. The first error is returned; the rest of the work is done.
+func eachBatch(ctx context.Context, paths []string, op func(context.Context, []string) error) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	var first error
+	for _, batch := range batches(paths) {
+		if err := op(ctx, batch); err == nil {
+			continue
+		}
+		for _, p := range batch {
+			if err := op(ctx, []string{p}); err != nil && first == nil {
+				first = err
+			}
 		}
 	}
-	return nil
+	return first
+}
+
+// batchBudget is how many bytes of paths one `git` command may carry. A
+// Windows command line stops at 32767 characters and a path can be a few
+// hundred bytes, so the budget is counted in bytes and stays well under it.
+const batchBudget = 24 << 10
+
+// batches splits paths into commands that fit the budget, never splitting a
+// path and never returning an empty batch.
+func batches(paths []string) [][]string {
+	var out [][]string
+	var cur []string
+	size := 0
+	for _, p := range paths {
+		n := len(p) + 3 // a quote either side and the separating space
+		if len(cur) > 0 && size+n > batchBudget {
+			out = append(out, cur)
+			cur, size = nil, 0
+		}
+		cur = append(cur, p)
+		size += n
+	}
+	if len(cur) > 0 {
+		out = append(out, cur)
+	}
+	return out
 }

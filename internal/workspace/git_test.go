@@ -2,7 +2,11 @@ package workspace
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -74,6 +78,159 @@ func TestBranchOpsMoveTheHead(t *testing.T) {
 	// error, which is what the menu's merge leans on.
 	if _, err := Merge(ctx, dir, "feat/two"); err != nil {
 		t.Fatalf("Merge: %v", err)
+	}
+}
+
+// writeFiles lays n tracked-to-be files under src/ and returns their paths.
+func writeFiles(t *testing.T, dir string, n int) []string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		p := filepath.Join("src", fmt.Sprintf("f%03d.go", i))
+		if err := os.WriteFile(filepath.Join(dir, p), []byte("package a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// gitRun runs one git command in dir, failing the test on its error.
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// commitAll records whatever is in the tree.
+func commitAll(t *testing.T, dir, message string) {
+	t.Helper()
+	gitRun(t, dir, "add", "-A")
+	gitRun(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", message)
+}
+
+// TestStageManyMovesTheBatch: a group of files goes in and comes back out
+// with one command per batch, and every path lands on the side asked for.
+func TestStageManyMovesTheBatch(t *testing.T) {
+	dir := gitRepo(t)
+	ctx := context.Background()
+	paths := writeFiles(t, dir, 40)
+	commitAll(t, dir, "base")
+	for _, p := range paths {
+		if err := os.WriteFile(filepath.Join(dir, p), []byte("package a\n\nvar _ = 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	st := ReadStatus(ctx, dir)
+	if len(st.Changed) != len(paths) {
+		t.Fatalf("the tree shows %d changed files, want %d", len(st.Changed), len(paths))
+	}
+	if err := StageMany(ctx, st, paths, true); err != nil {
+		t.Fatalf("StageMany(stage): %v", err)
+	}
+	if st := ReadStatus(ctx, dir); len(st.Staged) != len(paths) || len(st.Changed) != 0 {
+		t.Fatalf("after staging: %d staged, %d changed", len(st.Staged), len(st.Changed))
+	}
+	if err := StageMany(ctx, st, paths, false); err != nil {
+		t.Fatalf("StageMany(unstage): %v", err)
+	}
+	if st := ReadStatus(ctx, dir); len(st.Staged) != 0 || len(st.Changed) != len(paths) {
+		t.Fatalf("after unstaging: %d staged, %d changed", len(st.Staged), len(st.Changed))
+	}
+}
+
+// TestStageManyNamesThePathItCannotStage: a path Git refuses costs that path
+// alone — the rest of the batch still lands, and the error says which one.
+func TestStageManyNamesThePathItCannotStage(t *testing.T) {
+	dir := gitRepo(t)
+	ctx := context.Background()
+	paths := writeFiles(t, dir, 3)
+	commitAll(t, dir, "base")
+	for _, p := range paths {
+		if err := os.WriteFile(filepath.Join(dir, p), []byte("package a\n\nvar _ = 2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	st := ReadStatus(ctx, dir)
+	err := StageMany(ctx, st, append(append([]string{}, paths...), "src/never-written.go"), true)
+	if err == nil {
+		t.Fatal("staging a path that is not there reported success")
+	}
+	if !strings.Contains(err.Error(), "never-written.go") {
+		t.Fatalf("the error does not name the path: %v", err)
+	}
+	if st := ReadStatus(ctx, dir); len(st.Staged) != len(paths) {
+		t.Fatalf("the good paths were left behind: %d of %d staged", len(st.Staged), len(paths))
+	}
+}
+
+// TestDiscardManyRevertsTheBatch: the batch gets back the file HEAD has,
+// whether or not the change was staged first.
+func TestDiscardManyRevertsTheBatch(t *testing.T) {
+	dir := gitRepo(t)
+	ctx := context.Background()
+	paths := writeFiles(t, dir, 6)
+	commitAll(t, dir, "base")
+	for _, p := range paths {
+		if err := os.WriteFile(filepath.Join(dir, p), []byte("package a\n\nvar _ = 3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := ReadStatus(ctx, dir)
+	if err := StageMany(ctx, st, paths[:3], true); err != nil {
+		t.Fatalf("StageMany: %v", err)
+	}
+
+	st = ReadStatus(ctx, dir)
+	if err := DiscardMany(ctx, st, paths); err != nil {
+		t.Fatalf("DiscardMany: %v", err)
+	}
+	if st := ReadStatus(ctx, dir); st.Dirty() {
+		t.Fatalf("the tree is still dirty: %d staged, %d changed", len(st.Staged), len(st.Changed))
+	}
+	body, err := os.ReadFile(filepath.Join(dir, paths[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "package a\n" {
+		t.Fatalf("the file came back as %q", body)
+	}
+}
+
+// TestBatchesFitTheCommandLine: splitting never loses a path, never makes an
+// empty batch, and never crosses the byte budget one command may carry.
+func TestBatchesFitTheCommandLine(t *testing.T) {
+	var paths []string
+	for i := 0; i < 300; i++ {
+		paths = append(paths, strings.Repeat("a", 300)+strconv.Itoa(i))
+	}
+	batches := batches(paths)
+	if len(batches) < 2 {
+		t.Fatalf("%d bytes of paths went into %d batch", 300*303, len(batches))
+	}
+	total := 0
+	for _, batch := range batches {
+		if len(batch) == 0 {
+			t.Fatal("an empty batch")
+		}
+		size := 0
+		for _, p := range batch {
+			size += len(p) + 3
+		}
+		if size > batchBudget {
+			t.Fatalf("a batch carries %d bytes, over the %d budget", size, batchBudget)
+		}
+		total += len(batch)
+	}
+	if total != len(paths) {
+		t.Fatalf("the batches hold %d paths, want %d", total, len(paths))
 	}
 }
 

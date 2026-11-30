@@ -560,15 +560,10 @@ func (a *App) discardPaths(paths []string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
-			failed := 0
-			for _, p := range paths {
-				if err := workspace.Discard(ctx, st, p); err != nil {
-					failed++
-				}
-			}
+			err := workspace.DiscardMany(ctx, st, paths)
 			a.update(func() {
-				if failed > 0 {
-					a.setNotice(fmt.Sprintf("有 %d 个文件没能丢弃", failed))
+				if err != nil {
+					a.setNotice("丢弃失败：" + shortErr(err.Error()))
 				} else {
 					a.setNotice("已丢弃改动")
 				}
