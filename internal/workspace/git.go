@@ -87,7 +87,6 @@ func ReadStatus(ctx context.Context, dir string) Status {
 		st.Err = err.Error()
 		return st
 	}
-	stagedLines, changedLines := map[string]bool{}, map[string]bool{}
 	tokens := strings.Split(out, "\x00")
 	for i := 0; i < len(tokens); i++ {
 		tok := tokens[i]
@@ -118,25 +117,20 @@ func ReadStatus(ctx context.Context, dir string) Status {
 		case xy[0] == 'U' || xy[1] == 'U' || xy == "AA" || xy == "DD":
 			ch.Conflict = true
 			st.Changed = append(st.Changed, ch)
-			changedLines[path] = true
 			continue
 		}
 		if xy[0] != ' ' {
 			ch.Staged = true
 			st.Staged = append(st.Staged, ch)
-			stagedLines[path] = true
 		}
 		if xy[1] != ' ' {
 			c := ch
 			c.Staged = false
 			st.Changed = append(st.Changed, c)
-			changedLines[path] = true
 		}
 	}
 	applyCounts(st.Staged, numstat(ctx, st.Root, true))
 	applyCounts(st.Changed, numstat(ctx, st.Root, false))
-	_ = stagedLines
-	_ = changedLines
 	return st
 }
 

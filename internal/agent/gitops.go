@@ -400,8 +400,6 @@ func gitBranchNameOK(name string) bool {
 	return !strings.ContainsAny(name, " \t~^:?*[\\")
 }
 
-// gitQuickConfirm runs the card's verb on what it has: the name typed, or
-// the branch under the highlight.
 // gitQuickSelected is the row the keyboard would act on: the highlighted
 // item, or the first one once a filter has narrowed the list under it.
 func (a *App) gitQuickSelected(q *gitQuick) (gitQuickItem, bool) {
@@ -416,6 +414,8 @@ func (a *App) gitQuickSelected(q *gitQuick) (gitQuickItem, bool) {
 	return items[sel], true
 }
 
+// gitQuickConfirm runs the card's verb on what it has: the name typed, or
+// the branch under the highlight.
 func (a *App) gitQuickConfirm() {
 	q := a.gitQuick
 	if q == nil {
