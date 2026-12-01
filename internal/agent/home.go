@@ -97,10 +97,21 @@ func composerContextBar(c *ui.Context) ui.Element {
 
 // composer gives its floating outline an opaque fill so it masks only its own bounds.
 func (a *App) composer(c *ui.Context) {
+	if a.win != nil {
+		if a.mentionIndex.root != a.workdir() || a.mentionIndex.loaded.IsZero() {
+			a.ensureMentionIndex()
+		}
+		thread := ""
+		if a.current != nil {
+			thread = a.current.Info.ID
+		}
+		if a.conn == ConnReady && a.cli != nil && (a.dollars.root != a.workdir() || a.dollars.thread != thread || (a.dollars.loaded.IsZero() && !a.dollars.failed)) {
+			a.ensureDollarCatalog()
+		}
+	}
 	outer := ui.Column(c).Radius(design.RadiusCard).
 		Border(1, design.LineStrong).Background(design.Surface).Clip()
 	outer.Children(func() {
-		a.hookReviewCard(c)
 		if len(a.attachments) > 0 {
 			ui.Row(c).Gap(6).Padding(8, 12, 0, 12).Wrap().Children(func() {
 				for i, att := range a.attachments {
@@ -128,14 +139,16 @@ func (a *App) composer(c *ui.Context) {
 		}
 
 		ui.Box(c).Padding(14, 16, 4, 16).Children(func() {
-			ta := ui.TextAreaBase(c, &a.draft).Placeholder("描述你要做的事，/ 指令，@ 引用文件").
+			ta := ui.TextAreaBase(c, &a.draft).Placeholder("描述你要做的事，/ 指令，@ 引用文件，$ 引用技能").
 				Lines(3, 8).FontSize(13.5).TextColor(design.Text).
 				PlaceholderColor(design.Faint).WidthPercent(100).MinHeight(26)
 			ta.Label("描述你要做的事")
 			ta.OnChange(func() {
 				a.pickerIndex = 0
+				a.pickerReveal = true
 				a.pickerOpen = len(a.composerOptions(a.draft)) > 0
 				a.searchMention()
+				a.updateDollarPicker()
 			})
 			services := c.Services()
 			ta.OnPaste(func(text string) bool {
@@ -163,6 +176,7 @@ func (a *App) composer(c *ui.Context) {
 		ui.Row(c).Padding(4, 10, 10, 10).Gap(2).AlignItems(ui.Center).Children(func() {
 			a.attachButton(c)
 			a.permissionChip(c)
+			a.hookChip(c)
 			ui.Spacer(c).Grow(1)
 			a.modelChip(c)
 			ui.Box(c).Width(4)

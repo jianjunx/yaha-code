@@ -352,8 +352,9 @@ func (rt rawTurn) turn() Turn {
 
 // TurnOptions overrides the thread's settings for one turn.
 type TurnOptions struct {
-	Model  string
-	Effort string
+	References []UserPart
+	Model      string
+	Effort     string
 	// Approval overrides the thread's policy for this turn, so a session can
 	// go from asking to running unattended without a new thread.
 	Approval string
@@ -364,13 +365,16 @@ type TurnOptions struct {
 	Images []string
 }
 
-func turnInput(text string, images []string) []map[string]any {
+func turnInput(text string, opts TurnOptions) []map[string]any {
 	input := []map[string]any{}
 	if text != "" {
 		input = append(input, map[string]any{"type": "text", "text": text, "text_elements": []any{}})
 	}
-	for _, path := range images {
+	for _, path := range opts.Images {
 		input = append(input, map[string]any{"type": "localImage", "path": path})
+	}
+	for _, ref := range opts.References {
+		input = append(input, map[string]any{"type": ref.Type, "name": ref.Name, "path": ref.Path})
 	}
 	return input
 }
@@ -379,7 +383,7 @@ func turnInput(text string, images []string) []map[string]any {
 func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts TurnOptions) (string, error) {
 	params := map[string]any{
 		"threadId": threadID,
-		"input":    turnInput(text, opts.Images),
+		"input":    turnInput(text, opts),
 	}
 	if opts.Model != "" {
 		params["model"] = opts.Model
@@ -413,11 +417,11 @@ func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts Turn
 }
 
 // SteerTurn adds input to a turn already in flight.
-func (c *Client) SteerTurn(ctx context.Context, threadID, turnID, text string, images ...string) error {
+func (c *Client) SteerTurn(ctx context.Context, threadID, turnID, text string, opts TurnOptions) error {
 	params := map[string]any{
 		"threadId":       threadID,
 		"expectedTurnId": turnID,
-		"input":          turnInput(text, images),
+		"input":          turnInput(text, opts),
 	}
 	return c.Call(ctx, "turn/steer", params, nil)
 }

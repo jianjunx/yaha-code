@@ -292,3 +292,93 @@ func TestTurnOptionsUseSupportedModelEffort(t *testing.T) {
 		}
 	}
 }
+
+func TestExtensionSettingsScopes(t *testing.T) {
+	a := New()
+	a.cwd = t.TempDir()
+	a.hookEditor = hookEditorState{root: a.workdir(), loaded: true}
+	for scope, event := range []string{"SessionStart", "Stop"} {
+		path := filepath.Join(a.cwd, event+".json")
+		if err := writeHookDraft(path, nil, hookDraft{group: -1, event: event, command: "private command", status: "可见说明"}, false); err != nil {
+			t.Fatal(err)
+		}
+		a.hookEditor.docs[scope] = readHookDocument(path)
+	}
+	tt := ui.NewTester(a.hookSettings, 680, 550)
+	for _, label := range []string{"全局钩子", "项目钩子", "会话开始", "回复结束", "可见说明"} {
+		if !tt.HasText(label) {
+			t.Fatalf("missing %q in %v", label, tt.Texts())
+		}
+	}
+	if tt.HasText("private command") {
+		t.Fatal("raw hook command shown in the list")
+	}
+	a.extensionSettings.root = a.workdir()
+	a.extensionSettings.section = 1
+	if err := json.Unmarshal([]byte(`{"config":{"mcp_servers":{"mine":{"command":"mine"},"managed":{"url":"https://example.test"}}},"layers":[{"name":{"type":"user","file":"/config.toml","profile":"work"},"config":{"mcp_servers":{"managed":{"url":"https://example.test"}}}},{"name":{"type":"user","file":"/config.toml"},"config":{"mcp_servers":{"mine":{"command":"mine"}}}}]}`), &a.extensionSettings.config); err != nil {
+		t.Fatal(err)
+	}
+	tt = ui.NewTester(a.extensionsPage, 680, 550)
+	for _, label := range []string{"mine", "managed", "由其他配置层管理", "添加 MCP"} {
+		if !tt.HasText(label) {
+			t.Fatalf("missing %q in %v", label, tt.Texts())
+		}
+	}
+	if _, exists := a.extensionSettings.config.userMCP()["managed"]; exists {
+		t.Fatal("profile-owned MCP server became editable through the base user layer")
+	}
+}
+
+func TestHookFormPreservesExistingFieldsAndRejectsStaleSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	original := []byte(`{"version":1,"hooks":{"SessionStart":[{"meta":"keep","hooks":[{"type":"command","command":"old","async":true},{"type":"command","command":"sibling"}]}]}}`)
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	draft := hookDraft{event: "SessionStart", group: 0, index: 0, command: "new", status: "启动", timeout: "8"}
+	if err := writeHookDraft(path, original, draft, false); err != nil {
+		t.Fatal(err)
+	}
+	doc := readHookDocument(path)
+	if doc.err != nil {
+		t.Fatal(doc.err)
+	}
+	handlers := doc.handlers("SessionStart", 0)
+	if len(handlers) != 2 || hookString(handlers[0], "command") != "new" || string(handlers[0]["async"]) != "true" || hookString(handlers[1], "command") != "sibling" || hookString(doc.events["SessionStart"][0], "meta") != "keep" || string(doc.fields["version"]) != "1" {
+		t.Fatal("editing a hook changed surrounding configuration")
+	}
+	if err := writeHookDraft(path, original, draft, true); err == nil {
+		t.Fatal("stale deletion succeeded")
+	}
+	if err := writeHookDraft(path, doc.data, draft, true); err != nil {
+		t.Fatal(err)
+	}
+	doc = readHookDocument(path)
+	if rows := doc.handlers("SessionStart", 0); len(rows) != 1 || hookString(rows[0], "command") != "sibling" {
+		t.Fatal("deleting a hook removed its sibling")
+	}
+}
+
+func TestSettingsClickInsideAndOutside(t *testing.T) {
+	a, tt, _ := settingsApp(t, editorBody)
+	tt.Key(ui.Cmd, ui.KeyComma)
+	tt.Frame()
+	title, ok := tt.Find("设置")
+	if !ok {
+		t.Fatal("settings header missing")
+	}
+	tt.ClickAt(title.X+title.W/2, title.Y+title.H/2)
+	if !a.settingsOpen {
+		t.Fatal("clicking inside the settings header dismissed the modal")
+	}
+	if err := tt.Click("工作区"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.settingsOpen || a.settingsTab != 3 {
+		t.Fatal("clicking settings navigation dismissed the modal")
+	}
+	tt.ClickAt(24, 110)
+	if a.settingsOpen {
+		t.Fatal("clicking outside did not dismiss the modal")
+	}
+}

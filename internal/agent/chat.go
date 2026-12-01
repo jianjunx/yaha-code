@@ -27,17 +27,25 @@ func (a *App) chat(c *ui.Context) {
 		width := a.contentWidth(c)
 		inset := minf(28, width*.045)
 		groups := chatGroups(s)
+		if label := waitingLabel(s); label != "" && a.approvalFor(s.Info.ID) == nil {
+			groups = append(groups, chatGroup{key: "waiting:" + s.TurnID, loading: label})
+		}
 		s.list.Key = func(i int) any { return groups[i].key }
 		s.list.FollowEnd = true
 		s.list.FollowAnimation = &ui.Smooth
 		bottom := s.chatDock.Bounds(c).H + 10
+		if ap := a.approvalFor(s.Info.ID); ap != nil && ap.Minimized && !s.WriterBusy {
+			bottom += 38
+		}
 		if len(s.Plan) > 0 {
 			bottom += 40
 		}
 		ui.List(c, &s.list, len(groups), func(i int) {
 			ui.Column(c).Width(width).MaxWidthPercent(100).PaddingX(inset).AlignSelf(ui.Center).Children(func() {
 				group := groups[i]
-				if group.fold {
+				if group.loading != "" {
+					kit.LoadingState(c, group.loading, s.started)
+				} else if group.fold {
 					a.activityGroup(c, s, group)
 				} else {
 					a.chatRow(c, s, group.items[0])
@@ -46,13 +54,9 @@ func (a *App) chat(c *ui.Context) {
 		}).Height(0).Grow(1).FillWidth().Padding(30, 0, bottom, 0).Gap(9).
 			ScrollbarStyle(design.PaneScrollbar).Justify(ui.Start).Children(func() {
 			if len(s.Items) == 0 && s.Loading {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).FillWidth().Padding(0, 0, 40, 0).Children(func() {
-					ui.Spinner(c).FontSize(13).TextColor(design.Faint)
-					ui.Text(c, "正在载入任务…").FontSize(12).TextColor(design.Muted)
-				})
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).FillWidth().Padding(0, 0, 40, 0).Children(func() { kit.LoadingState(c, "正在载入任务…", time.Time{}) })
 			}
 		})
-
 		dock := ui.Column(c).Absolute().Bottom(0).LeftPercent(50).TranslatePercent(-50, 0).
 			Width(width).MaxWidthPercent(100).PaddingX(inset).ZIndex(1).Bind(&s.chatDock)
 		a.refreshChatDock(c, dock, s, width)
@@ -60,14 +64,12 @@ func (a *App) chat(c *ui.Context) {
 	})
 }
 
-// refreshChatDock asks for a second layout when the dock's intrinsic height
-// may change. The transcript uses its committed height as scroll clearance.
+// refreshChatDock updates transcript clearance when the input's height changes.
 func (a *App) refreshChatDock(c *ui.Context, dock ui.Element, s *Session, width float32) {
 	type layoutInputs struct {
-		width, zoom                  float32
-		draft, turnError, hookError  string
-		active, hookBusy, writerBusy bool
-		review                       *hookReview
+		width, zoom        float32
+		draft, turnError   string
+		active, writerBusy bool
 	}
 	type previousLayout struct {
 		inputs      layoutInputs
@@ -75,9 +77,6 @@ func (a *App) refreshChatDock(c *ui.Context, dock ui.Element, s *Session, width 
 	}
 	previous := ui.Local(dock, "chat-dock-layout", func() previousLayout { return previousLayout{} })
 	current := layoutInputs{width: width, zoom: c.Zoom(), draft: a.draft, turnError: s.Err, active: s.Active, writerBusy: s.WriterBusy}
-	if review := a.hookReview; review != nil && review.root == a.workdir() {
-		current.review, current.hookBusy, current.hookError = review, review.busy, review.err
-	}
 	if s.chatDock.Bounds(c).H == 0 || previous.inputs != current || !slices.Equal(previous.attachments, a.attachments) {
 		previous.inputs = current
 		previous.attachments = append(previous.attachments[:0], a.attachments...)
@@ -109,6 +108,63 @@ func activityItem(kind codex.ItemKind) bool {
 	return false
 }
 
+func activityDone(it *codex.Item) bool {
+	if it.Complete {
+		return true
+	}
+	switch it.Status {
+	case "completed", "failed", "declined", "interrupted", "cancelled", "canceled":
+		return true
+	}
+	return false
+}
+
+func runningActivity(s *Session, it *codex.Item) bool {
+	return s.Active && it.TurnID == s.TurnID && !activityDone(it)
+}
+
+func waitingLabel(s *Session) string {
+	if !s.Active || s.WriterBusy || s.Err != "" {
+		return ""
+	}
+	var latest *codex.Item
+	for _, it := range s.Items {
+		if it.TurnID != s.TurnID {
+			continue
+		}
+		if activityItem(it.Kind) && it.Kind != codex.KindReasoning && !activityDone(it) {
+			return ""
+		}
+		latest = it
+	}
+	if latest == nil {
+		return "正在理解你的需求…"
+	}
+	switch latest.Kind {
+	case codex.KindReasoning:
+		return "正在思考下一步…"
+	case codex.KindCommand, codex.KindMCPTool, codex.KindDynamicTool, codex.KindCollabTool:
+		return "正在分析执行结果…"
+	case codex.KindWebSearch:
+		return "正在整理搜索结果…"
+	case codex.KindFileChange:
+		return "正在检查修改结果…"
+	case codex.KindCompaction:
+		return "正在恢复上下文…"
+	case codex.KindAgentMessage:
+		if strings.TrimSpace(latest.Text) == "" {
+			return "正在组织回复…"
+		}
+		if !latest.Complete || latest.Phase == "final_answer" {
+			return ""
+		}
+		return "正在准备下一步…"
+	case codex.KindPlan:
+		return "正在规划执行步骤…"
+	}
+	return "正在思考…"
+}
+
 type finishedTurn struct {
 	status   string
 	duration time.Duration
@@ -133,6 +189,7 @@ type chatGroup struct {
 	fold     bool
 	finished bool
 	duration time.Duration
+	loading  string
 }
 
 func chatGroups(s *Session) []chatGroup {
@@ -142,7 +199,7 @@ func chatGroups(s *Session) []chatGroup {
 		case len(it.AsyncQuestions) != 0:
 			continue
 		case it.Kind == codex.KindReasoning:
-			if thinkingText(it) == "" {
+			if thinkingText(it) == "" || s.Active && it.TurnID == s.TurnID && !activityDone(it) {
 				continue
 			}
 		case it.Kind == codex.KindUserMessage || it.Kind == codex.KindAgentMessage || it.Kind == codex.KindPlan:
@@ -164,8 +221,8 @@ func chatGroups(s *Session) []chatGroup {
 				end++
 			}
 			rows = appendFinishedChatTurn(rows, visible[i:end], turn)
-		} else if activityItem(first.Kind) && (!s.Active || first.TurnID != s.TurnID) {
-			for end < len(visible) && visible[end].TurnID == first.TurnID && activityItem(visible[end].Kind) {
+		} else if activityItem(first.Kind) && (!s.Active || first.TurnID != s.TurnID || activityDone(first)) {
+			for end < len(visible) && visible[end].TurnID == first.TurnID && activityItem(visible[end].Kind) && (!s.Active || first.TurnID != s.TurnID || activityDone(visible[end])) {
 				end++
 			}
 			rows = append(rows, chatGroup{key: "activity:" + first.ID, items: visible[i:end], fold: true})
@@ -240,6 +297,7 @@ func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
 				ui.Icon(c, kit.Sparkle).FontSize(11.5).TextColor(design.Ink3)
 			}
 			ui.Text(c, label).FontSize(11.5).TextColor(design.Muted)
+
 			chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
 			if open {
 				chevron.Rotate(90)
@@ -278,7 +336,7 @@ func (a *App) chatRow(c *ui.Context, s *Session, it *codex.Item) {
 	})
 }
 
-// turnFooter shows the current turn status in the bar above the input.
+// turnFooter keeps errors and read-only actions above the input.
 func (a *App) turnFooter(c *ui.Context, s *Session) {
 	row := composerContextBar(c).MinHeight(36).Gap(8).Padding(4, 9, 8, 9)
 	row.Children(func() {
@@ -300,13 +358,7 @@ func (a *App) turnFooter(c *ui.Context, s *Session) {
 			}
 			return
 		}
-		kit.StatusDot(c, design.Accent, true)
-		ui.Text(c, "Codex 正在工作").FontSize(12).TextColor(design.Muted)
-		if !s.started.IsZero() {
-			ui.Text(c, "·").FontSize(11).TextColor(design.Faint)
-			ui.Text(c, humanDuration(time.Since(s.started))).Font(design.Mono).
-				FontSize(11).TextColor(design.Faint)
-		}
+
 	})
 }
 
@@ -315,12 +367,11 @@ func (a *App) dockComposer(c *ui.Context, s *Session) {
 	const bottomGap = 16
 	dock := ui.Column(c).FillWidth().Padding(10, 0, bottomGap, 0)
 	dock.Draw(func(p *ui.Painter, r ui.Rect) {
-		// Extend the mask behind the lower corners without covering their border.
 		height := bottomGap + design.RadiusCard
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - height, W: r.W, H: height}, design.Surface, 0)
 	})
 	dock.Children(func() {
-		if s.Active || s.Err != "" || s.WriterBusy {
+		if s.Err != "" || s.WriterBusy {
 			a.turnFooter(c, s)
 		}
 		a.composer(c)
@@ -329,15 +380,24 @@ func (a *App) dockComposer(c *ui.Context, s *Session) {
 			return
 		}
 		ui.Column(c).Absolute().BottomPercent(100).Margin(0, 0, -2, 0).
-			Left(composerBarInset).Right(composerBarInset).Gap(6).ZIndex(1).
-			Children(func() {
-				if len(s.Plan) != 0 {
-					a.taskList(c, s)
-				}
-				if ap != nil {
+			Left(composerBarInset).Right(composerBarInset).Gap(6).ZIndex(1).Children(func() {
+			if len(s.Plan) > 0 {
+				a.taskList(c, s)
+			}
+			if ap != nil {
+				if ap.Minimized {
+					ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+						button := ui.ButtonBase(c).Size(32, 32).Radius(design.RadiusControl).Cursor(ui.CursorPointer).
+							Label("展开表单").Tooltip("继续填写表单").Disabled(ap.Busy)
+						hoverSurface(button, design.OrangeTint, design.Hover, design.Hover2)
+						button.Children(func() { ui.Icon(c, kit.Chat).FontSize(14).TextColor(design.Orange) })
+						button.OnClick(func() { ap.Minimized = false })
+					})
+				} else {
 					a.approvalCard(c, ap)
 				}
-			})
+			}
+		})
 	})
 }
 

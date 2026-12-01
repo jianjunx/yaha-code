@@ -29,6 +29,8 @@ var settingsCats = []settingsCat{
 	{"智能体", kit.CPU},
 	{"工作区", kit.Folder},
 	{"关于", kit.Book},
+	{"钩子", kit.Wrench},
+	{"插件", kit.Layers},
 }
 
 // autoSaveModes are the choices of the editor's auto-save, in the order
@@ -83,7 +85,7 @@ func (a *App) openSettings(cat int) {
 		cat = 0
 	}
 	a.settingsOpen = true
-	a.settingsTab = cat
+	a.selectSettingsTab(cat)
 }
 
 // toggleSettings is ⌘, and the menu's 设置…: the sheet opens from
@@ -114,14 +116,12 @@ func (a *App) closeSettings() {
 // leaves without touching anything, so a sheet opened by mistake costs
 // nothing.
 func (a *App) settingsModal(c *ui.Context) {
-	// The card holds the keyboard while the sheet is up: the editor
-	// under it keeps its own focus otherwise, and a sheet that lets
-	// keystrokes through to the file behind it edits that file.
-	scrim := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
-		Background(scrimColor()).AlignItems(ui.Center).Justify(ui.Center)
-	scrim.OnClick(func() { a.closeSettings() })
-	scrim.Children(func() {
-		card := ui.Column(c).Width(760).Height(540).MaxHeightPercent(92).
+	overlay := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
+		AlignItems(ui.Center).Justify(ui.Center)
+	overlay.Children(func() {
+		ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
+			Background(scrimColor()).OnClick(a.closeSettings)
+		card := ui.Column(c).Width(760).Height(540).MaxHeightPercent(92).ZIndex(1).
 			Radius(design.RadiusWindow).Background(design.Surface).
 			Border(1, design.Line).Clip()
 		card = design.Shadow(card, 4)
@@ -190,7 +190,7 @@ func (a *App) settingsNav(c *ui.Context) {
 				ui.Text(c, cat.label).FontSize(12.5).FontWeight(500).TextColor(ink)
 			})
 			b.Label(cat.label)
-			b.OnClick(func() { a.settingsTab = i })
+			b.OnClick(func() { a.selectSettingsTab(i) })
 		}
 	})
 }
@@ -206,6 +206,10 @@ func (a *App) settingsPage(c *ui.Context) {
 		a.workspaceSettings(c)
 	case 4:
 		a.aboutSettings(c)
+	case 5:
+		a.hookSettings(c)
+	case 6:
+		a.extensionsPage(c)
 	default:
 		a.appearanceSettings(c)
 	}

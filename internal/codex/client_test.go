@@ -163,20 +163,6 @@ func TestClientLifecycle(t *testing.T) {
 	}
 	defer c.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if _, err := c.Initialize(ctx, ClientInfo{Name: "test"}); err != nil {
-		t.Fatalf("initialize: %v", err)
-	}
-	thread, err := c.StartThread(ctx, ThreadOptions{CWD: "/tmp/project"})
-	if err != nil {
-		t.Fatalf("start thread: %v", err)
-	}
-	if thread.ID != "thr_1" || thread.Branch != "main" {
-		t.Fatalf("unexpected thread: %+v", thread)
-	}
-
 	var gotMu sync.Mutex
 	var got []string
 	events := make(chan string, 64)
@@ -198,6 +184,20 @@ func TestClientLifecycle(t *testing.T) {
 	}
 	c.Request = func(req ServerRequest) {
 		approvals <- req
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, err := c.Initialize(ctx, ClientInfo{Name: "test"}); err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+	thread, err := c.StartThread(ctx, ThreadOptions{CWD: "/tmp/project"})
+	if err != nil {
+		t.Fatalf("start thread: %v", err)
+	}
+	if thread.ID != "thr_1" || thread.Branch != "main" {
+		t.Fatalf("unexpected thread: %+v", thread)
 	}
 
 	turnID, err := c.StartTurn(ctx, thread.ID, "hello", TurnOptions{
@@ -341,5 +341,19 @@ func TestListThreadsKeepsNewestRecordForEachID(t *testing.T) {
 	if err != nil || len(threads) != 2 || threads[0].ID != "same-id" ||
 		threads[0].Name != "Same title" || threads[1].ID != "other-id" {
 		t.Fatalf("unexpected thread list: %+v, err=%v", threads, err)
+	}
+}
+
+func TestTurnInputIncludesDollarReferences(t *testing.T) {
+	refs := []UserPart{{Type: "skill", Name: "review", Path: "/project/SKILL.md"}, {Type: "mention", Name: "sample", Path: "plugin://sample@local"}, {Type: "mention", Name: "files", Path: "app://files"}}
+	input := turnInput("$review $sample $files", TurnOptions{References: refs})
+	if len(input) != 4 {
+		t.Fatalf("unexpected turn input size %d", len(input))
+	}
+	for i, ref := range refs {
+		part := input[i+1]
+		if part["type"] != ref.Type || part["name"] != ref.Name || part["path"] != ref.Path {
+			t.Fatalf("invalid reference: %v", part)
+		}
 	}
 }

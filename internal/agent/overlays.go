@@ -73,6 +73,9 @@ func (a *App) approvalCard(c *ui.Context, ap *Approval) {
 			})
 			ui.Text(c, ap.Title).FontSize(12.8).FontWeight(600).TextColor(design.Ink).Grow(1)
 			kit.StatusTag(c, kindLabel(ap.Kind), "orange")
+			if ap.Kind == "userInput" || ap.Kind == "elicitation" {
+				kit.IconButtonSized(c, kit.Minus, 22, 11, design.Ink3, "收起表单", func() { ap.Minimized = true }).Label("收起表单")
+			}
 			kit.IconButtonSized(c, kit.X, 22, 11, design.Ink3, "关闭", closeAnswer)
 		})
 		kit.Hairline(c)

@@ -247,6 +247,9 @@ func ParseItem(raw json.RawMessage) *Item {
 		_ = json.Unmarshal(raw, &v)
 		it.Text = v.Name
 	}
+	if it.Status != "" {
+		it.Complete = it.Status != "inProgress" && it.Status != "pending"
+	}
 	return it
 }
 

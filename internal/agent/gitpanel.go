@@ -19,17 +19,22 @@ import (
 // refreshGit reads the repository's status and recent history in the
 // background. A refresh asked for while one is running is remembered and
 // run after it, so a stage that lands mid-read still shows up.
-func (a *App) refreshGit() {
+func (a *App) refreshGit() { a.readGit(true) }
+
+func (a *App) readGit(full bool) {
 	root := a.workdir()
 	if root == "" {
 		return
 	}
+	full = full || a.gitWorkdir != root
 	if a.gitBusy {
 		a.gitPending = true
+		a.gitPendingFull = a.gitPendingFull || full
 		return
 	}
 	a.gitBusy = true
 	a.gitPending = false
+	a.gitPendingFull = false
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
@@ -37,7 +42,7 @@ func (a *App) refreshGit() {
 		var log []workspace.CommitEntry
 		var branches []string
 		var remotes []string
-		if st.Repo {
+		if st.Repo && full {
 			log, _ = workspace.Log(ctx, st.Root, 15)
 			branches, _ = workspace.Branches(ctx, st.Root)
 			remotes, _ = workspace.RemoteBranches(ctx, st.Root)
@@ -52,12 +57,14 @@ func (a *App) refreshGit() {
 			}
 			a.gitWorkdir = root
 			a.git = st
-			a.gitLog = log
-			a.branches = branches
-			a.remotes = remotes
+			if full {
+				a.gitLog = log
+				a.branches = branches
+				a.remotes = remotes
+			}
 			a.markChanges()
 			if a.gitPending {
-				a.refreshGit()
+				a.readGit(a.gitPendingFull)
 			}
 		})
 	}()

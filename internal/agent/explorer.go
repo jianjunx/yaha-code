@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"my-codex/internal/design"
@@ -52,27 +53,48 @@ type fileClip struct {
 }
 
 // ensureTree loads a folder's rows once, off the UI thread.
-func (a *App) ensureTree(dir string) {
+func (a *App) ensureTree(dir string) { a.loadTreeDir(dir, false) }
+
+func sameTreeNames(a, b []workspace.Entry) bool {
+	return slices.EqualFunc(a, b, func(a, b workspace.Entry) bool { return a.Name == b.Name && a.Dir == b.Dir && a.Link == b.Link })
+}
+
+func (a *App) loadTreeDir(dir string, refresh bool) {
 	if dir == "" {
 		return
 	}
-	if _, ok := a.tree[dir]; ok {
+	if a.treeBusy[dir] {
+		if refresh {
+			a.treePending[dir] = true
+		}
 		return
 	}
-	if a.treeBusy[dir] {
+	if _, ok := a.tree[dir]; ok && !refresh {
 		return
 	}
 	a.treeBusy[dir] = true
+	epoch := a.treeEpoch
 	go func() {
 		entries, err := workspace.ReadDir(dir)
 		a.update(func() {
+			if epoch != a.treeEpoch {
+				return
+			}
 			delete(a.treeBusy, dir)
+			if !sameTreeNames(a.tree[dir], entries) {
+				a.mentionIndex.invalidate()
+			}
 			if err != nil {
 				a.treeErr[dir] = err.Error()
 				a.tree[dir] = []workspace.Entry{}
-				return
+			} else {
+				delete(a.treeErr, dir)
+				a.tree[dir] = entries
 			}
-			a.tree[dir] = entries
+			if a.treePending[dir] {
+				delete(a.treePending, dir)
+				a.loadTreeDir(dir, true)
+			}
 		})
 	}()
 }
@@ -99,6 +121,10 @@ func (a *App) ensureExpanded() {
 
 // refreshTree forgets every loaded folder and loads the root again.
 func (a *App) refreshTree(root string) {
+	a.hookReview = nil
+	a.mentionIndex.invalidate()
+	a.treeEpoch++
+	a.treePending = map[string]bool{}
 	a.tree = map[string][]workspace.Entry{}
 	a.treeErr = map[string]string{}
 	a.treeBusy = map[string]bool{}
@@ -116,9 +142,10 @@ func (a *App) refreshTree(root string) {
 
 // reloadDir forgets one folder so the next frame reads it again.
 func (a *App) reloadDir(dir string) {
-	delete(a.tree, dir)
-	delete(a.treeErr, dir)
-	a.ensureTree(dir)
+	if dir == filepath.Join(a.workdir(), ".codex") {
+		a.hookReview = nil
+	}
+	a.loadTreeDir(dir, true)
 }
 
 // toggleDir folds or unfolds a folder, loading it the first time. Which
@@ -145,12 +172,17 @@ func (a *App) collapseAll() {
 func (a *App) explorerBody(c *ui.Context) {
 	root := a.workdir()
 	a.ensureTree(root)
-	tree := ui.Column(c).Grow(1)
+	tree := ui.Column(c).Grow(1).Focusable().Bind(&a.treeFocus)
 	// The keys of the tree live here, in its own subtree: they act on the
 	// selected row while it holds the keyboard, and leave the rest of the
 	// page alone — a ⌘C in the conversation still copies text.
 	a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
-		tree.OnShortcut(mods, key, fn)
+		tree.OnShortcut(mods, key, func() {
+			fn()
+			if a.treeEdit == nil && key != ui.KeyEnter {
+				a.treeFocus.Focus(c)
+			}
+		})
 	})
 	tree.Children(func() {
 		a.explorerHead(c, root)
@@ -177,6 +209,9 @@ func (a *App) explorerBody(c *ui.Context) {
 // The shortcuts act on a picked row only. Without one they do nothing,
 // unlike the context menu, which falls back to the folder itself.
 func (a *App) treeKeys(reg func(mods ui.Modifiers, key ui.Key, fn func())) {
+	if a.treeEdit != nil {
+		return
+	}
 	sel := func() (workspace.Entry, bool) {
 		if a.selPath == "" {
 			return workspace.Entry{}, false
@@ -231,6 +266,92 @@ func (a *App) treeKeys(reg func(mods ui.Modifiers, key ui.Key, fn func())) {
 	reg(ui.Cmd|ui.Alt, ui.KeyC, abs)
 	reg(ui.Cmd|ui.Alt|ui.Shift, ui.KeyC, rel)
 	reg(0, ui.KeyF2, rename)
+	reg(0, ui.KeyEnter, rename)
+	reg(0, ui.KeyUp, func() { a.moveTreeSelection(-1) })
+	reg(0, ui.KeyDown, func() { a.moveTreeSelection(1) })
+	reg(0, ui.KeyLeft, func() { a.treeHorizontal(false) })
+	reg(0, ui.KeyRight, func() { a.treeHorizontal(true) })
+	reg(ui.Cmd, ui.KeyEnter, func() {
+		if e, ok := sel(); ok && a.treeEdit == nil {
+			if e.Dir {
+				a.toggleDir(e.Path)
+			} else {
+				a.openFileTab(e.Path, 0)
+			}
+		}
+	})
+}
+
+// visibleTreeEntries follows exactly the expanded rows rendered by treeRows.
+func (a *App) visibleTreeEntries() []workspace.Entry {
+	var rows []workspace.Entry
+	var visit func(string, int)
+	visit = func(dir string, depth int) {
+		for _, e := range a.tree[dir] {
+			if e.Hidden && !a.showHidden {
+				continue
+			}
+			rows = append(rows, e)
+			if e.Dir && a.expanded[e.Path] && depth < 10 {
+				visit(e.Path, depth+1)
+			}
+		}
+	}
+	if a.treeOpen {
+		visit(a.workdir(), 0)
+	}
+	return rows
+}
+
+func (a *App) moveTreeSelection(delta int) {
+	if a.treeEdit != nil {
+		return
+	}
+	rows := a.visibleTreeEntries()
+	if len(rows) == 0 {
+		return
+	}
+	index := 0
+	for i, e := range rows {
+		if e.Path == a.selPath {
+			index = max(0, min(i+delta, len(rows)-1))
+			break
+		}
+	}
+	a.selPath, a.treeReveal = rows[index].Path, true
+}
+
+func (a *App) treeHorizontal(right bool) {
+	if a.treeEdit != nil {
+		return
+	}
+	e, ok := a.selEntry()
+	if !ok || a.selPath == "" {
+		return
+	}
+	if right {
+		if !e.Dir {
+			return
+		}
+		if !a.expanded[e.Path] {
+			a.toggleDir(e.Path)
+			return
+		}
+		for _, child := range a.tree[e.Path] {
+			if !child.Hidden || a.showHidden {
+				a.selPath, a.treeReveal = child.Path, true
+				return
+			}
+		}
+	} else {
+		if e.Dir && a.expanded[e.Path] {
+			a.toggleDir(e.Path)
+			return
+		}
+		if parent := filepath.Dir(e.Path); parent != a.workdir() {
+			a.selPath, a.treeReveal = parent, true
+		}
+	}
 }
 
 // explorerKeysLive reports whether the explorer's file shortcuts should
@@ -406,6 +527,7 @@ func (a *App) dirRow(c *ui.Context, e workspace.Entry, depth int) {
 		}
 		a.selPath = e.Path
 		a.toggleDir(e.Path)
+		a.treeFocus.Focus(c)
 	})
 	a.rowMenu(row, e, false)
 	a.dropInto(row, e)
@@ -450,6 +572,8 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 		}
 		// One click only lends the strip a tab; a double click keeps it.
 		a.previewFileTab(e.Path, 0)
+		a.focusCode = ""
+		a.treeFocus.Focus(c)
 	})
 	if row.DoubleClicked() {
 		a.selPath = e.Path
@@ -464,9 +588,14 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 // one that would take a drop says so with the selected row's ground.
 func (a *App) rowShell(c *ui.Context, e workspace.Entry, depth int, dir bool) ui.Element {
 	// A button centres what it holds; a tree row starts at its left edge.
-	row := ui.ButtonBase(c).Height(treeRowH).FillWidth().Radius(design.RadiusChip).
+	c.Key(e.Path)
+	row := ui.ButtonBase(c).KeepFocus().Height(treeRowH).FillWidth().Radius(design.RadiusChip).
 		Padding(0, 6, 0, 10).Gap(0).Cursor(ui.CursorPointer).
 		AlignItems(ui.Center).Justify(ui.Start)
+	if a.selPath == e.Path && a.treeReveal {
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+		a.treeReveal = false
+	}
 	rest := ui.Transparent
 	if a.selPath == e.Path {
 		rest = design.Field
@@ -623,9 +752,13 @@ func (a *App) editRow(c *ui.Context, depth int) {
 				switch k.Key {
 				case ui.KeyEnter:
 					a.commitEdit(k.Text())
+					if a.treeEdit == nil {
+						a.treeFocus.Focus(c)
+					}
 					return true
 				case ui.KeyEscape:
 					a.treeEdit = nil
+					a.treeFocus.Focus(c)
 					return true
 				}
 				return false

@@ -81,7 +81,7 @@ func TestLiveInterrupt(t *testing.T) {
 		t.Fatalf("turn/start 2: %v", err)
 	}
 	time.Sleep(1500 * time.Millisecond)
-	if err := c.SteerTurn(ctx, info.ID, turnID, "不要数了，只回复两个字：收到。"); err != nil {
+	if err := c.SteerTurn(ctx, info.ID, turnID, "不要数了，只回复两个字：收到。", TurnOptions{}); err != nil {
 		t.Fatalf("turn/steer: %v", err)
 	}
 	waitNotify(t, ctx, &mu, func() bool { return contains(events, "turn/completed") })

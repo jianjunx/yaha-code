@@ -74,19 +74,21 @@ type Attachment struct {
 
 // Approval is a server request waiting for the user.
 type Approval struct {
-	ReqID     int64
-	Kind      string // command | fileChange | permissions | userInput
-	Title     string
-	Detail    string
-	Reason    string
-	CWD       string
-	Decisions []string // what the server accepts for a command or file change
-	Questions []InputQuestion
-	ThreadID  string
-	AsyncItem string
-	Form      *elicitationForm
-	Busy      bool
-	Raw       json.RawMessage
+	ReqID         int64
+	Kind          string // command | fileChange | permissions | userInput
+	Title         string
+	Detail        string
+	Reason        string
+	CWD           string
+	Decisions     []string // what the server accepts for a command or file change
+	Questions     []InputQuestion
+	QuestionIndex int
+	Minimized     bool
+	ThreadID      string
+	AsyncItem     string
+	Form          *elicitationForm
+	Busy          bool
+	Raw           json.RawMessage
 }
 
 // App is the window's state.
@@ -137,18 +139,24 @@ type App struct {
 	// attachments are the pictures and files waiting to go with the draft.
 	attachments []Attachment
 
-	draft        string
-	pickerOpen   bool
-	pickerIndex  int
-	mentionBusy  bool
-	mentionQuery string
-	mentionRoot  string
-	mentionFiles []string
-	mentionSeq   uint64
-	hookReview   *hookReview
-	search       string
-	searching    bool
-	collapsed    bool
+	draft             string
+	pickerOpen        bool
+	pickerReveal      bool
+	pickerIndex       int
+	mentionBusy       bool
+	mentionQuery      string
+	dollars           dollarPicker
+	mentionRoot       string
+	mentionFiles      []string
+	mentionIndex      mentionIndex
+	pickerList        ui.ListState
+	hookReview        *hookReview
+	hookPanelOpen     bool
+	extensionSettings extensionSettings
+	hookEditor        hookEditorState
+	search            string
+	searching         bool
+	collapsed         bool
 	// folded are the project groups collapsed in the sidebar, and
 	// groupExpanded the ones whose tail past groupLimit is listed.
 	folded        map[string]bool
@@ -227,6 +235,10 @@ type App struct {
 	tree             map[string][]workspace.Entry
 	treeErr          map[string]string
 	treeBusy         map[string]bool
+	treePending      map[string]bool
+	treeEpoch        uint64
+	watchRoot        string
+	watchCancel      context.CancelFunc
 	expanded         map[string]bool
 	findQuery        string
 	findOpts         workspace.SearchOptions
@@ -244,6 +256,7 @@ type App struct {
 	taskProjectQuery string
 	gitBusy          bool
 	gitPending       bool
+	gitPendingFull   bool
 	gitRemoteBusy    bool
 	gitMarks         map[string]workspace.Change
 	gitLog           []workspace.CommitEntry
@@ -263,6 +276,8 @@ type App struct {
 	findFocus bool
 	// selPath is the tree row the pointer last chose, and treeEdit the row
 	// being named in place.
+	treeFocus  ui.Handle
+	treeReveal bool
 	selPath    string
 	treeEdit   *treeEdit
 	showHidden bool
@@ -315,6 +330,7 @@ func New() *App {
 		tree:           map[string][]workspace.Entry{},
 		treeErr:        map[string]string{},
 		treeBusy:       map[string]bool{},
+		treePending:    map[string]bool{},
 		expanded:       map[string]bool{},
 		gitMarks:       map[string]workspace.Change{},
 		fileScroll:     map[string]*ui.ScrollState{},
@@ -450,6 +466,12 @@ func Run() error {
 		// The snapshot is taken while the page still exists, and written
 		// before the process goes: an async save would not get a turn.
 		a.saveState()
+		if a.watchCancel != nil {
+			a.watchCancel()
+		}
+		if a.mentionIndex.cancel != nil {
+			a.mentionIndex.cancel()
+		}
 		flushState()
 		a.mu.Lock()
 		a.closed = true
@@ -547,6 +569,7 @@ func (a *App) connect() {
 
 		a.update(func() {
 			a.conn = ConnReady
+			a.hookReview = nil
 			a.models = models
 			a.account, a.signedIn = account, signedIn
 			if cfg.Model != "" {
@@ -666,6 +689,9 @@ func (a *App) resetThread() {
 	a.tabIndex = -1
 	a.saveState()
 	a.page = PageHome
+	a.dollars.chosen = nil
+	a.dollars.open = false
+	a.pickerOpen = false
 	a.draft = ""
 	a.clearAttachments()
 	a.pushHist("")
@@ -866,10 +892,14 @@ func (a *App) switchWorkspace(path string) {
 // to another one, and loads what the open panel needs.
 func (a *App) syncWorkspace() {
 	root := a.workdir()
+	a.ensureWorkspaceWatch(root)
 	if root == a.treeRoot {
 		return
 	}
 	a.treeRoot = root
+	a.treeEpoch++
+	a.treePending = map[string]bool{}
+	a.selPath = ""
 	a.tree = map[string][]workspace.Entry{}
 	a.treeErr = map[string]string{}
 	a.treeBusy = map[string]bool{}
@@ -943,6 +973,9 @@ func (a *App) send() {
 		return
 	}
 	opts := a.turnOptions(a.attachmentImages())
+	opts.References = a.dollars.references(text, a.workdir())
+	a.dollars.chosen = nil
+	a.dollars.open = false
 	// File references carry their path in the text the agent sees.
 	prompt := text + a.attachmentNotes()
 	attachments := a.attachments
@@ -958,6 +991,7 @@ func (a *App) send() {
 		go a.startAndSend(cli, s, s.Info.CWD, prompt, opts, func() {
 			if a.current == s && a.draft == "" && len(a.attachments) == 0 {
 				a.draft, a.attachments = text, attachments
+				a.dollars.chosen = opts.References
 			}
 		})
 		return
@@ -982,7 +1016,7 @@ func (a *App) sendToSession(cli *codex.Client, s *Session, text string, opts cod
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := cli.SteerTurn(ctx, threadID, turnID, text, opts.Images...)
+		err := cli.SteerTurn(ctx, threadID, turnID, text, opts)
 		a.update(func() {
 			if err != nil {
 				s.Err = err.Error()
@@ -1734,6 +1768,11 @@ func (a *App) view(c *ui.Context) {
 		}
 		if a.settingsOpen {
 			a.closeSettings()
+			return
+		}
+		if a.treeEdit != nil {
+			a.treeEdit = nil
+			a.treeFocus.Focus(c)
 		}
 	})
 	c.OnShortcut(ui.Cmd, ui.KeyComma, a.toggleSettings)
@@ -1762,7 +1801,12 @@ func (a *App) view(c *ui.Context) {
 		// row that has the keyboard takes them through the focus chain.
 		if a.explorerKeysLive(c) {
 			a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
-				c.OnShortcut(mods, key, fn)
+				c.OnShortcut(mods, key, func() {
+					fn()
+					if a.treeEdit == nil && key != ui.KeyEnter {
+						a.treeFocus.Focus(c)
+					}
+				})
 			})
 		}
 		// The bar has no arrows any more; the two brackets still walk history.

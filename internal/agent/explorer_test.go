@@ -401,3 +401,55 @@ func TestNewFolderFieldLinesUpAtItsDepth(t *testing.T) {
 		t.Fatalf("the field starts %.0f DIP into the row, want %.0f", got, deepColumn)
 	}
 }
+
+func TestExplorerKeyboardWalkExpandCollapseAndRename(t *testing.T) {
+	a, tt, root := treeApp(t)
+	awayFromTheTree(t, tt)
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.selPath != filepath.Join(root, "sub") {
+		t.Fatalf("first Down selected %s", a.selPath)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if !a.expanded[filepath.Join(root, "sub")] {
+		t.Fatal("Right did not expand folder")
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.selPath != filepath.Join(root, "sub", "inner.go") {
+		t.Fatalf("Down did not enter expanded folder: %s", a.selPath)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if a.selPath != filepath.Join(root, "sub") {
+		t.Fatal("Left did not select parent")
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if a.expanded[filepath.Join(root, "sub")] {
+		t.Fatal("Left did not collapse folder")
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.selPath != filepath.Join(root, "alpha.go") {
+		t.Fatalf("Down did not skip collapsed contents: %s", a.selPath)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.treeEdit == nil || a.treeEdit.target != a.selPath {
+		t.Fatal("Enter did not start rename")
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Type("x")
+	if a.treeEdit == nil {
+		t.Fatal("rename input lost keyboard focus")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	if a.selPath != filepath.Join(root, "sub") {
+		t.Fatalf("navigation did not resume: sel=%s edit=%+v texts=%v", a.selPath, a.treeEdit, tt.Texts())
+	}
+}

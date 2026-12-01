@@ -227,7 +227,7 @@ func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
 	})
 	col.Children(func() {
 		head := compactChip(c, kit.Terminal, it.Title(), "", func() {
-			a.statusBadge(c, it)
+			a.statusBadge(c, s, it)
 			if it.Output != "" {
 				chev := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Faint)
 				if open {
@@ -235,6 +235,9 @@ func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
 				}
 			}
 		})
+		if runningActivity(s, it) {
+			kit.Flow(head)
+		}
 		head = kit.Pressable(head, it.Title(), func() {
 			if it.Output != "" {
 				s.output[it.ID] = !open
@@ -254,13 +257,20 @@ func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
 	})
 }
 
-func (a *App) statusBadge(c *ui.Context, it *codex.Item) {
+func (a *App) statusBadge(c *ui.Context, s *Session, it *codex.Item) {
+	if !activityDone(it) {
+		label := "已停止"
+		if runningActivity(s, it) {
+			label = "执行中"
+			if strings.Contains(strings.ToLower(it.Tool), "wait") {
+				label = "等待中"
+			}
+		}
+		ui.Text(c, label).FontSize(10.5).TextColor(design.Ink3).Role(ui.RoleStatus)
+		return
+	}
 	switch it.Status {
 	case "inProgress", "":
-		if !it.Complete {
-			ui.Spinner(c).FontSize(11).TextColor(design.Accent)
-			return
-		}
 		ui.Icon(c, kit.Check).FontSize(11.5).TextColor(design.Green)
 	case "completed":
 		if it.Duration > 0 {
@@ -279,6 +289,9 @@ func (a *App) statusBadge(c *ui.Context, it *codex.Item) {
 // changeRow shows a patch as a Tool Chip with +/− counts and a Diff Table.
 func (a *App) changeRow(c *ui.Context, s *Session, it *codex.Item) {
 	if len(it.Changes) == 0 {
+		if runningActivity(s, it) {
+			kit.Flow(compactChip(c, kit.FileText, "正在修改文件", "", func() { a.statusBadge(c, s, it) }))
+		}
 		return
 	}
 	open := s.output[it.ID]
@@ -313,6 +326,9 @@ func (a *App) changeRow(c *ui.Context, s *Session, it *codex.Item) {
 				chev.Rotate(90)
 			}
 		})
+		if runningActivity(s, it) {
+			kit.Flow(head)
+		}
 		head = kit.Pressable(head, name, func() { s.output[it.ID] = !open })
 		if open {
 			ui.Box(c).Height(6)
@@ -454,8 +470,8 @@ func (a *App) toolRow(c *ui.Context, s *Session, it *codex.Item) {
 	open := s.output[it.ID]
 	ui.Column(c).Gap(5).FillWidth().Children(func() {
 		chip := compactChip(c, ic, label, "", func() {
-			if it.Status != "" {
-				a.statusBadge(c, it)
+			if it.Status != "" || !activityDone(it) {
+				a.statusBadge(c, s, it)
 			}
 			if detail != "" {
 				chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
@@ -464,6 +480,9 @@ func (a *App) toolRow(c *ui.Context, s *Session, it *codex.Item) {
 				}
 			}
 		})
+		if runningActivity(s, it) {
+			kit.Flow(chip)
+		}
 		if !it.Complete && it.Output != "" {
 			ui.Text(c, it.Output).FontSize(11.5).TextColor(design.Ink3).SingleLine().Ellipsis("…")
 		}

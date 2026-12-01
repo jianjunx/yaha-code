@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -33,67 +35,19 @@ func (a *App) runComposerCommand(name string) {
 }
 
 func mentionToken(draft string) (start int, query string, ok bool) {
+	return prefixedToken(draft, "@")
+}
+
+func prefixedToken(draft, prefix string) (start int, query string, ok bool) {
 	if space := strings.LastIndexFunc(draft, unicode.IsSpace); space >= 0 {
 		_, width := utf8.DecodeRuneInString(draft[space:])
 		start = space + width
 	}
 	token := draft[start:]
-	if strings.HasPrefix(token, "@") {
+	if strings.HasPrefix(token, prefix) {
 		return start, token[1:], true
 	}
 	return 0, "", false
-}
-
-func (a *App) searchMention() {
-	_, query, ok := mentionToken(a.draft)
-	root := a.workdir()
-	a.mentionSeq++
-	seq := a.mentionSeq
-	a.mentionRoot, a.mentionQuery, a.mentionFiles = root, query, nil
-	a.mentionBusy = false
-	if ok {
-		a.pickerOpen = true
-	}
-	cli := a.cli
-	if !ok || query == "" || cli == nil {
-		return
-	}
-	a.mentionBusy = true
-	time.AfterFunc(160*time.Millisecond, func() {
-		a.update(func() {
-			if seq != a.mentionSeq {
-				return
-			}
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				var res struct {
-					Files []struct {
-						Path string
-						Kind string `json:"match_type"`
-					}
-				}
-				err := cli.Call(ctx, "fuzzyFileSearch", map[string]any{"query": query, "roots": []string{root}}, &res)
-				a.update(func() {
-					if seq != a.mentionSeq || a.workdir() != root {
-						return
-					}
-					a.mentionBusy = false
-					if err != nil {
-						return
-					}
-					for _, file := range res.Files {
-						if file.Kind == "file" {
-							a.mentionFiles = append(a.mentionFiles, file.Path)
-						}
-						if len(a.mentionFiles) == 6 {
-							break
-						}
-					}
-				})
-			}()
-		})
-	})
 }
 
 type composerOption struct {
@@ -116,12 +70,15 @@ func (a *App) composerOptions(draft string) []composerOption {
 		}
 		return options
 	}
+	if start, query, ok := prefixedToken(draft, "$"); ok {
+		return a.dollarOptions(draft, start, query)
+	}
 	start, query, ok := mentionToken(draft)
 	if !ok {
 		return nil
 	}
 	root := a.workdir()
-	if query != "" && query == a.mentionQuery && root == a.mentionRoot {
+	if query == a.mentionQuery && root == a.mentionRoot {
 		for _, file := range a.mentionFiles {
 			folder := filepath.Dir(file)
 			if folder == "." {
@@ -154,7 +111,6 @@ func (a *App) composerOptions(draft string) []composerOption {
 func (a *App) chooseComposerOption(option composerOption) {
 	a.pickerOpen = false
 	a.pickerIndex = 0
-	a.mentionSeq++
 	a.focusComposer = true
 	option.choose()
 }
@@ -163,18 +119,23 @@ func (a *App) composerPickerKey(k ui.TextKey) bool {
 	if !a.pickerOpen || k.Mods != 0 {
 		return false
 	}
+	if k.Key == ui.KeyEscape {
+		a.pickerOpen = false
+		return true
+	}
 	options := a.composerOptions(k.Text())
 	if len(options) == 0 {
-		return false
+		_, _, dollar := prefixedToken(k.Text(), "$")
+		return dollar && a.dollars.loading > 0 && (k.Key == ui.KeyTab || k.Key == ui.KeyEnter)
 	}
 	switch k.Key {
-	case ui.KeyEscape:
-		a.pickerOpen = false
 	case ui.KeyUp:
+		a.pickerReveal = true
 		a.pickerIndex = (a.pickerIndex + len(options) - 1) % len(options)
 	case ui.KeyDown:
+		a.pickerReveal = true
 		a.pickerIndex = (a.pickerIndex + 1) % len(options)
-	case ui.KeyEnter:
+	case ui.KeyEnter, ui.KeyTab:
 		if a.mentionBusy && len(options) == 1 {
 			return true
 		}
@@ -191,11 +152,15 @@ func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
 		return
 	}
 	options := a.composerOptions(a.draft)
-	if len(options) == 0 {
+	_, _, dollar := prefixedToken(a.draft, "$")
+	if len(options) == 0 && !dollar {
 		return
 	}
-	_, query, filePicker := mentionToken(a.draft)
+	_, _, filePicker := mentionToken(a.draft)
 	title := "指令"
+	if dollar {
+		title = "技能、插件和应用"
+	}
 	if filePicker {
 		title = "引用文件"
 	}
@@ -206,40 +171,47 @@ func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
 		design.Shadow(panel, 3)
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Text(c, title).FontSize(11).FontWeight(600).TextColor(design.Muted).Padding(5, 8, 4, 8)
-			if filePicker && query != "" && len(options) == 1 {
+			if dollar && len(options) == 0 {
+				ui.Text(c, a.dollars.status()).FontSize(12).TextColor(design.Muted).Padding(3, 8, 6, 8)
+			}
+			if filePicker && len(options) == 1 {
 				status := "未找到匹配文件"
 				if a.mentionBusy {
-					status = "正在搜索…"
+					status = "正在索引项目文件…"
+				}
+				if !a.mentionBusy && a.mentionIndex.err != nil {
+					status = "文件索引未完整加载，请刷新项目后重试"
 				}
 				ui.Text(c, status).FontSize(12).TextColor(design.Muted).Padding(3, 8, 6, 8)
 			}
-			ui.Scroll(c).MaxHeight(236).Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					for i, option := range options {
-						selected := i == a.pickerIndex
-						row := ui.ButtonBase(c).Height(32).FillWidth().PaddingX(8).Gap(8).
-							AlignItems(ui.Center).Justify(ui.Start).Radius(design.RadiusControl).KeepFocus().Cursor(ui.CursorPointer)
-						rest := ui.Transparent
-						if selected {
-							rest = design.AccentTint
-						}
-						hoverSurface(row, rest, design.Hover, design.Hover2)
-						row.Label(option.label).AccessSelected(selected).OnClick(func() { a.chooseComposerOption(option) })
-						row.Children(func() {
-							ui.Icon(c, option.icon).FontSize(13).TextColor(design.Ink3)
-							title := ui.Text(c, option.label).FontSize(12.5).TextColor(design.Ink).
-								SingleLine().Ellipsis("…").Shrink(1)
-							if option.detail != "" {
-								title.MaxWidthPercent(60)
-							}
-							if option.detail != "" {
-								ui.Text(c, option.detail).FontSize(11.5).TextColor(design.Muted).
-									SingleLine().Ellipsis("…").Shrink(1).Grow(1)
-							}
-						})
+			if a.pickerReveal {
+				a.pickerList.ScrollIntoView(min(a.pickerIndex, max(0, len(options)-1)))
+				a.pickerReveal = false
+			}
+			ui.List(c, &a.pickerList, len(options), func(i int) {
+				option := options[i]
+				selected := i == a.pickerIndex
+				row := ui.ButtonBase(c).Height(32).FillWidth().PaddingX(8).Gap(8).
+					AlignItems(ui.Center).Justify(ui.Start).Radius(design.RadiusControl).KeepFocus().Cursor(ui.CursorPointer)
+				rest := ui.Transparent
+				if selected {
+					rest = design.AccentTint
+				}
+				hoverSurface(row, rest, design.Hover, design.Hover2)
+				row.Label(option.label).AccessSelected(selected).OnClick(func() { a.chooseComposerOption(option) })
+				row.Children(func() {
+					ui.Icon(c, option.icon).FontSize(13).TextColor(design.Ink3)
+					title := ui.Text(c, option.label).FontSize(12.5).TextColor(design.Ink).SingleLine().Ellipsis("…").Shrink(1)
+					if option.detail != "" {
+						title.MaxWidthPercent(60)
+						ui.Text(c, option.detail).FontSize(11.5).TextColor(design.Muted).SingleLine().Ellipsis("…").Shrink(1).Grow(1)
 					}
 				})
-			})
+			}).Height(min(float32(len(options)*34), 236)).FillWidth().Gap(2)
+			if dollar && len(options) > 0 && (a.dollars.loading > 0 || a.dollars.failed) {
+				ui.Text(c, a.dollars.status()).FontSize(11).TextColor(design.Muted).Padding(3, 8, 4, 8)
+			}
+
 		})
 	})
 	if panel.Dismissed() {
@@ -248,27 +220,61 @@ func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
 }
 
 type hookReview struct {
-	root  string
-	busy  bool
-	err   string
-	hooks []hookEntry
+	root     string
+	settings bool
+	busy     bool
+	err      string
+	hooks    []hookEntry
+	local    bool
+}
+
+func (review *hookReview) needsRefresh(root string) bool {
+	return review == nil || review.root != root
 }
 
 type hookEntry struct {
-	Key, CurrentHash, SourcePath, EventName, TrustStatus string
-	HandlerType, Command, Server, Tool                   string
-	IsManaged                                            bool
+	Key, CurrentHash, SourcePath, EventName, TrustStatus        string
+	HandlerType, Command, Server, Tool, PluginID, StatusMessage string
+	IsManaged, Enabled                                          bool
+	Source                                                      string
 }
 
 func (a *App) loadHookReview() {
+	a.hookPanelOpen = true
+	a.loadHooks(false)
+}
+
+func (a *App) loadHooks(settings bool) {
 	cli := a.cli
-	if cli == nil {
-		a.setNotice("Codex 尚未连接")
-		return
+	if a.conn != ConnReady {
+		cli = nil
 	}
-	review := &hookReview{root: a.workdir(), busy: true}
+
+	review := &hookReview{root: a.workdir(), busy: true, settings: settings}
+	if previous := a.hookReview; previous != nil && previous.root == review.root {
+		review.hooks, review.local = previous.hooks, previous.local
+	}
 	a.hookReview = review
 	go func() {
+		local, localErr := projectHookPresence(review.root)
+		a.update(func() {
+			if a.hookReview != review {
+				return
+			}
+			review.local = local || localErr != nil
+		})
+		if cli == nil {
+			a.update(func() {
+				if a.hookReview != review {
+					return
+				}
+				review.busy, review.err = false, "Codex 尚未连接"
+				if localErr != nil {
+					review.err = settingsError(localErr)
+				}
+			})
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var res struct {
@@ -279,14 +285,33 @@ func (a *App) loadHookReview() {
 			}
 		}
 		err := cli.Call(ctx, "hooks/list", map[string]any{"cwds": []string{review.root}}, &res)
+		var plugins extensionSettings
+		if err == nil && settings {
+			err = plugins.read(ctx, cli, review.root, 0, false)
+		}
 		a.update(func() {
-			review.busy = false
-			if err != nil {
-				review.err = err.Error()
+			if a.hookReview != review {
 				return
 			}
+			review.busy = false
+			if localErr != nil {
+				review.err = settingsError(localErr) + "\n"
+			}
+			if err != nil {
+				review.err += settingsError(err)
+				return
+			}
+			review.hooks = nil
 			for _, entry := range res.Data {
-				review.hooks = append(review.hooks, entry.Hooks...)
+				for _, hook := range entry.Hooks {
+					if (!settings && !hook.inProject(review.root)) || hook.IsManaged || (hook.Source != "user" && hook.Source != "project" && hook.Source != "plugin") {
+						continue
+					}
+					if hook.Source == "plugin" && !slices.ContainsFunc(plugins.plugins, func(p settingsPlugin) bool { return p.ID == hook.PluginID && p.Installed }) {
+						continue
+					}
+					review.hooks = append(review.hooks, hook)
+				}
 				for _, problem := range entry.Errors {
 					review.err += problem.Message + "\n"
 				}
@@ -295,27 +320,44 @@ func (a *App) loadHookReview() {
 	}()
 }
 
-func (a *App) trustHook(review *hookReview, hook hookEntry) {
+func (hook hookEntry) active() bool {
+	return hook.Enabled && (hook.TrustStatus == "trusted" || hook.TrustStatus == "managed")
+}
+
+func (hook hookEntry) enabledState(enabled bool) (map[string]any, error) {
+	state := map[string]any{"enabled": enabled}
+	if enabled {
+		hash, contentHash, _ := strings.Cut(hook.CurrentHash, "/")
+		if hash == "" {
+			return nil, errors.New("无法读取钩子版本，请刷新后重试")
+		}
+		state["trusted_hash"] = hash
+		if contentHash != "" {
+			state["trusted_content_hash"] = contentHash
+		}
+	}
+	return state, nil
+}
+
+func (a *App) setHookEnabled(review *hookReview, hook hookEntry, enabled bool) {
+	state, err := hook.enabledState(enabled)
+	if err != nil {
+		review.err = err.Error()
+		return
+	}
+	a.writeHookState(review, hook, state)
+}
+
+func (a *App) writeHookState(review *hookReview, hook hookEntry, value map[string]any) {
 	cli := a.cli
-	if cli == nil || review.busy || a.hookReview != review || a.workdir() != review.root {
+	if cli == nil || review.busy || a.hookReview != review || a.workdir() != review.root || hook.IsManaged || hook.Key == "" {
 		return
 	}
 	review.busy = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		hash, contentHash, _ := strings.Cut(hook.CurrentHash, "/")
-		trust := map[string]string{"trusted_hash": hash}
-		if contentHash != "" {
-			trust["trusted_content_hash"] = contentHash
-		}
-		err := cli.Call(ctx, "config/batchWrite", map[string]any{
-			"edits": []map[string]any{{
-				"keyPath": "hooks.state", "mergeStrategy": "upsert",
-				"value": map[string]any{hook.Key: trust},
-			}},
-			"reloadUserConfig": true,
-		}, nil)
+		err := writeSettings(ctx, cli, "hooks.state", map[string]any{hook.Key: value}, "upsert", "", "")
 		a.update(func() {
 			if a.hookReview != review {
 				return
@@ -324,51 +366,87 @@ func (a *App) trustHook(review *hookReview, hook hookEntry) {
 			if err != nil {
 				review.err = err.Error()
 			} else if a.workdir() == review.root {
-				a.loadHookReview()
+				a.loadHooks(review.settings)
 			}
 		})
 	}()
 }
 
-func (a *App) hookReviewCard(c *ui.Context) {
+func (a *App) hookSwitch(c *ui.Context, review *hookReview, hook hookEntry) {
+	extensionSwitch(c, hookEventLabel(hook.EventName)+" 启用", hook.active(), review.busy || hook.IsManaged || hook.Key == "", func(enabled bool) {
+		a.setHookEnabled(review, hook, enabled)
+	}).Size(30, 18).Tooltip("开启时信任并执行当前版本")
+}
+
+func (hook hookEntry) inProject(root string) bool {
+	if root == "" || hook.Source != "project" || hook.IsManaged {
+		return false
+	}
+	relative, err := filepath.Rel(filepath.Join(root, ".codex"), hook.SourcePath)
+	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
+}
+
+func (a *App) hookChip(c *ui.Context) {
+	root := a.workdir()
 	review := a.hookReview
-	if review == nil || review.root != a.workdir() {
+	if a.win != nil && !a.settingsOpen {
+		if review.needsRefresh(root) {
+			if review == nil || review.root != root {
+				a.hookPanelOpen = false
+			}
+			a.loadHooks(false)
+			review = a.hookReview
+		}
+	}
+	if review == nil || review.root != root {
+		a.hookPanelOpen = false
 		return
 	}
-	ui.Column(c).Padding(10).Gap(7).Background(design.Inset).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "钩子信任").FontSize(12).FontWeight(600).Grow(1)
-			kit.IconButtonSized(c, kit.X, 22, 11, design.Ink3, "关闭钩子设置", func() { a.hookReview = nil })
-		})
+	found := slices.ContainsFunc(review.hooks, func(h hookEntry) bool { return h.inProject(root) })
+	if !found && !review.local {
+		a.hookPanelOpen = false
+		return
+	}
+	c.Key("project-hooks")
+	button := ui.ButtonBase(c).Height(24).Width(28).Radius(design.RadiusChip).Cursor(ui.CursorPointer).Label("项目钩子").Tooltip("项目钩子")
+	hoverSurface(button, ui.Transparent, design.Hover, design.Hover2)
+	button.Children(func() { ui.Icon(c, kit.Hook).FontSize(12).TextColor(design.Ink2) })
+	wasOpen := a.hookPanelOpen
+	button.PopoverMenuButton(func(menu *ui.Menu) {
 		if review.busy {
-			ui.Text(c, "正在读取钩子…").TextColor(design.Muted)
+			menu.Item("正在读取项目钩子状态…").Disabled(true)
+		}
+		if !found && !review.busy {
+			menu.Item("检测到本地钩子，Codex 暂未返回可管理状态").Disabled(true)
 		}
 		if review.err != "" {
-			ui.Text(c, review.err).TextColor(design.Red).Selectable()
+			menu.Item(review.err).Disabled(true)
 		}
-		if !review.busy && review.err == "" && len(review.hooks) == 0 {
-			ui.Text(c, "当前工作区没有可用钩子").TextColor(design.Muted)
-		}
-		ui.Scroll(c).MaxHeight(180).Children(func() {
-			ui.Column(c).Gap(8).Children(func() {
-				for _, h := range review.hooks {
-					ui.Column(c).Key(h.Key).Gap(2).Children(func() {
-						ui.Text(c, h.EventName+" · "+h.TrustStatus).FontSize(12).FontWeight(600)
-						if h.SourcePath != "" {
-							kit.QuietButton(c, h.SourcePath, func() { a.openFileTab(h.SourcePath, 0) })
-						}
-						if h.Command != "" {
-							ui.Text(c, h.Command).Font(design.Mono).FontSize(11).Selectable()
-						} else if h.Tool != "" {
-							ui.Text(c, h.Server+" / "+h.Tool).FontSize(11).Selectable()
-						}
-						if !review.busy && !h.IsManaged && h.Key != "" && h.CurrentHash != "" &&
-							(h.TrustStatus == "untrusted" || h.TrustStatus == "modified") {
-							kit.QuietButton(c, "信任此版本", func() { a.trustHook(review, h) })
-						}
-					})
-				}
+		for _, hook := range review.hooks {
+			if !hook.inProject(root) {
+				continue
+			}
+			label := hookEventLabel(hook.EventName)
+			item := menu.Item(label).ID(hook.Key).Tooltip(hook.StatusMessage).Content(func(content ui.MenuItemContent) {
+				ui.Row(content.Context).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Text(content.Context, label).FontSize(12.5).TextColor(content.Text).Grow(1).SingleLine()
+					a.hookSwitch(content.Context, review, hook)
+				})
 			})
-		})
+			if item.Chosen() && !review.busy {
+				a.setHookEnabled(review, hook, !hook.active())
+			}
+		}
+		menu.Separator()
+		if menu.Item("刷新钩子").Disabled(review.busy).Chosen() {
+			a.loadHooks(false)
+		}
+	}, ui.PopoverMenuButtonOptions{
+		Open:  &a.hookPanelOpen,
+		Panel: func(panel ui.Element) { panel.Width(224) },
+		Item:  func(row ui.Element) { row.Height(34).Padding(3, 8) },
 	})
+	if !wasOpen && a.hookPanelOpen && !review.busy && a.win != nil {
+		a.loadHooks(false)
+	}
 }

@@ -20,7 +20,7 @@ func TestRenderIcons(t *testing.T) {
 	icons := []*ui.SVG{
 		Files, Search, GitBranch, Terminal, Folder, FolderOpen, FileCode,
 		FileData, FileImage, FileConfig, GitCommit, GitCompare, Trash,
-		Maximize, Rows, CaseSensitive, Refresh, Copy, X, Stop, Plus,
+		Hook, Maximize, Rows, CaseSensitive, Refresh, Copy, X, Stop, Plus,
 	}
 	img := ui.Render(func(c *ui.Context) {
 		ui.Row(c).Fill().Padding(10).Gap(10).Wrap().Children(func() {

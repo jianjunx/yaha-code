@@ -126,6 +126,9 @@ func encodeAsyncAnswers(questions []InputQuestion) string {
 	replies := make([]asyncReply, 0, len(questions))
 	for _, q := range questions {
 		answer := strings.TrimSpace(q.Answer)
+		if answer == "" && q.Skipped {
+			answer = "（已跳过）"
+		}
 		if answer == "" {
 			return ""
 		}

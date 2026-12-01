@@ -49,11 +49,11 @@ func TestConversationDock(t *testing.T) {
 	if !tasksFound || tasks.W < input.W || tasks.X >= input.X {
 		t.Fatalf("floating cards did not expand with the composer: tasks=%+v input=%+v", tasks, input)
 	}
-	submit, submitFound := tt.Find("提交答案")
+	submit, submitFound := tt.Find("继续")
 	if !submitFound || submit.X+submit.W < input.X+input.W-20 {
 		t.Fatalf("form actions did not expand with the composer: submit=%+v input=%+v", submit, input)
 	}
-	if !tt.HasText("Second question") || tt.HasText("A tool step") || tt.HasText("A pending task") {
+	if !tt.HasText("First question") || tt.HasText("Second question") || tt.HasText("A tool step") || tt.HasText("A pending task") {
 		t.Fatalf("form fields, activity or task visibility: %v", tt.Texts())
 	}
 	if err := tt.Click("待办任务"); err != nil {
@@ -162,7 +162,7 @@ func TestComposerPicker(t *testing.T) {
 		t.Fatal("opening the command picker changed the input layout")
 	}
 	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyTab)
 	if a.draft != "" || a.pickerOpen || a.notice != "还没有可复制的内容" {
 		t.Fatalf("keyboard selection did not run /copy: draft=%q open=%v notice=%q", a.draft, a.pickerOpen, a.notice)
 	}
@@ -465,5 +465,27 @@ func checkHoveredImagePosition(t *testing.T, tt *ui.Tester, thumb ui.Rect) {
 	gap := max(thumb.Y-(preview.Y+preview.H), preview.Y-(thumb.Y+thumb.H))
 	if gap < -4 || gap > 18 {
 		t.Fatalf("preview is not next to its thumbnail: preview=%+v thumbnail=%+v", preview, thumb)
+	}
+}
+
+func TestDollarPickerTab(t *testing.T) {
+	a := New()
+	tt := ui.NewTester(a.composer, 620, 470)
+	if err := tt.Click("描述你要做的事"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("使用 $")
+	skill := codex.UserPart{Type: "skill", Name: "review", Path: "/project/SKILL.md"}
+	a.dollars.items = []codex.UserPart{skill}
+	tt.Type("rev")
+	if !tt.HasText("$review") {
+		t.Fatal("matching skill missing")
+	}
+	tt.Key(0, ui.KeyTab)
+	if a.draft != "使用 $review " || a.pickerOpen || !reflect.DeepEqual(a.dollars.references(a.draft, a.workdir()), []codex.UserPart{skill}) {
+		t.Fatalf("selection lost: %q %+v", a.draft, a.dollars.chosen)
+	}
+	if len(a.dollars.references("使用 $review-other", a.workdir())) != 0 {
+		t.Fatal("edited mention still bound")
 	}
 }
