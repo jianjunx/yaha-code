@@ -24,6 +24,9 @@ const (
 	Mono = "JetBrains Mono"
 )
 
+// PaneScrollbar places the thumb against the pane divider.
+var PaneScrollbar = ui.ScrollbarStyle{TrackWidth: 6, ThumbWidth: 6}
+
 // palette is every color the app paints with, in one appearance. The light
 // values are Beautiful UI's :root; the dark ones keep the same relationships
 // (ground < page < surface < raised) at the other end of the ramp.

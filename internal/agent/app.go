@@ -12,7 +12,6 @@ import (
 
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
-	"my-codex/internal/kit"
 	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo"
@@ -55,6 +54,7 @@ type Session struct {
 	thinking map[string]bool
 	output   map[string]bool
 	list     ui.ListState
+	chatDock ui.Handle
 	md       markdown.Options
 	// mdDark is the mode md was built for; a switch rebuilds the theme.
 	mdDark bool
@@ -132,6 +132,9 @@ type App struct {
 	attachments []Attachment
 
 	draft        string
+	pickerOpen   bool
+	pickerIndex  int
+	mentionBusy  bool
 	mentionQuery string
 	mentionRoot  string
 	mentionFiles []string
@@ -1632,20 +1635,22 @@ func (a *App) view(c *ui.Context) {
 		}
 		a.mu.Unlock()
 	}
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(design.Surface).Children(func() {
+	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(design.Page).Children(func() {
 		if !a.collapsed {
 			a.sidebar(c, bar)
 		}
 		// The tab strip is the window's bar: it runs from the sidebar to
 		// the window's right edge, over the tool panel, so tabs have the
 		// whole width and the panel starts under them.
-		ui.Column(c).Grow(1).Children(func() {
+		main := ui.Column(c).Grow(1).Background(design.Surface)
+		if !a.collapsed {
+			main.Radius(design.RadiusWindow, 0, 0, design.RadiusWindow).
+				BorderWidth(0, 0, 0, 1).BorderColor(design.Line).Clip()
+		}
+		main.Children(func() {
 			a.tabBar(c, bar)
 			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-				content := ui.Column(c).Grow(1)
-				// Beautiful UI's striped page ground shows through wherever a
-				// surface is not painted: the home screen and the panel gutters.
-				kit.Striped(content)
+				content := ui.Column(c).Grow(1).Background(design.Surface)
 				content.Children(func() {
 					ui.Column(c).Grow(1).Children(func() {
 						if a.tabIndex >= 0 {

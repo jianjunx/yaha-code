@@ -65,7 +65,7 @@ func (a *App) findBody(c *ui.Context) {
 		})
 		kit.SoftRule(c)
 		a.findSummary(c)
-		ui.Scroll(c).Grow(1).Padding(2, 4, 8, 4).Children(func() {
+		ui.Scroll(c).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(2, 4, 8, 4).Children(func() {
 			a.findResults(c)
 		})
 	})

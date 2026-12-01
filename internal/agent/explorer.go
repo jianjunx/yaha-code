@@ -157,7 +157,7 @@ func (a *App) explorerBody(c *ui.Context) {
 		if !a.treeOpen {
 			return
 		}
-		ui.Scroll(c).Grow(1).Padding(0, 0, 10, 0).Children(func() {
+		ui.Scroll(c).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(0, 0, 10, 0).Children(func() {
 			a.treeRows(c, root, 0)
 		})
 	})

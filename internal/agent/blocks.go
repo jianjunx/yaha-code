@@ -19,8 +19,8 @@ func (a *App) mdTheme() *markdown.Theme {
 	return &markdown.Theme{
 		Font:                design.Sans,
 		CodeFont:            design.Mono,
-		FontSize:            13.5,
-		LineHeight:          1.62,
+		FontSize:            14,
+		LineHeight:          1.67,
 		CodeLineHeight:      1.4,
 		Text:                design.Ink,
 		Muted:               design.Ink2,
@@ -45,7 +45,7 @@ func (a *App) mdTheme() *markdown.Theme {
 		TableCellPadding:    [2]float32{0.7, 0.45},
 		Mark:                design.Accent.Alpha(0.22),
 		Checkbox:            design.Accent,
-		BlockSpacing:        0.75,
+		BlockSpacing:        0.88,
 	}
 }
 
@@ -64,9 +64,8 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 	if text == "" && len(it.Inputs) == 0 {
 		return
 	}
-	ui.Row(c).Children(func() {
-		ui.Spacer(c)
-		bubble := ui.Column(c).MaxWidth(548).Padding(9, 13).Radius(14).
+	ui.Row(c).FillWidth().Justify(ui.End).Margin(12, 0, 6, 0).Children(func() {
+		bubble := ui.Column(c).MaxWidthPercent(82).Shrink(1).Padding(10, 14).Radius(13).
 			Background(design.Bubble)
 		bubble.Transition(ui.ElementTransition{
 			Animation: &design.EaseOutStrong,
@@ -75,7 +74,7 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 		})
 		bubble.Children(func() {
 			if text != "" {
-				ui.Text(c, text).FontSize(13.4).TextColor(design.Text).LineHeight(1.55).Selectable()
+				ui.Text(c, text).FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable()
 			}
 			media := 0
 			for _, p := range it.Inputs {
@@ -97,7 +96,7 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 	if strings.TrimSpace(it.Text) == "" {
 		return
 	}
-	col := ui.Column(c).Padding(0, 3)
+	col := ui.Column(c).FillWidth().Padding(3, 0, 8, 0)
 	col.Transition(ui.ElementTransition{
 		Ease:     ui.CubicBezier(0, 0, .2, 1),
 		Duration: design.Base * time.Millisecond,

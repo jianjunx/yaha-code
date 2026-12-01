@@ -2,11 +2,15 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"my-codex/internal/codex"
+	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -106,5 +110,150 @@ func TestComposerPastesImage(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(path) })
 	if got, err := os.ReadFile(path); err != nil || !reflect.DeepEqual(got, png) {
 		t.Fatalf("clipboard image bytes: %v, %v", got, err)
+	}
+}
+
+func TestComposerPicker(t *testing.T) {
+	a := New()
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Justify(ui.End).Padding(16).Children(func() {
+			a.composer(c)
+		})
+	}, 620, 470)
+	const field = "描述你要做的事"
+	if err := tt.Click(field); err != nil {
+		t.Fatal(err)
+	}
+	input, _ := tt.Find(field)
+	tt.Type("/")
+	option, shown := tt.Find("/new")
+	if !shown || option.Y+option.H > input.Y {
+		t.Fatalf("command picker is not above input: option=%+v input=%+v", option, input)
+	}
+	if after, _ := tt.Find(field); after != input {
+		t.Fatal("opening the command picker changed the input layout")
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	if a.draft != "" || a.pickerOpen || a.notice != "还没有可复制的内容" {
+		t.Fatalf("keyboard selection did not run /copy: draft=%q open=%v notice=%q", a.draft, a.pickerOpen, a.notice)
+	}
+
+	tt.Type("查看 @home")
+	a.mentionFiles = []string{"internal/agent/home.go"}
+	tt.Frame()
+	if err := tt.Click("home.go"); err != nil {
+		t.Fatal(err)
+	}
+	if a.draft != "查看 " || a.pickerOpen || len(a.attachments) != 1 || a.attachments[0].Name != "home.go" {
+		t.Fatalf("file selection: draft=%q open=%v attachments=%+v", a.draft, a.pickerOpen, a.attachments)
+	}
+
+	tt.Type("@")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.pickerOpen || a.draft != "查看 @" {
+		t.Fatalf("escape changed draft or kept picker open: draft=%q open=%v", a.draft, a.pickerOpen)
+	}
+}
+
+func TestPaneScrollbarsReachDividers(t *testing.T) {
+	a := New()
+	a.cwd = t.TempDir()
+	a.panel, a.treeOpen, a.themeMode, a.collapsed = PanelExplorer, true, "light", false
+	a.groupExpanded[a.cwd] = true
+	s := a.ensureSession(codex.SessionInfo{ID: "chat", CWD: a.cwd})
+	a.current, a.page = s, PageChat
+	for i := range 30 {
+		name := fmt.Sprintf("File %02d.go", i)
+		a.tree[a.cwd] = append(a.tree[a.cwd], workspace.Entry{Name: name, Path: filepath.Join(a.cwd, name)})
+		info := codex.SessionInfo{ID: name, Name: fmt.Sprintf("Conversation %d", i), CWD: a.cwd}
+		a.ensureSession(info)
+		a.order = append(a.order, info.ID)
+		s.Items = append(s.Items, &codex.Item{ID: name, Kind: codex.KindAgentMessage, Text: "Conversation response", Complete: true})
+	}
+	const windowWidth = 1620
+	const height = 490
+	tt := ui.NewTester(a.view, windowWidth, height)
+	response, hasResponse := tt.Find("Conversation response")
+	input, hasInput := tt.Find("描述你要做的事")
+	if gap := input.X - response.X; !hasResponse || !hasInput || gap < 12 || gap > 18 {
+		t.Fatalf("reply and input no longer share the centered column: reply=%+v, input=%+v", response, input)
+	}
+	tt.Move(windowWidth-12, 60)
+	before := tt.Image()
+
+	for _, pane := range []struct {
+		name  string
+		right int
+	}{
+		{"sidebar", int(a.sideW)},
+		{"conversation", windowWidth - int(a.panelW+railWidth)},
+		{"explorer", windowWidth - int(railWidth)},
+	} {
+		tt.Move(float32(pane.right-28), 214)
+		after := tt.Image()
+		changed := 0
+		for y := 68; y < height-76; y++ {
+			if before.RGBAAt(pane.right-2, y) != after.RGBAAt(pane.right-2, y) {
+				changed++
+			}
+		}
+		if changed < 30 {
+			t.Errorf("%s scrollbar did not reach the divider (%d changed pixels)", pane.name, changed)
+		}
+	}
+}
+
+func TestConversationScrollsBehindComposer(t *testing.T) {
+	a := New()
+	a.collapsed = true
+	s := a.ensureSession(codex.SessionInfo{ID: "chat"})
+	a.current = s
+	for i := range 25 {
+		line := fmt.Sprintf("Transcript message %d", i)
+		s.Items = append(s.Items, &codex.Item{ID: line, Kind: codex.KindAgentMessage, Text: line, Complete: true})
+	}
+	const height = 520
+	var transcript ui.Rect
+	view := func(c *ui.Context) {
+		a.chat(c)
+		transcript = s.list.Bounds(c)
+	}
+	tt := ui.NewTesterWith(view, 820, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+	if transcript.Y+transcript.H != height {
+		t.Fatalf("transcript ends at %v, want the pane bottom", transcript.Y+transcript.H)
+	}
+	checkTail := func() {
+		t.Helper()
+		last, hasLast := tt.Find("Transcript message 24")
+		input, hasInput := tt.Find("描述你要做的事")
+		if !hasLast || !hasInput || last.Y+last.H >= input.Y-12 {
+			t.Fatalf("last message is covered at the end: message=%+v input=%+v", last, input)
+		}
+	}
+	checkTail()
+	input, _ := tt.Find("描述你要做的事")
+	a.draft = strings.Repeat("New line\n", 7)
+	tt.Frame()
+	taller, _ := tt.Find("描述你要做的事")
+	if taller.Y >= input.Y {
+		t.Fatalf("test composer did not grow: before=%+v after=%+v", input, taller)
+	}
+	checkTail()
+
+	base := tt.Image()
+	tt.Scroll(410, 180, 0, -350)
+	for range 12 {
+		tt.Scroll(410, 180, 0, -4)
+		shot := tt.Image()
+		for y := height - 16 - 12; y < height; y++ {
+			for x := int(taller.X) - 15; x < int(taller.X+taller.W)+15; x++ {
+				if shot.RGBAAt(x, y) != base.RGBAAt(x, y) {
+					t.Fatalf("transcript painted through the bottom mask at (%d, %d)", x, y)
+				}
+			}
+		}
 	}
 }

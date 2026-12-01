@@ -14,9 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// home is the empty state: a brand eyebrow, the greeting, the Prompt Bar
-// composer, and the keyboard hints. The striped page ground of the window
-// shows around them.
+// home is the empty state: a greeting, the composer, and the keyboard hints.
 func (a *App) home(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Column(c).Grow(1).Justify(ui.Center).AlignItems(ui.Center).Padding(0, 0, 30, 0).Children(func() {
@@ -88,14 +86,11 @@ func (a *App) errorBanner(c *ui.Context) {
 	})
 }
 
-// composer is Beautiful UI's Prompt Bar: a white window-rounded card with a
-// hairline and a layered lift, a text area, and a row of
-// compact controls ending in the blue send action.
+// composer gives its floating outline an opaque fill so it masks only its own bounds.
 func (a *App) composer(c *ui.Context) {
-	outer := ui.Column(c).Radius(design.RadiusWindow).Background(design.Surface).Clip()
-	outer = design.Shadow(outer, 2)
+	outer := ui.Column(c).Radius(design.RadiusWindow, design.RadiusWindow, design.RadiusCard, design.RadiusCard).
+		Border(1, design.Line).Background(design.Surface).Clip()
 	outer.Children(func() {
-		a.composerSuggestions(c)
 		a.hookReviewCard(c)
 		if len(a.attachments) > 0 {
 			ui.Row(c).Gap(6).Padding(8, 12, 0, 12).Wrap().Children(func() {
@@ -124,7 +119,11 @@ func (a *App) composer(c *ui.Context) {
 				Lines(3, 8).FontSize(13.5).TextColor(design.Text).
 				PlaceholderColor(design.Faint).WidthPercent(100).MinHeight(26)
 			ta.Label("描述你要做的事")
-			ta.OnChange(a.searchMention)
+			ta.OnChange(func() {
+				a.pickerIndex = 0
+				a.pickerOpen = len(a.composerOptions(a.draft)) > 0
+				a.searchMention()
+			})
 			services := c.Services()
 			ta.OnPaste(func(text string) bool {
 				return text == "" && a.pasteImage(services)
@@ -134,6 +133,9 @@ func (a *App) composer(c *ui.Context) {
 				ta.Focus()
 			}
 			ta.OnTextKey(func(k ui.TextKey) bool {
+				if a.composerPickerKey(k) {
+					return true
+				}
 				if k.Key == ui.KeyEnter && k.Mods == 0 {
 					text := strings.TrimSpace(k.Text())
 					a.submit(text)
@@ -142,6 +144,7 @@ func (a *App) composer(c *ui.Context) {
 				}
 				return false
 			})
+			a.composerPicker(c, ta)
 		})
 
 		kit.SoftRule(c)

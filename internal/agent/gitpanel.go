@@ -120,7 +120,7 @@ func (a *App) gitBody(c *ui.Context) {
 		kit.Hairline(c)
 		a.commitBox(c)
 		kit.Hairline(c)
-		ui.Scroll(c).Grow(1).Padding(2, 2, 8, 4).Children(func() {
+		ui.Scroll(c).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(2, 2, 8, 4).Children(func() {
 			if !a.git.Dirty() {
 				ui.Column(c).Padding(14, 8).Gap(4).Children(func() {
 					ui.Text(c, "没有未提交的改动").FontSize(11.5).TextColor(design.Muted)

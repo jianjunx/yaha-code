@@ -16,8 +16,7 @@ import (
 
 func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	col := ui.Column(c).Width(a.sideW).MinWidth(a.sideW).MaxWidth(a.sideW).Shrink(0).
-		FillHeight().Background(design.Surface).
-		BorderWidth(0, 1, 0, 0).BorderColor(design.Line)
+		FillHeight().Background(design.Page)
 	if !a.resizing {
 		// Collapsing the sidebar glides; a drag follows the pointer.
 		col.Transition(ui.ElementTransition{Size: true, Animation: &design.EaseOutStrong})
@@ -44,7 +43,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 			})
 		}
 
-		ui.Scroll(c).Grow(1).Padding(0, 8, 12, 8).Children(func() {
+		ui.Scroll(c).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(0, 8, 12, 8).Children(func() {
 			a.sessionList(c)
 		})
 
