@@ -251,10 +251,8 @@ type App struct {
 	gitFolded        map[gitGroup]bool
 	gitQuick         *gitQuick
 	gitQuickOpen     bool
-	// branchAnchor is the branch row the picker drops down from; the row
-	// is rebuilt every frame, so this is this frame's.
-	branchAnchor ui.Element
-	branches     []string
+	branchAnchor     ui.Handle
+	branches         []string
 	// remotes is what the picker adds under the local branches: the
 	// remote-tracking refs, "origin/main" and the like, which switching to
 	// brings down as a local branch.

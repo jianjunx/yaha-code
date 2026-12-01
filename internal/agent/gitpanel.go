@@ -169,11 +169,10 @@ func (a *App) gitBranchRow(c *ui.Context) {
 				kit.StatusDot(c, design.Orange, false)
 			}
 		})
-		pick.Label("切换分支")
+		pick.Label("切换分支").Bind(&a.branchAnchor)
 		pick.Tooltip("当前分支 · 点击选择本地或远程分支")
 		// The dropdown hangs off this row, and a second click on the name
 		// puts it away, as a repeated click on a dropdown's button does.
-		a.branchAnchor = pick
 		pick.OnClick(func() {
 			if a.gitQuick != nil && a.gitQuick.verb == "checkout" {
 				a.closeGitQuick()

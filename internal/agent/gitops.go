@@ -493,15 +493,16 @@ func (a *App) gitQuickCard(c *ui.Context) {
 	if q == nil {
 		return
 	}
-	if !a.gitQuickOpen {
-		a.gitQuick = nil
+	anchor := c.Resolve(a.branchAnchor)
+	if !a.gitQuickOpen || !anchor.Valid() {
+		a.closeGitQuick()
 		return
 	}
 	w := a.panelW - 16
 	if w < 260 {
 		w = 260
 	}
-	ui.PopoverBase(c, a.branchAnchor, &a.gitQuickOpen, func(panel ui.Element) {
+	ui.PopoverBase(c, anchor, &a.gitQuickOpen, func(panel ui.Element) {
 		panel.Width(w).Radius(design.RadiusCard).Clip().
 			Background(design.Surface).Border(1, design.Line)
 		panel = design.Shadow(panel, 4)

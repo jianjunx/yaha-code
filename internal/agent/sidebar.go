@@ -34,12 +34,12 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 				a.searchField(c)
 			})
 		} else {
-			ui.Row(c).Padding(10, 2, 6, 12).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(6, 8, 6, 14).AlignItems(ui.Center).Children(func() {
 				kit.SectionLabel(c, "项目").Grow(1)
-				kit.IconButtonSized(c, kit.Search, 20, 11.5, design.Ink3, "搜索任务  ⌘K", func() {
+				kit.IconButtonSized(c, kit.Search, 24, 13, design.Ink3, "搜索任务  ⌘K", func() {
 					a.searching = true
 				})
-				kit.IconButtonSized(c, kit.Plus, 20, 12.5, design.Ink3, "新建任务  ⌘N", a.newThread)
+				kit.IconButtonSized(c, kit.Plus, 24, 14, design.Ink3, "新建任务  ⌘N", a.newThread)
 			})
 		}
 
@@ -75,7 +75,7 @@ func (a *App) searchField(c *ui.Context) {
 // filled pastille, so it reads as a button rather than a card.
 func (a *App) sideActions(c *ui.Context) {
 	ui.Column(c).PaddingX(8).Gap(1).Children(func() {
-		newBtn := ui.ButtonBase(c).Height(30).PaddingX(8).Gap(8).Radius(design.RadiusControl).
+		newBtn := ui.ButtonBase(c).Height(32).PaddingX(8).Gap(8).Radius(design.RadiusControl).
 			FillWidth().Cursor(ui.CursorPointer).Background(design.Field)
 		hoverSurface(newBtn, design.Field, design.Hover2, design.Hover2)
 		newBtn.Children(func() {
@@ -147,7 +147,7 @@ func (a *App) sessionList(c *ui.Context) {
 		group := g
 		folded := a.folded[group.path]
 		pinned := a.projectPinned(group.path)
-		head := ui.ButtonBase(c).Height(26).Padding(0, 6).Gap(6).Radius(design.RadiusChip).
+		head := ui.ButtonBase(c).Height(28).Padding(0, 6).Gap(8).Radius(design.RadiusChip).
 			FillWidth().Cursor(ui.CursorPointer).Key("group:" + group.path)
 		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
 		head.Children(func() {
@@ -394,7 +394,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		Padding(0, 7, 0, indent).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 	rest := ui.Transparent
 	if active {
-		rest = design.Field
+		rest = design.AccentTint
 	}
 	hoverSurface(b, rest, design.Hover, design.Hover2)
 	b.Children(func() {
@@ -405,8 +405,9 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		color := design.Ink
 		if active {
 			weight = 600
+			color = design.AccentInk
 		}
-		ui.Text(c, s.Info.DisplayName()).FontSize(12.4).FontWeight(weight).TextColor(color).
+		ui.Text(c, s.Info.DisplayName()).FontSize(12.5).FontWeight(weight).TextColor(color).
 			SingleLine().Ellipsis("…").Grow(1)
 		// The row's right end is the conversation's own: a pin, and the
 		// menu. A pinned one keeps its pin in sight; the rest show both

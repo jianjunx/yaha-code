@@ -27,17 +27,17 @@ func (a *App) home(c *ui.Context) {
 				ui.Text(c, "MY CODEX").Font(design.Mono).FontSize(9.8).FontWeight(600).
 					TextColor(design.Ink3).LetterSpacing(.18)
 			})
-			ui.Box(c).Height(13)
+			ui.Box(c).Height(8)
 			ui.Text(c, "Let's cook, "+a.greetingName()).FontSize(35).FontWeight(600).
 				TextColor(design.Ink).TextAlign(ui.Center).LetterSpacing(-1.1)
 			ui.Text(c, "一个项目，一个任务，剩下的交给 Codex。").
-				FontSize(12.8).TextColor(design.Muted).TextAlign(ui.Center).Margin(9, 0, 0, 0)
-			ui.Box(c).Height(28)
+				FontSize(13).TextColor(design.Muted).TextAlign(ui.Center).Margin(8, 0, 0, 0)
+			ui.Box(c).Height(32)
 			ui.Column(c).Width(a.homeWidth(c)).Children(func() {
 				a.taskProjectBar(c)
 				a.composer(c)
 			})
-			ui.Box(c).Height(20)
+			ui.Box(c).Height(16)
 			a.homeHints(c)
 		})
 	})
@@ -49,7 +49,7 @@ func (a *App) homeHints(c *ui.Context) {
 	hint := func(key, label string) {
 		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 			kit.Key(c, key)
-			ui.Text(c, label).FontSize(10.5).TextColor(design.Ink3)
+			ui.Text(c, label).FontSize(11.5).TextColor(design.Ink2)
 		})
 	}
 	ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
@@ -97,8 +97,8 @@ func composerContextBar(c *ui.Context) ui.Element {
 
 // composer gives its floating outline an opaque fill so it masks only its own bounds.
 func (a *App) composer(c *ui.Context) {
-	outer := ui.Column(c).Radius(design.RadiusWindow, design.RadiusWindow, design.RadiusCard, design.RadiusCard).
-		Border(1, design.Line).Background(design.Surface).Clip()
+	outer := ui.Column(c).Radius(design.RadiusCard).
+		Border(1, design.LineStrong).Background(design.Surface).Clip()
 	outer.Children(func() {
 		a.hookReviewCard(c)
 		if len(a.attachments) > 0 {
@@ -127,7 +127,7 @@ func (a *App) composer(c *ui.Context) {
 			})
 		}
 
-		ui.Box(c).Padding(11, 14, 3, 14).Children(func() {
+		ui.Box(c).Padding(14, 16, 4, 16).Children(func() {
 			ta := ui.TextAreaBase(c, &a.draft).Placeholder("描述你要做的事，/ 指令，@ 引用文件").
 				Lines(3, 8).FontSize(13.5).TextColor(design.Text).
 				PlaceholderColor(design.Faint).WidthPercent(100).MinHeight(26)
@@ -160,7 +160,7 @@ func (a *App) composer(c *ui.Context) {
 			a.composerPicker(c, ta)
 		})
 
-		ui.Row(c).Padding(5, 8, 8, 8).Gap(1).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(4, 10, 10, 10).Gap(2).AlignItems(ui.Center).Children(func() {
 			a.attachButton(c)
 			a.permissionChip(c)
 			ui.Spacer(c).Grow(1)

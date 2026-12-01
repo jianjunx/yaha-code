@@ -96,7 +96,7 @@ func IconButtonSized(c *ui.Context, ic *ui.SVG, box, glyph float32, color ui.Col
 			glyphColor = design.Ink
 		}
 		ui.Icon(c, ic).FontSize(glyph).TextColor(glyphColor).
-			Transition(ui.ElementTransition{Colors: true, Duration: design.Base * time.Millisecond})
+			Transition(ui.ElementTransition{Colors: true, Animation: &design.EaseOut})
 	})
 	if tip != "" {
 		b.Tooltip(tip)
@@ -278,7 +278,7 @@ func PrimaryButton(c *ui.Context, label string, onClick func()) ui.Element {
 		bg = design.AccentHover
 	}
 	b.Background(bg)
-	b.Transition(ui.ElementTransition{Colors: true, Duration: design.Base * time.Millisecond})
+	b.Transition(ui.ElementTransition{Colors: true, Animation: &design.EaseOut})
 	b.Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.OnAccent)
 	})
@@ -411,7 +411,7 @@ func TaskRow(c *ui.Context, done bool, label, meta, tag, tagKind string, onClick
 // SendButton is the round action at the composer's right corner: an arrow
 // that turns into a stop square while the agent works.
 func SendButton(c *ui.Context, enabled, stop bool, onClick func()) ui.Element {
-	b := ui.ButtonBase(c).Size(30, 30).Radius(999).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).Size(32, 32).Radius(design.RadiusPill).Cursor(ui.CursorPointer)
 	if enabled || stop {
 		bg := design.Accent
 		if b.Pressed() {
@@ -424,7 +424,7 @@ func SendButton(c *ui.Context, enabled, stop bool, onClick func()) ui.Element {
 	} else {
 		b.Background(design.Hover2)
 	}
-	b.Transition(ui.ElementTransition{Colors: true, Duration: design.Base * time.Millisecond})
+	b.Transition(ui.ElementTransition{Colors: true, Animation: &design.EaseOut})
 	b.Children(func() {
 		ic := ArrowUp
 		color := design.OnAccent
@@ -434,7 +434,7 @@ func SendButton(c *ui.Context, enabled, stop bool, onClick func()) ui.Element {
 		if !enabled && !stop {
 			color = design.Ink3
 		}
-		ui.Icon(c, ic).FontSize(14).TextColor(color)
+		ui.Icon(c, ic).FontSize(16).TextColor(color)
 	})
 	b.Label("发送")
 	b.Disabled(!enabled && !stop)

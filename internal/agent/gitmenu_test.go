@@ -77,6 +77,34 @@ func TestBranchRowOpensThePicker(t *testing.T) {
 	}
 }
 
+func TestBranchPickerClosesWhenBranchRowDisappears(t *testing.T) {
+	a, tt := gitPanelApp(t, gitRepoWithBranch(t))
+	if err := tt.Click("切换分支"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.gitQuickOpen {
+		t.Fatal("picker did not open")
+	}
+
+	a.git.Repo = false
+	tt.Frame()
+	tt.Frame()
+	if a.gitQuick != nil || a.gitQuickOpen {
+		t.Fatal("picker stayed open without its branch row")
+	}
+
+	a.git.Repo = true
+	tt.Frame()
+	if err := tt.Click("切换分支"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.gitQuickOpen {
+		t.Fatal("picker did not reopen on the rebuilt branch row")
+	}
+}
+
 // TestBranchChevronOpensTheMenu: the chevron beside the name is still the
 // way to the operations that are not switching.
 func TestBranchChevronOpensTheMenu(t *testing.T) {
