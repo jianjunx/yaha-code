@@ -1,0 +1,142 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"my-codex/internal/design"
+	"my-codex/internal/kit"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func (a *App) defaultTaskProject() string {
+	for _, group := range a.groups() {
+		if filepath.IsAbs(group.path) {
+			if info, err := os.Stat(group.path); err == nil && info.IsDir() {
+				return group.path
+			}
+		}
+	}
+	return a.cwd
+}
+
+func (a *App) taskProjects() []string {
+	var paths []string
+	add := func(path string) {
+		if filepath.IsAbs(path) {
+			path = projectKey(path)
+			if !a.removed[path] && !slices.Contains(paths, path) {
+				paths = append(paths, path)
+			}
+		}
+	}
+	for _, group := range a.groups() {
+		add(group.path)
+	}
+	add(a.cwd)
+	var saved []string
+	for path := range a.projectTabs {
+		saved = append(saved, path)
+	}
+	slices.Sort(saved)
+	for _, path := range saved {
+		add(path)
+	}
+	return paths
+}
+
+func (a *App) selectTaskProject(path string) {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		a.setNotice("这个目录打不开：" + path)
+		return
+	}
+	a.taskProjectOpen = false
+	a.changeProject(path, a.refreshTaskGit)
+}
+
+func (a *App) refreshTaskGit() {
+	if a.page == PageHome && (!a.gitBusy || a.gitWorkdir != a.workdir()) {
+		a.refreshGit()
+	}
+}
+
+func (a *App) taskProjectBar(c *ui.Context) {
+	composerContextBar(c).Height(36).Padding(0, 7, 4, 7).Gap(3).Children(func() {
+		project := a.taskContextButton(c, kit.Folder, filepath.Base(a.cwd), "选择项目")
+		project.OnClick(func() {
+			a.taskProjectOpen = !a.taskProjectOpen
+			a.taskProjectQuery = ""
+		})
+		a.taskProjectPicker(c, project)
+		if a.gitWorkdir == a.workdir() && a.git.Repo && len(a.branches) > 0 {
+			label := a.git.Branch
+			if label == "" {
+				label = "分支"
+			}
+			b := a.taskContextButton(c, kit.GitBranch, label, "选择任务分支")
+			b.Disabled(a.gitCheckoutBusy).PopoverMenuButton(func(m *ui.Menu) {
+				for _, branch := range a.branches {
+					if m.Item(branch).Checked(branch == a.git.Branch).Chosen() {
+						a.checkout(branch)
+					}
+				}
+			})
+		}
+	})
+}
+
+func (a *App) taskContextButton(c *ui.Context, icon *ui.SVG, title, label string) ui.Element {
+	b := ui.ButtonBase(c).Height(26).MaxWidthPercent(48).PaddingX(8).Gap(6).
+		AlignItems(ui.Center).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
+	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	b.Label(label).Children(func() {
+		ui.Icon(c, icon).FontSize(13).TextColor(design.Ink3).Shrink(0)
+		ui.Text(c, title).FontSize(12).TextColor(design.Ink).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Ink3).Shrink(0)
+	})
+	return b
+}
+
+func (a *App) taskProjectPicker(c *ui.Context, anchor ui.Element) {
+	ui.PopoverBase(c, anchor, &a.taskProjectOpen, func(panel ui.Element) {
+		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 6, 0).
+			Width(300).MaxWidthPercent(94).Padding(6).Radius(design.RadiusCard).
+			Background(design.Surface).Border(1, design.LineStrong)
+		design.Shadow(panel, 3)
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			ui.TextInput(c, &a.taskProjectQuery).Placeholder("搜索项目").Label("搜索项目").AutoFocus().FillWidth()
+			ui.Scroll(c).MaxHeight(230).Children(func() {
+				ui.Column(c).FillWidth().Children(func() {
+					query := strings.ToLower(strings.TrimSpace(a.taskProjectQuery))
+					for _, path := range a.taskProjects() {
+						if !strings.Contains(strings.ToLower(path), query) {
+							continue
+						}
+						name := filepath.Base(path)
+						selected := path == projectKey(a.cwd)
+						b := ui.ButtonBase(c).Key(path).Height(30).FillWidth().PaddingX(8).Gap(7).
+							AlignItems(ui.Center).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
+						hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+						b.Label(name).Tooltip(path).AccessSelected(selected).OnClick(func() { a.selectTaskProject(path) })
+						b.Children(func() {
+							ui.Icon(c, kit.Folder).FontSize(13).TextColor(design.Ink3)
+							ui.Text(c, name).FontSize(12.5).TextColor(design.Ink).Grow(1).SingleLine().Ellipsis("…")
+							if selected {
+								ui.Icon(c, kit.Check).FontSize(12).TextColor(design.Ink)
+							}
+						})
+					}
+				})
+			})
+			kit.SoftRule(c)
+			kit.QuietButton(c, "＋ 新建项目", func() {
+				a.taskProjectOpen = false
+				a.pickProjectFolder(a.selectTaskProject)
+			}).FillWidth().PaddingX(8).Justify(ui.Start)
+		})
+	})
+}

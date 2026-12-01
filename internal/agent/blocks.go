@@ -50,7 +50,7 @@ func (a *App) mdTheme() *markdown.Theme {
 }
 
 // mdOptions is the Streaming Text component's options for a conversation.
-func (a *App) mdOptions(s *Session, c *ui.Context) *markdown.Options {
+func (a *App) mdOptions(s *Session) *markdown.Options {
 	if s.md.Theme == nil || s.mdDark != design.DarkMode() {
 		s.mdDark = design.DarkMode()
 		s.md.Theme = a.mdTheme()
@@ -60,8 +60,8 @@ func (a *App) mdOptions(s *Session, c *ui.Context) *markdown.Options {
 }
 
 func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
-	text := strings.TrimSpace(it.Text)
-	if text == "" && len(it.Inputs) == 0 {
+	msg := presentUserMessage(it)
+	if msg.text == "" && len(msg.replies) == 0 && len(msg.attachments) == 0 {
 		return
 	}
 	ui.Row(c).FillWidth().Justify(ui.End).Margin(12, 0, 6, 0).Children(func() {
@@ -72,21 +72,25 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 			Enter:     &ui.Motion{Y: 8, Opacity: 0, Scale: .98},
 			Exit:      &ui.Motion{Opacity: 1},
 		})
-		bubble.Children(func() {
-			if text != "" {
-				ui.Text(c, text).FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable()
-			}
-			media := 0
-			for _, p := range it.Inputs {
-				if p.Type == "localImage" || p.Type == "image" {
-					media++
-				}
-			}
-			if media > 0 {
-				ui.Row(c).Gap(5).Margin(5, 0, 0, 0).Children(func() {
-					ui.Icon(c, kit.Layers).FontSize(11).TextColor(design.Ink3)
-					ui.Textf(c, "%d 个附件", media).FontSize(11).TextColor(design.Ink2)
+		bubble.Gap(6).Children(func() {
+			if len(msg.attachments) > 0 {
+				ui.Row(c).Gap(6).Wrap().Children(func() {
+					for i, attachment := range msg.attachments {
+						a.userAttachment(c, attachment, i)
+					}
 				})
+			}
+			for _, reply := range msg.replies {
+				ui.Column(c).Gap(5).Children(func() {
+					if reply.Question != "" {
+						ui.Text(c, reply.Question).FontSize(12).LineHeight(1.4).TextColor(design.Muted).
+							BorderWidth(0, 0, 0, 2).BorderColor(design.LineStrong).Padding(1, 0, 1, 8).Selectable()
+					}
+					ui.Text(c, reply.Answer).FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable()
+				})
+			}
+			if msg.text != "" {
+				ui.Text(c, msg.text).FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable()
 			}
 		})
 	})
@@ -103,13 +107,42 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 		Enter:    &ui.Motion{Y: 8, Opacity: 0},
 		Exit:     &ui.Motion{},
 	})
+	type messageAnchor struct {
+		slug    string
+		version uint64
+	}
+	anchor := ui.Local(col, "conversation-anchor", func() messageAnchor { return messageAnchor{} })
+	options := *a.mdOptions(s)
+	options.Anchor, options.AnchorVersion = anchor.slug, anchor.version
+	services := c.Services()
+	cwd := s.Info.CWD
+	if cwd == "" {
+		cwd = a.workdir()
+	}
+	options.OnLink = func(destination string) {
+		if slug, ok := strings.CutPrefix(destination, "#"); ok {
+			anchor.slug = slug
+			anchor.version++
+			services.Invalidate()
+			return
+		}
+		a.openConversationLink(services, cwd, destination)
+	}
 	col.Children(func() {
 		if it.Complete {
-			markdown.View(c, it.Text, a.mdOptions(s, c))
+			markdown.View(c, it.Text, &options)
 		} else {
-			markdown.Stream(c, it.Text, a.mdOptions(s, c))
+			markdown.Stream(c, it.Text, &options)
 		}
 	})
+}
+
+func thinkingText(it *codex.Item) string {
+	body := strings.TrimSpace(strings.Join(it.Summary, "\n\n"))
+	if body == "" {
+		body = strings.TrimSpace(strings.Join(it.Detail, "\n\n"))
+	}
+	return body
 }
 
 // thinkingRow is the Thinking component: one muted line while the trace is
@@ -117,9 +150,9 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 // card of its own, so a long turn reads as a sequence of steps rather than
 // a stack of boxes.
 func (a *App) thinkingRow(c *ui.Context, s *Session, it *codex.Item) {
-	body := strings.TrimSpace(strings.Join(it.Summary, "\n\n"))
+	body := thinkingText(it)
 	if body == "" {
-		body = strings.TrimSpace(strings.Join(it.Detail, "\n\n"))
+		return
 	}
 	open := s.thinking[it.ID]
 	ui.Column(c).FillWidth().Children(func() {
@@ -431,6 +464,9 @@ func (a *App) toolRow(c *ui.Context, s *Session, it *codex.Item) {
 				}
 			}
 		})
+		if !it.Complete && it.Output != "" {
+			ui.Text(c, it.Output).FontSize(11.5).TextColor(design.Ink3).SingleLine().Ellipsis("…")
+		}
 		if detail == "" {
 			return
 		}

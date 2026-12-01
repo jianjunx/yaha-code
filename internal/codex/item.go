@@ -79,16 +79,29 @@ func (c Change) RelativePath(cwd string) string {
 	return c.Path
 }
 
+type UserReply struct {
+	Question string
+	Answer   string
+}
+
+type AsyncQuestion struct {
+	Title   string
+	Options []string
+}
+
 // Item is one unit of conversation, normalized across the server's union
 // types so views can switch on Kind without decoding raw JSON.
 type Item struct {
-	ID     string
-	Kind   ItemKind
-	Status string
-	Text   string
-	Phase  string
+	ID             string
+	TurnID         string
+	Kind           ItemKind
+	Status         string
+	Text           string
+	Phase          string
+	AsyncQuestions []AsyncQuestion
 
 	Inputs  []UserPart
+	Replies []UserReply
 	Summary []string
 	Detail  []string
 
@@ -139,11 +152,16 @@ func ParseItem(raw json.RawMessage) *Item {
 		}
 	case KindAgentMessage:
 		var v struct {
-			Text  string `json:"text"`
-			Phase string `json:"phase"`
+			Text      string          `json:"text"`
+			Phase     string          `json:"phase"`
+			Delivery  string          `json:"delivery"`
+			Questions []AsyncQuestion `json:"questions"`
 		}
 		_ = json.Unmarshal(raw, &v)
 		it.Text, it.Phase = v.Text, v.Phase
+		if v.Delivery == "async" && len(v.Questions) > 0 {
+			it.AsyncQuestions = v.Questions
+		}
 	case KindReasoning:
 		var v struct {
 			Summary []string `json:"summary"`
@@ -259,6 +277,11 @@ func (it *Item) AppendDelta(kind string, delta string, summaryIndex int) {
 			it.Summary = append(it.Summary, "")
 		}
 		it.Summary[summaryIndex] += delta
+	case "reasoningText":
+		for len(it.Detail) <= summaryIndex {
+			it.Detail = append(it.Detail, "")
+		}
+		it.Detail[summaryIndex] += delta
 	case "output":
 		it.Output += delta
 	}
@@ -278,6 +301,8 @@ func (it *Item) Title() string {
 		if it.Server != "" {
 			return it.Server + " · " + it.Tool
 		}
+		return it.Tool
+	case KindDynamicTool, KindCollabTool:
 		return it.Tool
 	case KindWebSearch:
 		return it.Text

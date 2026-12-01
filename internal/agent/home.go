@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"my-codex/internal/design"
@@ -33,6 +34,7 @@ func (a *App) home(c *ui.Context) {
 				FontSize(12.8).TextColor(design.Muted).TextAlign(ui.Center).Margin(9, 0, 0, 0)
 			ui.Box(c).Height(28)
 			ui.Column(c).Width(a.homeWidth(c)).Children(func() {
+				a.taskProjectBar(c)
 				a.composer(c)
 			})
 			ui.Box(c).Height(20)
@@ -86,6 +88,13 @@ func (a *App) errorBanner(c *ui.Context) {
 	})
 }
 
+const composerBarInset = 10
+
+func composerContextBar(c *ui.Context) ui.Element {
+	return ui.Row(c).AlignSelf(ui.Stretch).Margin(0, composerBarInset, -4, composerBarInset).
+		AlignItems(ui.Center).Radius(design.RadiusCard, design.RadiusCard, 0, 0).Background(design.Inset)
+}
+
 // composer gives its floating outline an opaque fill so it masks only its own bounds.
 func (a *App) composer(c *ui.Context) {
 	outer := ui.Column(c).Radius(design.RadiusWindow, design.RadiusWindow, design.RadiusCard, design.RadiusCard).
@@ -96,6 +105,10 @@ func (a *App) composer(c *ui.Context) {
 			ui.Row(c).Gap(6).Padding(8, 12, 0, 12).Wrap().Children(func() {
 				for i, att := range a.attachments {
 					index := i
+					if att.Preview != nil {
+						a.imageAttachment(c, att, index)
+						continue
+					}
 					chip := ui.Row(c).Height(23).PaddingX(8).Gap(6).Radius(design.RadiusChip).
 						Background(design.Inset).AlignItems(ui.Center)
 					chip.Children(func() {
@@ -146,8 +159,6 @@ func (a *App) composer(c *ui.Context) {
 			})
 			a.composerPicker(c, ta)
 		})
-
-		kit.SoftRule(c)
 
 		ui.Row(c).Padding(5, 8, 8, 8).Gap(1).AlignItems(ui.Center).Children(func() {
 			a.attachButton(c)
@@ -212,6 +223,11 @@ func (a *App) pasteImage(services ui.Services) bool {
 	if len(data) == 0 {
 		return false
 	}
+	preview, err := ui.DecodeBitmapScaled(data, 512)
+	if err != nil {
+		a.setNotice("无法预览剪贴板图片：" + err.Error())
+		return true
+	}
 	f, err := os.CreateTemp("", "yaha-code-paste-*.png")
 	if err != nil {
 		a.setNotice("创建临时文件失败：" + err.Error())
@@ -224,8 +240,32 @@ func (a *App) pasteImage(services ui.Services) bool {
 		a.setNotice("写入临时文件失败：" + err.Error())
 		return true
 	}
-	a.attachments = append(a.attachments, Attachment{Path: f.Name(), Name: "粘贴的图片", Image: true})
+	a.attachments = append(a.attachments, Attachment{Path: f.Name(), Name: "粘贴的图片", Image: true, Preview: preview})
 	return true
+}
+
+func (a *App) imageAttachment(c *ui.Context, att Attachment, index int) {
+	ui.Row(c).Gap(2).AlignItems(ui.Start).Children(func() {
+		imageThumbnail(c, att.Preview, 52, 40, "粘贴的图片")
+		kit.IconButtonSized(c, kit.X, 16, 9, design.Ink3, "移除", func() {
+			a.removeAttachment(index)
+		})
+	})
+}
+
+func imageThumbnail(c *ui.Context, bitmap *ui.Bitmap, width, height float32, label string) {
+	thumb := ui.Image(c, bitmap).Size(width, height).Fit(ui.Cover).
+		Radius(design.RadiusControl).Border(1, design.Line).Clip().Label(label)
+	ui.TooltipBase(c, thumb, func(tip ui.Element) {
+		tip.Radius(design.RadiusCard).Background(design.Surface).Border(1, design.Line).Padding(4)
+		design.Shadow(tip, 3)
+		w, h := ui.ImageSize(bitmap)
+		scale := minf(minf(340/w, 240/h), 1)
+		tip.Children(func() {
+			ui.Image(c, bitmap).Size(w*scale, h*scale).Fit(ui.Contain).
+				Radius(design.RadiusChip).Clip().Label("图片预览")
+		})
+	})
 }
 
 func (a *App) addAttachment(path string) {
@@ -330,7 +370,7 @@ func (a *App) modelChip(c *ui.Context) {
 	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Text(c, modelLabel(a.model)+" "+effortLabel(a.effort)).FontSize(11.5).TextColor(design.Ink2).SingleLine()
+		ui.Text(c, modelLabel(a.model)+" "+effortLabel(a.selectedEffort())).FontSize(11.5).TextColor(design.Ink2).SingleLine()
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
 	b.Label("选择模型")
@@ -346,7 +386,7 @@ func (a *App) modelChip(c *ui.Context) {
 				item.Content(func(content ui.MenuItemContent) {
 					ui.Row(content.Context).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(content.Context, label).TextColor(content.Text).SingleLine()
-						ui.Text(content.Context, effortLabel(a.effort)).TextColor(content.Muted).SingleLine()
+						ui.Text(content.Context, effortLabel(a.selectedEffort())).TextColor(content.Muted).SingleLine()
 						ui.Spacer(content.Context).Grow(1)
 						ui.Icon(content.Context, kit.Check).FontSize(13).TextColor(content.Text).Shrink(0)
 					})
@@ -354,6 +394,7 @@ func (a *App) modelChip(c *ui.Context) {
 			}
 			if item.Chosen() {
 				a.model = mo.Model
+				a.effort = a.selectedEffort()
 				a.saveState()
 			}
 		}
@@ -373,16 +414,20 @@ func (a *App) modelChip(c *ui.Context) {
 }
 
 func (a *App) effortSlider(c *ui.Context) {
-	value := float64(effortIndex(a.effort))
-	last := len(effortOptions) - 1
+	options, selected := a.modelEfforts()
+	last := len(options) - 1
+	if last < 1 {
+		return
+	}
+	value := float64(slices.Index(options, selected))
 	const knobSize = 22
 	slider := ui.SliderBase(c, &value, 0, float64(last)).Step(1).Size(152, 28).
 		PaddingX(knobSize / 2).Label("推理强度")
 	if slider.Changed() {
-		a.effort = effortOptions[int(value)].value
+		a.effort = options[int(value)]
 		a.saveState()
 	}
-	slider.Tooltip("推理强度 · " + effortLabel(a.effort))
+	slider.Tooltip("推理强度 · " + effortLabel(options[int(value)]))
 	slider.Draw(func(p *ui.Painter, r ui.Rect) {
 		cy := r.Y + r.H/2
 		track := ui.Rect{X: r.X, Y: cy - 9, W: r.W, H: 18}
@@ -404,16 +449,16 @@ func (a *App) effortSlider(c *ui.Context) {
 
 func (a *App) sendButton(c *ui.Context) {
 	active := a.current != nil && a.current.Active
-	starting := a.current != nil && a.current.Loading && a.current.Info.ID == ""
+	unavailable := a.current != nil && (a.current.Loading || a.current.WriterBusy)
 	enabled := (strings.TrimSpace(a.draft) != "" || len(a.attachments) != 0) && a.cli != nil
 	for _, command := range composerCommands {
 		enabled = enabled || strings.TrimSpace(a.draft) == command.name
 	}
-	if active {
+	if active && !unavailable {
 		kit.SendButton(c, false, true, a.interrupt)
 		return
 	}
-	kit.SendButton(c, enabled && !starting, false, func() { a.submit(strings.TrimSpace(a.draft)) })
+	kit.SendButton(c, enabled && !unavailable && !a.gitCheckoutBusy, false, func() { a.submit(strings.TrimSpace(a.draft)) })
 }
 
 // submit sends text, keeping the composer in sync with keyboard submits.
@@ -447,16 +492,62 @@ func modelLabel(id string) string {
 	return label
 }
 
-var effortOptions = []struct{ value, label string }{
-	{"minimal", "轻度"},
-	{"low", "中"},
-	{"medium", "高"},
-	{"high", "极高"},
-	{"xhigh", "Ultra"},
+func (a *App) modelEfforts() ([]string, string) {
+	options := []string{"low", "medium", "high", "xhigh", "max"}
+	defaultEffort := "medium"
+	for _, model := range a.models {
+		if model.Model != a.model || len(model.Efforts) == 0 {
+			continue
+		}
+		options = make([]string, 0, len(model.Efforts))
+		for _, effort := range model.Efforts {
+			options = append(options, effort.Effort)
+		}
+		if slices.Contains(options, "max") {
+			// Keep a single Ultra stop when the catalog also advertises ultra.
+			options = slices.DeleteFunc(options, func(effort string) bool { return effort == "ultra" })
+		}
+		defaultEffort = model.DefaultEffort
+		break
+	}
+	selected := a.effort
+	if selected == "minimal" && !slices.Contains(options, selected) && slices.Contains(options, "low") {
+		selected = "low"
+	}
+	if selected == "ultra" && slices.Contains(options, "max") {
+		selected = "max"
+	}
+	if !slices.Contains(options, selected) {
+		selected = defaultEffort
+	}
+	if !slices.Contains(options, selected) {
+		selected = options[0]
+	}
+	return options, selected
+}
+
+func (a *App) selectedEffort() string {
+	_, selected := a.modelEfforts()
+	return selected
 }
 
 func effortLabel(v string) string {
-	return effortOptions[effortIndex(v)].label
+	switch v {
+	case "minimal", "low":
+		return "轻度"
+	case "medium":
+		return "中"
+	case "high":
+		return "高"
+	case "xhigh":
+		return "极高"
+	case "max", "ultra":
+		return "Ultra"
+	case "none":
+		return "关闭"
+	default:
+		return v
+	}
 }
 
 func trimZero(s string) string {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -232,7 +233,7 @@ func waitForFile(t *testing.T, path, want string) {
 
 func TestComposerEffortSlider(t *testing.T) {
 	a := New()
-	a.effort = "medium"
+	a.effort = "high"
 	a.model = "gpt-6-luna"
 	a.models = []codex.Model{
 		{Model: "gpt-6-sol", DisplayName: "GPT-6 Sol"},
@@ -261,17 +262,33 @@ func TestComposerEffortSlider(t *testing.T) {
 	if err := tt.Click("推理强度"); err != nil {
 		t.Fatal(err)
 	}
-	a.effort = "medium"
+	a.effort = "high"
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
-	if a.effort != "high" {
-		t.Fatalf("right arrow selected %q, want high", a.effort)
+	if a.effort != "xhigh" {
+		t.Fatalf("right arrow selected %q, want xhigh", a.effort)
 	}
 	tt.Frame()
-	if a.effort != "high" {
+	if a.effort != "xhigh" {
 		t.Fatalf("selection changed after rebuilding: %q", a.effort)
 	}
 	if !tt.HasText("GPT-6 Luna 极高") || !tt.HasText("极高") {
 		t.Fatal("composer label did not update after changing effort")
+	}
+}
+
+func TestTurnOptionsUseSupportedModelEffort(t *testing.T) {
+	a := New()
+	a.model = "gpt-6.2-sol"
+	if err := json.Unmarshal([]byte(`[{"model":"gpt-6.2-sol","defaultReasoningEffort":"medium",
+		"supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"medium"},{"reasoningEffort":"high"},
+		{"reasoningEffort":"xhigh"},{"reasoningEffort":"max"},{"reasoningEffort":"ultra"}]}]`), &a.models); err != nil {
+		t.Fatal(err)
+	}
+	for saved, want := range map[string]string{"minimal": "low", "high": "high", "ultra": "max", "none": "medium"} {
+		a.effort = saved
+		if got := a.turnOptions(nil).Effort; got != want {
+			t.Errorf("saved effort %q sent as %q, want %q", saved, got, want)
+		}
 	}
 }

@@ -26,8 +26,8 @@ func (a *App) chat(c *ui.Context) {
 	ui.Column(c).Fill().Background(design.Surface).Children(func() {
 		width := a.contentWidth(c)
 		inset := minf(28, width*.045)
-		groups := chatGroups(s.Items)
-		s.list.Key = func(i int) any { return groups[i][0].ID }
+		groups := chatGroups(s)
+		s.list.Key = func(i int) any { return groups[i].key }
 		s.list.FollowEnd = true
 		s.list.FollowAnimation = &ui.Smooth
 		bottom := s.chatDock.Bounds(c).H + 10
@@ -36,11 +36,11 @@ func (a *App) chat(c *ui.Context) {
 		}
 		ui.List(c, &s.list, len(groups), func(i int) {
 			ui.Column(c).Width(width).MaxWidthPercent(100).PaddingX(inset).AlignSelf(ui.Center).Children(func() {
-				items := groups[i]
-				if activityItem(items[0].Kind) {
-					a.activityGroup(c, s, items)
+				group := groups[i]
+				if group.fold {
+					a.activityGroup(c, s, group)
 				} else {
-					a.chatRow(c, s, items[0])
+					a.chatRow(c, s, group.items[0])
 				}
 			})
 		}).Height(0).Grow(1).FillWidth().Padding(30, 0, bottom, 0).Gap(9).
@@ -56,12 +56,7 @@ func (a *App) chat(c *ui.Context) {
 		dock := ui.Column(c).Absolute().Bottom(0).LeftPercent(50).TranslatePercent(-50, 0).
 			Width(width).MaxWidthPercent(100).PaddingX(inset).ZIndex(1).Bind(&s.chatDock)
 		a.refreshChatDock(c, dock, s, width)
-		dock.Children(func() {
-			if s.Active || s.Err != "" {
-				a.turnFooter(c, s)
-			}
-			a.dockComposer(c, s)
-		})
+		dock.Children(func() { a.dockComposer(c, s) })
 	})
 }
 
@@ -69,17 +64,17 @@ func (a *App) chat(c *ui.Context) {
 // may change. The transcript uses its committed height as scroll clearance.
 func (a *App) refreshChatDock(c *ui.Context, dock ui.Element, s *Session, width float32) {
 	type layoutInputs struct {
-		width, zoom                 float32
-		draft, turnError, hookError string
-		active, hookBusy            bool
-		review                      *hookReview
+		width, zoom                  float32
+		draft, turnError, hookError  string
+		active, hookBusy, writerBusy bool
+		review                       *hookReview
 	}
 	type previousLayout struct {
 		inputs      layoutInputs
 		attachments []Attachment
 	}
 	previous := ui.Local(dock, "chat-dock-layout", func() previousLayout { return previousLayout{} })
-	current := layoutInputs{width: width, zoom: c.Zoom(), draft: a.draft, turnError: s.Err, active: s.Active}
+	current := layoutInputs{width: width, zoom: c.Zoom(), draft: a.draft, turnError: s.Err, active: s.Active, writerBusy: s.WriterBusy}
 	if review := a.hookReview; review != nil && review.root == a.workdir() {
 		current.review, current.hookBusy, current.hookError = review, review.busy, review.err
 	}
@@ -114,41 +109,136 @@ func activityItem(kind codex.ItemKind) bool {
 	return false
 }
 
-func chatGroups(items []*codex.Item) [][]*codex.Item {
-	var groups [][]*codex.Item
-	for i := 0; i < len(items); {
-		end := i + 1
-		switch kind := items[i].Kind; {
-		case activityItem(kind):
-			for end < len(items) && activityItem(items[end].Kind) {
-				end++
-			}
-		case kind == codex.KindUserMessage, kind == codex.KindAgentMessage, kind == codex.KindPlan:
-			if strings.TrimSpace(items[i].Text) == "" && len(items[i].Inputs) == 0 {
-				i = end
-				continue
-			}
-		default:
-			i = end
-			continue
-		}
-		groups = append(groups, items[i:end])
-		i = end
-	}
-	return groups
+type finishedTurn struct {
+	status   string
+	duration time.Duration
 }
 
-func (a *App) activityGroup(c *ui.Context, s *Session, items []*codex.Item) {
-	key := "activity:" + items[0].ID
-	open := s.thinking[key]
+func (s *Session) finishTurn(id, status string, duration time.Duration) {
+	if id == "" || status != "completed" && status != "interrupted" && status != "failed" {
+		return
+	}
+	if s.finishedTurns == nil {
+		s.finishedTurns = make(map[string]finishedTurn)
+	}
+	if duration == 0 {
+		duration = s.finishedTurns[id].duration
+	}
+	s.finishedTurns[id] = finishedTurn{status: status, duration: duration}
+}
+
+type chatGroup struct {
+	key      string
+	items    []*codex.Item
+	fold     bool
+	finished bool
+	duration time.Duration
+}
+
+func chatGroups(s *Session) []chatGroup {
+	visible := make([]*codex.Item, 0, len(s.Items))
+	for _, it := range s.Items {
+		switch {
+		case len(it.AsyncQuestions) != 0:
+			continue
+		case it.Kind == codex.KindReasoning:
+			if thinkingText(it) == "" {
+				continue
+			}
+		case it.Kind == codex.KindUserMessage || it.Kind == codex.KindAgentMessage || it.Kind == codex.KindPlan:
+			if strings.TrimSpace(it.Text) == "" && len(it.Inputs) == 0 && len(it.Replies) == 0 {
+				continue
+			}
+		case !activityItem(it.Kind):
+			continue
+		}
+		visible = append(visible, it)
+	}
+
+	var rows []chatGroup
+	for i := 0; i < len(visible); {
+		first := visible[i]
+		end := i + 1
+		if turn, done := s.finishedTurns[first.TurnID]; done {
+			for end < len(visible) && visible[end].TurnID == first.TurnID {
+				end++
+			}
+			rows = appendFinishedChatTurn(rows, visible[i:end], turn)
+		} else if activityItem(first.Kind) && (!s.Active || first.TurnID != s.TurnID) {
+			for end < len(visible) && visible[end].TurnID == first.TurnID && activityItem(visible[end].Kind) {
+				end++
+			}
+			rows = append(rows, chatGroup{key: "activity:" + first.ID, items: visible[i:end], fold: true})
+		} else {
+			rows = append(rows, chatGroup{key: first.ID, items: visible[i:end]})
+		}
+		i = end
+	}
+	return rows
+}
+
+func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finishedTurn) []chatGroup {
+	var result, process []*codex.Item
+	for _, it := range items {
+		if it.Kind == codex.KindAgentMessage && it.Phase == "final_answer" {
+			result = append(result, it)
+		}
+	}
+	// Older turns have no message phase. A successful turn can use its
+	// last unphased reply or plan as the visible result.
+	if len(result) == 0 && turn.status == "completed" {
+		for i := len(items) - 1; i >= 0; i-- {
+			it := items[i]
+			if it.Kind == codex.KindPlan || it.Kind == codex.KindAgentMessage && it.Phase == "" {
+				result = append(result, it)
+				break
+			}
+		}
+	}
+	for _, it := range items {
+		if it.Kind == codex.KindUserMessage {
+			rows = append(rows, chatGroup{key: it.ID, items: []*codex.Item{it}})
+		} else if !slices.Contains(result, it) {
+			process = append(process, it)
+		}
+	}
+	if len(process) > 0 {
+		rows = append(rows, chatGroup{
+			key: "turn:" + items[0].TurnID, items: process, fold: true, finished: true, duration: turn.duration,
+		})
+	}
+	for _, it := range result {
+		rows = append(rows, chatGroup{key: it.ID, items: []*codex.Item{it}})
+	}
+	return rows
+}
+
+func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
+	open := s.thinking[group.key]
 	ui.Column(c).Gap(5).FillWidth().Margin(3, 0, 2, 0).Children(func() {
 		head := ui.ButtonBase(c).Height(27).PaddingX(9).Gap(7).AlignSelf(ui.Start).
 			Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-		hoverSurface(head, design.Inset, design.Hover, design.Hover2)
-		label := fmt.Sprintf("思考与工具 · %d 项", len(items))
-		head.Label(label).AccessSelected(open).OnClick(func() { s.thinking[key] = !open })
+		background := design.Inset
+		label := fmt.Sprintf("思考与工具 · %d 项", len(group.items))
+		if group.finished {
+			head.Padding(0, 9, 0, 0)
+			background = ui.Transparent
+			label = "本轮过程"
+			if group.duration > 0 {
+				seconds := max(1, int(group.duration.Round(time.Second)/time.Second))
+				if seconds >= 60 {
+					label = fmt.Sprintf("用时 %d分%02d秒", seconds/60, seconds%60)
+				} else {
+					label = fmt.Sprintf("用时 %d秒", seconds)
+				}
+			}
+		}
+		hoverSurface(head, background, design.Hover, design.Hover2)
+		head.Label(label).AccessSelected(open).OnClick(func() { s.thinking[group.key] = !open })
 		head.Children(func() {
-			ui.Icon(c, kit.Sparkle).FontSize(11.5).TextColor(design.Ink3)
+			if !group.finished {
+				ui.Icon(c, kit.Sparkle).FontSize(11.5).TextColor(design.Ink3)
+			}
 			ui.Text(c, label).FontSize(11.5).TextColor(design.Muted)
 			chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
 			if open {
@@ -158,7 +248,7 @@ func (a *App) activityGroup(c *ui.Context, s *Session, items []*codex.Item) {
 		if open {
 			ui.Column(c).Margin(3, 0, 4, 11).Padding(1, 0, 2, 11).Gap(6).
 				BorderWidth(0, 0, 0, 1).BorderColor(design.LineStrong).Children(func() {
-				for _, item := range items {
+				for _, item := range group.items {
 					ui.Column(c).Key(item.ID).FillWidth().Children(func() { a.chatRow(c, s, item) })
 				}
 			})
@@ -188,13 +278,26 @@ func (a *App) chatRow(c *ui.Context, s *Session, it *codex.Item) {
 	})
 }
 
-// turnFooter is the live status line under the transcript.
+// turnFooter shows the current turn status in the bar above the input.
 func (a *App) turnFooter(c *ui.Context, s *Session) {
-	row := ui.Row(c).Gap(8).Padding(5, 2).AlignItems(ui.Center)
+	row := composerContextBar(c).MinHeight(36).Gap(8).Padding(4, 9, 8, 9)
 	row.Children(func() {
 		if s.Err != "" {
 			ui.Icon(c, kit.Alert).FontSize(12.5).TextColor(design.Red)
 			ui.Text(c, s.Err).FontSize(11.8).TextColor(design.Red).MaxLines(3).Selectable().Grow(1)
+			if !s.WriterBusy {
+				return
+			}
+		}
+		if s.WriterBusy {
+			if s.Err == "" {
+				ui.Text(c, "会话正在其他客户端使用，当前为只读。").FontSize(12).TextColor(design.Muted)
+			}
+			if s.Loading {
+				ui.Spinner(c).FontSize(11).TextColor(design.Faint)
+			} else {
+				kit.QuietButton(c, "重试连接", func() { a.loadThread(s) })
+			}
 			return
 		}
 		kit.StatusDot(c, design.Accent, true)
@@ -217,13 +320,16 @@ func (a *App) dockComposer(c *ui.Context, s *Session) {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - height, W: r.W, H: height}, design.Surface, 0)
 	})
 	dock.Children(func() {
+		if s.Active || s.Err != "" || s.WriterBusy {
+			a.turnFooter(c, s)
+		}
 		a.composer(c)
 		ap := a.approvalFor(s.Info.ID)
-		if ap == nil && len(s.Plan) == 0 {
+		if s.WriterBusy || ap == nil && len(s.Plan) == 0 {
 			return
 		}
 		ui.Column(c).Absolute().BottomPercent(100).Margin(0, 0, -2, 0).
-			Width(420).MaxWidthPercent(100).AlignSelf(ui.Center).Gap(6).ZIndex(1).
+			Left(composerBarInset).Right(composerBarInset).Gap(6).ZIndex(1).
 			Children(func() {
 				if len(s.Plan) != 0 {
 					a.taskList(c, s)
@@ -242,9 +348,15 @@ func (a *App) copyTranscript() {
 		for _, it := range s.Items {
 			switch it.Kind {
 			case codex.KindUserMessage:
-				b.WriteString("You: " + it.Text + "\n\n")
+				message := presentUserMessage(it)
+				b.WriteString("You: " + message.text + "\n\n")
+				for _, reply := range message.replies {
+					b.WriteString("> " + reply.Question + "\n\n" + reply.Answer + "\n\n")
+				}
 			case codex.KindAgentMessage:
-				b.WriteString(it.Text + "\n\n")
+				if len(it.AsyncQuestions) == 0 {
+					b.WriteString(it.Text + "\n\n")
+				}
 			}
 		}
 	}

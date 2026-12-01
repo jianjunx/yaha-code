@@ -39,16 +39,20 @@ const (
 
 // Session is one Codex thread, open in the window.
 type Session struct {
-	Info     codex.SessionInfo
-	Items    []*codex.Item
-	index    map[string]*codex.Item
-	Active   bool
-	TurnID   string
-	Usage    codex.TokenUsage
-	Plan     []codex.TurnPlanStep
-	planOpen bool
-	Err      string
-	Loading  bool
+	Info       codex.SessionInfo
+	Items      []*codex.Item
+	index      map[string]*codex.Item
+	Active     bool
+	TurnID     string
+	Usage      codex.TokenUsage
+	Plan       []codex.TurnPlanStep
+	planOpen   bool
+	Err        string
+	Loading    bool
+	WriterBusy bool
+
+	finishedTurns map[string]finishedTurn
+	answeredForms map[string]bool
 
 	started  time.Time
 	thinking map[string]bool
@@ -62,9 +66,10 @@ type Session struct {
 
 // Attachment is a picture or file the next message carries.
 type Attachment struct {
-	Path  string
-	Name  string
-	Image bool
+	Path    string
+	Name    string
+	Image   bool
+	Preview *ui.Bitmap
 }
 
 // Approval is a server request waiting for the user.
@@ -78,6 +83,7 @@ type Approval struct {
 	Decisions []string // what the server accepts for a command or file change
 	Questions []InputQuestion
 	ThreadID  string
+	AsyncItem string
 	Form      *elicitationForm
 	Busy      bool
 	Raw       json.RawMessage
@@ -215,32 +221,36 @@ type App struct {
 
 	// panel is the tool shown beside the rail, and the state each one keeps.
 	// lastPanel is the one to bring back when the strip is unfolded.
-	panel           Panel
-	lastPanel       Panel
-	treeRoot        string
-	tree            map[string][]workspace.Entry
-	treeErr         map[string]string
-	treeBusy        map[string]bool
-	expanded        map[string]bool
-	findQuery       string
-	findOpts        workspace.SearchOptions
-	findRes         workspace.Result
-	findBusy        bool
-	findSeq         int
-	findFolded      map[string]bool
-	findFiltersOpen bool
-	findReplace     string
-	findReplaceOpen bool
-	git             workspace.Status
-	gitBusy         bool
-	gitPending      bool
-	gitRemoteBusy   bool
-	gitMarks        map[string]workspace.Change
-	gitLog          []workspace.CommitEntry
-	gitHistoryOpen  bool
-	gitFolded       map[gitGroup]bool
-	gitQuick        *gitQuick
-	gitQuickOpen    bool
+	panel            Panel
+	lastPanel        Panel
+	treeRoot         string
+	tree             map[string][]workspace.Entry
+	treeErr          map[string]string
+	treeBusy         map[string]bool
+	expanded         map[string]bool
+	findQuery        string
+	findOpts         workspace.SearchOptions
+	findRes          workspace.Result
+	findBusy         bool
+	findSeq          int
+	findFolded       map[string]bool
+	findFiltersOpen  bool
+	findReplace      string
+	findReplaceOpen  bool
+	git              workspace.Status
+	gitWorkdir       string
+	gitCheckoutBusy  bool
+	taskProjectOpen  bool
+	taskProjectQuery string
+	gitBusy          bool
+	gitPending       bool
+	gitRemoteBusy    bool
+	gitMarks         map[string]workspace.Change
+	gitLog           []workspace.CommitEntry
+	gitHistoryOpen   bool
+	gitFolded        map[gitGroup]bool
+	gitQuick         *gitQuick
+	gitQuickOpen     bool
 	// branchAnchor is the branch row the picker drops down from; the row
 	// is rebuilt every frame, so this is this frame's.
 	branchAnchor ui.Element
@@ -497,7 +507,10 @@ func Run() error {
 // publishes everything to the window on the UI thread.
 func (a *App) connect() {
 	go func() {
-		cli, err := codex.Start(codex.Options{Dir: a.cwd})
+		// Keep obsolete reasoning updates in saved history out of provider requests.
+		cli, err := codex.Start(codex.Options{
+			Dir: a.cwd, Args: []string{"-c", "features.reasoning_effort_override=false"},
+		})
 		if err != nil {
 			a.update(func() {
 				a.conn = ConnFailed
@@ -577,8 +590,12 @@ func (a *App) connect() {
 				a.startupFile = ""
 				a.openFileTab(a.absPath(path), 0)
 			}
+			if a.page == PageHome && !a.cwdChosen && a.startupPrompt == "" && a.draft == "" {
+				a.changeProject(a.defaultTaskProject(), a.refreshTaskGit)
+			}
 			// A panel restored from the last session loads its contents.
 			a.syncPanel()
+			a.refreshTaskGit()
 			// So does the drawer: a terminal left open comes back with a
 			// shell in it, not an empty frame, and takes the keyboard
 			// unless something else was asked for.
@@ -641,6 +658,11 @@ func (a *App) session(id string) *Session { return a.sessions[id] }
 
 // newThread resets the main pane to an empty conversation.
 func (a *App) newThread() {
+	a.changeProject(a.defaultTaskProject(), a.resetThread)
+}
+
+func (a *App) resetThread() {
+	a.taskProjectOpen = false
 	a.current = nil
 	a.lastThread = ""
 	a.tabIndex = -1
@@ -650,6 +672,7 @@ func (a *App) newThread() {
 	a.clearAttachments()
 	a.pushHist("")
 	a.syncWorkspace()
+	a.refreshTaskGit()
 }
 
 // showPage leaves the tabs where they are and shows a page instead.
@@ -748,16 +771,22 @@ func (a *App) loadThread(s *Session) {
 		return
 	}
 	s.Loading = true
-	id := s.Info.ID
+	id, cli := s.Info.ID, a.cli
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
-		info, turns, err := a.cli.ResumeThread(ctx, id, codex.ResumeOptions{})
+		info, turns, writerBusy, err := cli.OpenThread(ctx, id)
 		a.update(func() {
 			s.Loading = false
 			if err != nil {
 				s.Err = err.Error()
 				return
+			}
+			s.Err = ""
+			s.WriterBusy = writerBusy
+			if writerBusy {
+				s.Active = false
+				s.TurnID = ""
 			}
 			if info.ID != "" {
 				s.Info = info
@@ -766,9 +795,23 @@ func (a *App) loadThread(s *Session) {
 				for _, it := range t.Items {
 					a.upsert(s, it)
 				}
-				if t.Status == "inProgress" {
+				if t.Status == "inProgress" && !writerBusy {
 					s.Active = true
 					s.TurnID = t.ID
+					if s.started.IsZero() {
+						s.started = t.StartedAt
+					}
+				} else {
+					s.finishTurn(t.ID, t.Status, t.Duration)
+				}
+			}
+			start := len(s.Items)
+			for start > 0 && s.Items[start-1].Kind != codex.KindUserMessage {
+				start--
+			}
+			if !writerBusy {
+				for _, item := range s.Items[start:] {
+					a.queueAsyncForm(s, item)
 				}
 			}
 			s.list.ScrollToEnd()
@@ -777,7 +820,9 @@ func (a *App) loadThread(s *Session) {
 }
 
 // pickFolder asks the system for a folder and moves the whole page to it.
-func (a *App) pickFolder() {
+func (a *App) pickFolder() { a.pickProjectFolder(a.switchWorkspace) }
+
+func (a *App) pickProjectFolder(selectProject func(string)) {
 	cwd := a.cwd
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -794,7 +839,7 @@ func (a *App) pickFolder() {
 		if len(paths) == 0 {
 			return
 		}
-		a.update(func() { a.switchWorkspace(paths[0]) })
+		a.update(func() { selectProject(paths[0]) })
 	}()
 }
 
@@ -812,7 +857,7 @@ func (a *App) switchWorkspace(path string) {
 	}
 	path = filepath.Clean(path)
 	if projectKey(path) == projectKey(a.cwd) {
-		a.newThread()
+		a.resetThread()
 		return
 	}
 	a.openProject(path)
@@ -895,14 +940,11 @@ func (a *App) recentDirs() []string {
 func (a *App) send() {
 	text := strings.TrimSpace(a.draft)
 	s, cli := a.current, a.cli
-	if cli == nil || text == "" && len(a.attachments) == 0 ||
-		s != nil && (s.Loading && s.Info.ID == "" || s.Active && s.TurnID == "") {
+	if cli == nil || a.gitCheckoutBusy || text == "" && len(a.attachments) == 0 ||
+		s != nil && (s.Loading || s.WriterBusy || s.Active && s.TurnID == "") {
 		return
 	}
-	opts := codex.TurnOptions{
-		Model: a.model, Effort: a.effort, Approval: a.approvalPolicy,
-		Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Images: a.attachmentImages(),
-	}
+	opts := a.turnOptions(a.attachmentImages())
 	// File references carry their path in the text the agent sees.
 	prompt := text + a.attachmentNotes()
 	attachments := a.attachments
@@ -923,18 +965,35 @@ func (a *App) send() {
 		return
 	}
 	a.appendLocalUser(s, prompt, opts.Images)
-	if s.Active {
-		threadID, turnID := s.Info.ID, s.TurnID
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if err := cli.SteerTurn(ctx, threadID, turnID, prompt, opts.Images...); err != nil {
-				a.update(func() { s.Err = err.Error() })
-			}
-		}()
+	a.sendToSession(cli, s, prompt, opts, nil)
+}
+
+func (a *App) turnOptions(images []string) codex.TurnOptions {
+	return codex.TurnOptions{
+		Model: a.model, Effort: a.selectedEffort(), Approval: a.approvalPolicy,
+		Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Images: images,
+	}
+}
+
+func (a *App) sendToSession(cli *codex.Client, s *Session, text string, opts codex.TurnOptions, done func(error)) {
+	if !s.Active {
+		a.startTurn(cli, s, text, opts, done)
 		return
 	}
-	a.startTurn(cli, s, prompt, opts)
+	threadID, turnID := s.Info.ID, s.TurnID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err := cli.SteerTurn(ctx, threadID, turnID, text, opts.Images...)
+		a.update(func() {
+			if err != nil {
+				s.Err = err.Error()
+			}
+			if done != nil {
+				done(err)
+			}
+		})
+	}()
 }
 
 func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text string, opts codex.TurnOptions, restoreDraft func()) {
@@ -964,11 +1023,11 @@ func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text string, opts
 			a.saveState()
 		}
 		a.appendLocalUser(s, text, opts.Images)
-		a.startTurn(cli, s, text, opts)
+		a.startTurn(cli, s, text, opts, nil)
 	})
 }
 
-func (a *App) startTurn(cli *codex.Client, s *Session, text string, opts codex.TurnOptions) {
+func (a *App) startTurn(cli *codex.Client, s *Session, text string, opts codex.TurnOptions, done func(error)) {
 	threadID := s.Info.ID
 	s.Plan, s.planOpen = nil, false
 	s.Active = true
@@ -980,6 +1039,9 @@ func (a *App) startTurn(cli *codex.Client, s *Session, text string, opts codex.T
 		id, err := cli.StartTurn(ctx, threadID, text, opts)
 		a.debugf("turn start id=%s err=%v", id, err)
 		a.update(func() {
+			if done != nil {
+				done(err)
+			}
 			if err != nil {
 				s.Active = false
 				s.Err = err.Error()
@@ -1012,11 +1074,20 @@ func (a *App) upsert(s *Session, it *codex.Item) {
 		return
 	}
 	if old, ok := s.index[it.ID]; ok {
+		if it.TurnID == "" {
+			it.TurnID = old.TurnID
+		}
+		if len(it.AsyncQuestions) == 0 {
+			it.AsyncQuestions = old.AsyncQuestions
+		}
+		if it.Output == "" {
+			it.Output = old.Output
+		}
 		*old = *it
 		return
 	}
 	// The server's own copy of a message replaces the optimistic one.
-	if it.Kind == codex.KindUserMessage && !strings.HasPrefix(it.ID, "local-") {
+	if it.Kind == codex.KindUserMessage && len(it.Replies) == 0 && !strings.HasPrefix(it.ID, "local-") {
 		for i, existing := range s.Items {
 			if strings.HasPrefix(existing.ID, "local-") {
 				s.Items = append(s.Items[:i], s.Items[i+1:]...)
@@ -1033,7 +1104,7 @@ func (a *App) interrupt() { a.interruptTurn(a.current) }
 
 // interruptTurn stops the turn a conversation has in flight.
 func (a *App) interruptTurn(s *Session) {
-	if s == nil || !s.Active || s.Info.ID == "" || a.cli == nil {
+	if s == nil || s.WriterBusy || !s.Active || s.Info.ID == "" || a.cli == nil {
 		return
 	}
 	go func() {
@@ -1152,9 +1223,14 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 	a.debugf("notify %s %s", method, truncateJSON(params))
 	var base struct {
 		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
 	}
 	_ = json.Unmarshal(params, &base)
 	s := a.session(base.ThreadID)
+	turnID := base.TurnID
+	if s != nil && turnID == "" {
+		turnID = s.TurnID
+	}
 	switch method {
 	case "turn/started":
 		var p struct {
@@ -1176,24 +1252,42 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		}
 		s.started = time.Now()
 	case "turn/completed":
-		var p struct {
-			Turn struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
-				Error  *struct {
-					Message string `json:"message"`
-				} `json:"error"`
-			} `json:"turn"`
-		}
-		_ = json.Unmarshal(params, &p)
 		if s == nil {
 			return
 		}
-		s.Active = false
-		s.TurnID = ""
-		if p.Turn.Error != nil && p.Turn.Error.Message != "" {
-			s.Err = p.Turn.Error.Message
+		var p struct {
+			Turn json.RawMessage `json:"turn"`
 		}
+		_ = json.Unmarshal(params, &p)
+		turn, err := codex.ParseTurn(p.Turn)
+		if err != nil || turn.ID == "" {
+			return
+		}
+		if s.TurnID == "" || s.TurnID == turn.ID {
+			if turn.Duration == 0 && !s.started.IsZero() {
+				turn.Duration = time.Since(s.started)
+			}
+			s.Active = false
+			s.TurnID = ""
+			s.started = time.Time{}
+			if turn.Error != "" {
+				s.Err = turn.Error
+			}
+		}
+		for _, item := range turn.Items {
+			a.queueAsyncForm(s, item)
+			if current := s.index[item.ID]; current == nil || !current.Complete {
+				a.upsert(s, item)
+			} else {
+				if current.Phase == "" {
+					current.Phase = item.Phase
+				}
+				if len(item.AsyncQuestions) != 0 {
+					current.AsyncQuestions = item.AsyncQuestions
+				}
+			}
+		}
+		s.finishTurn(turn.ID, turn.Status, turn.Duration)
 		s.Info.UpdatedAt = time.Now()
 		a.touch(s.Info.ID)
 	case "item/started", "item/completed":
@@ -1209,31 +1303,47 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			return
 		}
 		it := codex.ParseItem(p.Item)
-		if it != nil && method == "item/started" {
-			it.Complete = false
+		if it != nil {
+			it.TurnID = turnID
+			it.Complete = method == "item/completed"
 		}
 		a.upsert(s, it)
-		if s == a.current {
-			s.list.ScrollToEnd()
+		if it != nil && it.Complete {
+			a.queueAsyncForm(s, it)
+			if it.Kind == codex.KindUserMessage {
+				a.resolveAsyncReply(s, it.Text)
+			}
 		}
 	case "item/agentMessage/delta":
-		a.appendDelta(s, params, "agent")
+		a.appendDelta(s, params, turnID, codex.KindAgentMessage, "agent")
 	case "item/plan/delta":
-		a.appendDelta(s, params, "plan")
+		a.appendDelta(s, params, turnID, codex.KindPlan, "plan")
 	case "item/commandExecution/outputDelta":
-		a.appendDelta(s, params, "output")
-	case "item/reasoning/summaryTextDelta":
+		a.appendDelta(s, params, turnID, codex.KindCommand, "output")
+	case "item/mcpToolCall/progress":
+		var p struct {
+			ItemID  string `json:"itemId"`
+			Message string `json:"message"`
+		}
+		if s != nil && json.Unmarshal(params, &p) == nil && p.ItemID != "" {
+			a.itemFor(s, p.ItemID, turnID, codex.KindMCPTool).Output = p.Message
+		}
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 		var p struct {
 			ItemID       string `json:"itemId"`
 			Delta        string `json:"delta"`
 			SummaryIndex int    `json:"summaryIndex"`
+			ContentIndex int    `json:"contentIndex"`
 		}
-		_ = json.Unmarshal(params, &p)
-		if s == nil {
+		if s == nil || json.Unmarshal(params, &p) != nil || p.ItemID == "" || p.SummaryIndex < 0 || p.ContentIndex < 0 {
 			return
 		}
-		it := a.itemFor(s, p.ItemID, codex.KindReasoning)
-		it.AppendDelta("reasoning", p.Delta, p.SummaryIndex)
+		it := a.itemFor(s, p.ItemID, turnID, codex.KindReasoning)
+		if method == "item/reasoning/textDelta" {
+			it.AppendDelta("reasoningText", p.Delta, p.ContentIndex)
+		} else {
+			it.AppendDelta("reasoning", p.Delta, p.SummaryIndex)
+		}
 	case "item/reasoning/summaryPartAdded":
 		// A new summary part begins; the next delta indexes it.
 	case "turn/plan/updated":
@@ -1302,7 +1412,7 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 	}
 }
 
-func (a *App) appendDelta(s *Session, params json.RawMessage, kind string) {
+func (a *App) appendDelta(s *Session, params json.RawMessage, turnID string, kind codex.ItemKind, deltaType string) {
 	if s == nil {
 		return
 	}
@@ -1311,18 +1421,21 @@ func (a *App) appendDelta(s *Session, params json.RawMessage, kind string) {
 		Delta  string `json:"delta"`
 	}
 	_ = json.Unmarshal(params, &p)
-	it := a.itemFor(s, p.ItemID, codex.KindAgentMessage)
-	it.AppendDelta(kind, p.Delta, 0)
+	it := a.itemFor(s, p.ItemID, turnID, kind)
+	it.AppendDelta(deltaType, p.Delta, 0)
 }
 
-func (a *App) itemFor(s *Session, id string, kind codex.ItemKind) *codex.Item {
+func (a *App) itemFor(s *Session, id, turnID string, kind codex.ItemKind) *codex.Item {
 	if id == "" {
 		id = "pending"
 	}
 	if it, ok := s.index[id]; ok {
+		if it.TurnID == "" {
+			it.TurnID = turnID
+		}
 		return it
 	}
-	it := &codex.Item{ID: id, Kind: kind, StartedAt: time.Now()}
+	it := &codex.Item{ID: id, TurnID: turnID, Kind: kind, StartedAt: time.Now()}
 	a.upsert(s, it)
 	return it
 }
@@ -1453,20 +1566,32 @@ func (a *App) removeApproval(id int64) {
 }
 
 func (a *App) approvalFor(threadID string) *Approval {
+	var async *Approval
 	for _, ap := range a.approvals {
-		if ap.ThreadID == "" || ap.ThreadID == threadID {
+		if ap.ThreadID != "" && ap.ThreadID != threadID {
+			continue
+		}
+		if ap.AsyncItem == "" {
 			return ap
 		}
+		if async == nil {
+			async = ap
+		}
 	}
-	return nil
+	return async
 }
 
 func (a *App) answer(ap *Approval, value string) {
+	if ap.AsyncItem != "" {
+		a.answerAsyncForm(ap, value)
+		return
+	}
 	cli := a.cli
 	if ap.Busy || cli == nil {
 		return
 	}
 	var result any
+	var replies []codex.UserReply
 	switch ap.Kind {
 	case "command", "fileChange":
 		result = map[string]any{"decision": value}
@@ -1481,7 +1606,17 @@ func (a *App) answer(ap *Approval, value string) {
 		}
 		result = map[string]any{"permissions": perms, "scope": "turn"}
 	case "userInput":
-		result = map[string]any{"answers": questionAnswers(ap.Questions, value == "submit")}
+		answers := questionAnswers(ap.Questions, value == "submit")
+		result = map[string]any{"answers": answers}
+		for _, q := range ap.Questions {
+			if answer, ok := answers[q.ID]; ok {
+				displayed := answer["answers"][0]
+				if q.IsSecret {
+					displayed = "••••••"
+				}
+				replies = append(replies, codex.UserReply{Question: formQuestionTitle(q.Question), Answer: displayed})
+			}
+		}
 	case "elicitation":
 		reply := map[string]any{"action": value}
 		if value == "accept" {
@@ -1491,8 +1626,21 @@ func (a *App) answer(ap *Approval, value string) {
 				return
 			}
 			reply["content"] = content
+			for _, field := range ap.Form.Fields {
+				if answer, ok := content[field.ID]; ok {
+					replies = append(replies, codex.UserReply{Question: field.Title, Answer: formReplyValue(answer)})
+				}
+			}
 		}
 		result = reply
+	}
+	s := a.session(ap.ThreadID)
+	if ap.ThreadID == "" {
+		s = a.current
+	}
+	turnID := ""
+	if s != nil {
+		turnID = s.TurnID
 	}
 	ap.Busy = true
 	go func() {
@@ -1500,6 +1648,7 @@ func (a *App) answer(ap *Approval, value string) {
 		a.update(func() {
 			if err == nil {
 				a.removeApproval(ap.ReqID)
+				a.addFormReply(s, turnID, ap.ReqID, replies)
 			} else {
 				ap.Busy = false
 				a.setNotice("提交失败：" + err.Error())

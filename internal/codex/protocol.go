@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -154,10 +155,13 @@ func (c *Client) ListThreads(ctx context.Context, archived bool, limit int) ([]S
 		return nil, err
 	}
 	out := make([]SessionInfo, 0, len(res.Data))
+	seen := make(map[string]bool, len(res.Data))
 	for _, t := range res.Data {
-		if t.Ephemeral {
+		if t.Ephemeral || t.ID == "" || seen[t.ID] {
 			continue
 		}
+		// The list is sorted by update time, so the first record wins.
+		seen[t.ID] = true
 		out = append(out, t.info())
 	}
 	return out, nil
@@ -247,6 +251,28 @@ func (c *Client) ResumeThread(ctx context.Context, id string, opts ResumeOptions
 	return res.Thread.info(), turns, nil
 }
 
+// OpenThread opens a conversation for normal use, or reads its history
+// without taking the writer lock if a different client still owns it.
+func (c *Client) OpenThread(ctx context.Context, id string) (SessionInfo, []Turn, bool, error) {
+	info, turns, err := c.ResumeThread(ctx, id, ResumeOptions{})
+	var rpc *RPCError
+	if !errors.As(err, &rpc) || rpc.Code != -32600 || !strings.Contains(rpc.Message, "already has an active writer") {
+		return info, turns, false, err
+	}
+	var res struct {
+		Thread threadPayload `json:"thread"`
+	}
+	err = c.Call(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": true}, &res)
+	if err != nil {
+		return SessionInfo{}, nil, true, err
+	}
+	turns, err = c.ListTurns(ctx, id, 120)
+	if err != nil && len(res.Thread.Turns) != 0 {
+		turns, err = parseTurns(res.Thread.Turns), nil
+	}
+	return res.Thread.info(), turns, true, err
+}
+
 // Turn is a user request and the work the agent did for it.
 type Turn struct {
 	ID          string
@@ -278,33 +304,50 @@ func (c *Client) ListTurns(ctx context.Context, threadID string, limit int) ([]T
 	return parseTurns(res.Data), nil
 }
 
+// ParseTurn decodes the turn snapshot carried by a turn notification.
+func ParseTurn(raw json.RawMessage) (Turn, error) {
+	var payload rawTurn
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return Turn{}, err
+	}
+	return payload.turn(), nil
+}
+
 func parseTurns(raw []rawTurn) []Turn {
 	turns := make([]Turn, 0, len(raw))
 	for _, rt := range raw {
-		t := Turn{ID: rt.ID, Status: rt.Status}
-		for _, r := range rt.Items {
-			if it := ParseItem(r); it != nil {
-				t.Items = append(t.Items, it)
-			}
-		}
-		if len(rt.Error) > 0 && string(rt.Error) != "null" {
-			var e struct {
-				Message string `json:"message"`
-			}
-			if json.Unmarshal(rt.Error, &e) == nil {
-				t.Error = e.Message
-			}
-		}
-		if rt.StartedAt > 0 {
-			t.StartedAt = time.UnixMilli(rt.StartedAt)
-		}
-		if rt.CompletedAt > 0 {
-			t.CompletedAt = time.UnixMilli(rt.CompletedAt)
-		}
-		t.Duration = time.Duration(rt.DurationMs) * time.Millisecond
-		turns = append(turns, t)
+		turns = append(turns, rt.turn())
 	}
 	return turns
+}
+
+func (rt rawTurn) turn() Turn {
+	t := Turn{ID: rt.ID, Status: rt.Status}
+	for _, r := range rt.Items {
+		if it := ParseItem(r); it != nil {
+			it.TurnID = rt.ID
+			t.Items = append(t.Items, it)
+		}
+	}
+	if len(rt.Error) > 0 && string(rt.Error) != "null" {
+		var e struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(rt.Error, &e) == nil {
+			t.Error = e.Message
+		}
+	}
+	if rt.StartedAt > 0 {
+		t.StartedAt = time.Unix(rt.StartedAt, 0)
+	}
+	if rt.CompletedAt > 0 {
+		t.CompletedAt = time.Unix(rt.CompletedAt, 0)
+	}
+	t.Duration = time.Duration(rt.DurationMs) * time.Millisecond
+	if t.Duration == 0 && !t.StartedAt.IsZero() && t.CompletedAt.After(t.StartedAt) {
+		t.Duration = t.CompletedAt.Sub(t.StartedAt)
+	}
+	return t
 }
 
 // TurnOptions overrides the thread's settings for one turn.

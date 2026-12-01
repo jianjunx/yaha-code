@@ -391,6 +391,7 @@ func (a *App) agentSettings(c *ui.Context) {
 				})
 				b.Label(label).AccessSelected(a.model == model).OnClick(func() {
 					a.model = model
+					a.effort = a.selectedEffort()
 					a.saveState()
 				})
 			}
@@ -398,7 +399,7 @@ func (a *App) agentSettings(c *ui.Context) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
 			ui.Text(c, "推理强度").FontSize(12).TextColor(design.Ink2)
 			a.effortSlider(c)
-			ui.Text(c, effortLabel(a.effort)).FontSize(11.5).TextColor(design.Ink2)
+			ui.Text(c, effortLabel(a.selectedEffort())).FontSize(11.5).TextColor(design.Ink2)
 		})
 	})
 	settingsCard(c, kit.Corner, "权限", nil, func() {
@@ -424,15 +425,6 @@ func (a *App) agentSettings(c *ui.Context) {
 			}
 		})
 	})
-}
-
-func effortIndex(v string) int {
-	for i, e := range effortOptions {
-		if e.value == v {
-			return i
-		}
-	}
-	return 1
 }
 
 // workspaceSettings is the folder this window works in.

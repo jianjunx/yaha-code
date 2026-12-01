@@ -48,6 +48,12 @@ func fakeServer() {
 			send(map[string]any{"id": *msg.ID, "result": map[string]any{
 				"userAgent": "fake", "platformFamily": "unix", "platformOs": "macos",
 			}})
+		case "thread/list":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{"data": []any{
+				map[string]any{"id": "same-id", "name": "Same title", "updatedAt": 300},
+				map[string]any{"id": "same-id", "name": "Old title", "updatedAt": 200},
+				map[string]any{"id": "other-id", "name": "Same title", "updatedAt": 100},
+			}}})
 		case "thread/start":
 			send(map[string]any{"id": *msg.ID, "result": map[string]any{
 				"thread": map[string]any{
@@ -58,6 +64,22 @@ func fakeServer() {
 				},
 			}})
 			notify("thread/started", map[string]any{"thread": map[string]any{"id": "thr_1"}})
+		case "thread/resume":
+			send(map[string]any{"id": *msg.ID, "error": map[string]any{
+				"code": -32600, "message": "thread locked already has an active writer",
+			}})
+		case "thread/read":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{
+				"thread": map[string]any{"id": "locked"},
+			}})
+		case "thread/turns/list":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{
+				"data": []any{map[string]any{
+					"id": "saved-turn", "status": "completed", "items": []any{
+						map[string]any{"id": "saved-item", "type": "agentMessage", "text": "Saved reply"},
+					},
+				}},
+			}})
 		case "turn/start":
 			var turn struct {
 				ApprovalPolicy, ApprovalsReviewer string
@@ -158,12 +180,21 @@ func TestClientLifecycle(t *testing.T) {
 	var gotMu sync.Mutex
 	var got []string
 	events := make(chan string, 64)
+	deltas := make(chan string, 2)
 	approvals := make(chan ServerRequest, 1)
 	c.Notify = func(method string, params json.RawMessage) {
 		gotMu.Lock()
 		got = append(got, method)
 		gotMu.Unlock()
 		events <- method
+		if method == "item/agentMessage/delta" {
+			var p struct {
+				Delta string `json:"delta"`
+			}
+			if json.Unmarshal(params, &p) == nil {
+				deltas <- p.Delta
+			}
+		}
 	}
 	c.Request = func(req ServerRequest) {
 		approvals <- req
@@ -182,6 +213,16 @@ func TestClientLifecycle(t *testing.T) {
 	case req := <-approvals:
 		if req.Method != "item/commandExecution/requestApproval" {
 			t.Fatalf("approval method = %s", req.Method)
+		}
+		for _, want := range []string{"Hi ", "there"} {
+			select {
+			case delta := <-deltas:
+				if delta != want {
+					t.Fatalf("live delta = %q, want %q", delta, want)
+				}
+			default:
+				t.Fatalf("missing live delta %q before approval and turn completion", want)
+			}
 		}
 		if err := c.Respond(req.ID, "accept"); err != nil {
 			t.Fatalf("respond: %v", err)
@@ -250,5 +291,55 @@ func TestParseItem(t *testing.T) {
 	it.AppendDelta("reasoning", "b", 1)
 	if fmt.Sprint(it.Summary) != "[a b]" {
 		t.Fatalf("summary = %v", it.Summary)
+	}
+}
+
+func TestParseTurnHistoryKeepsFoldMetadata(t *testing.T) {
+	var raw []rawTurn
+	err := json.Unmarshal([]byte(`[{
+		"id":"turn-1","status":"completed","startedAt":1700000000,"completedAt":1700000334,
+		"items":[{"id":"answer","type":"agentMessage","phase":"final_answer","text":"Done"}]
+	}]`), &raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := parseTurns(raw)[0]
+	if turn.Duration != 334*time.Second || turn.StartedAt.Unix() != 1700000000 {
+		t.Fatalf("unexpected timing: %+v", turn)
+	}
+	if len(turn.Items) != 1 || turn.Items[0].TurnID != turn.ID || turn.Items[0].Phase != "final_answer" {
+		t.Fatalf("unexpected reply metadata: %+v", turn.Items)
+	}
+}
+
+func TestOpenThreadWithActiveWriterLoadsHistory(t *testing.T) {
+	t.Setenv("MYCODEX_FAKE_SERVER", "1")
+	c, err := Start(Options{Path: os.Args[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	info, turns, busy, err := c.OpenThread(ctx, "locked")
+	if err != nil || !busy || info.ID != "locked" || len(turns) != 1 ||
+		len(turns[0].Items) != 1 || turns[0].Items[0].Text != "Saved reply" {
+		t.Fatalf("history fallback: thread=%q busy=%v turns=%+v err=%v", info.ID, busy, turns, err)
+	}
+}
+
+func TestListThreadsKeepsNewestRecordForEachID(t *testing.T) {
+	t.Setenv("MYCODEX_FAKE_SERVER", "1")
+	c, err := Start(Options{Path: os.Args[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	threads, err := c.ListThreads(ctx, false, 20)
+	if err != nil || len(threads) != 2 || threads[0].ID != "same-id" ||
+		threads[0].Name != "Same title" || threads[1].ID != "other-id" {
+		t.Fatalf("unexpected thread list: %+v, err=%v", threads, err)
 	}
 }

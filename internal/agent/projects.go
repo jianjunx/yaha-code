@@ -90,7 +90,9 @@ func (a *App) snapshotTabs() []tabState {
 }
 
 // restoreTabs builds the live strip from what a project left behind.
-func (a *App) restoreTabs(key string) {
+func (a *App) restoreTabs(key string) { a.restoreProjectTabs(key, true) }
+
+func (a *App) restoreProjectTabs(key string, activate bool) {
 	a.tabs = nil
 	a.tabIndex = -1
 	a.current = nil
@@ -120,7 +122,7 @@ func (a *App) restoreTabs(key string) {
 					Wrap: ts.Wrap, Preview: ts.Preview, Loading: true})
 			}
 		}
-		if saved.Index >= 0 && saved.Index < len(a.tabs) {
+		if activate && saved.Index >= 0 && saved.Index < len(a.tabs) {
 			a.tabIndex = saved.Index
 		}
 	}
@@ -131,25 +133,34 @@ func (a *App) restoreTabs(key string) {
 
 // openProject moves the window to another folder, bringing back that
 // project's strip and leaving the one on screen in its place.
-func (a *App) openProject(path string) {
+func (a *App) openProject(path string) { a.changeProject(path, nil) }
+
+// A home callback keeps the new-task page in front of the restored tabs.
+func (a *App) changeProject(path string, home func()) {
 	path = projectKey(path)
 	// Entering a folder is also how a removed project comes back — even the
 	// one already on screen, whose strip is left alone below.
 	delete(a.removed, path)
 	if path == projectKey(a.cwd) {
+		if home != nil {
+			home()
+		}
 		return
 	}
 	// The strip is stashed and rebuilt from disk on the way back, so edits
 	// that are not saved would be gone: ask about them before switching.
 	// The switch repeats behind the answer, when the tabs read clean.
 	if keys := a.dirtyFileKeys(); len(keys) > 0 {
-		a.askSaveMany(keys, func() { a.openProject(path) })
+		a.askSaveMany(keys, func() { a.changeProject(path, home) })
 		return
 	}
 	a.stashTabs()
 	a.cwd = path
 	a.cwdChosen = true
-	a.restoreTabs(path)
+	a.restoreProjectTabs(path, home == nil)
+	if home != nil {
+		home()
+	}
 	// After the restore, so the state carries this project's own strip
 	// rather than the one the window walked in with.
 	a.saveState()

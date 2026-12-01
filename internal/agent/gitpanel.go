@@ -44,6 +44,13 @@ func (a *App) refreshGit() {
 		}
 		a.update(func() {
 			a.gitBusy = false
+			if root != a.workdir() {
+				if a.gitPending {
+					a.refreshGit()
+				}
+				return
+			}
+			a.gitWorkdir = root
 			a.git = st
 			a.gitLog = log
 			a.branches = branches
@@ -213,10 +220,11 @@ func (a *App) gitBranchRow(c *ui.Context) {
 // wanting that work, not a detached HEAD.
 func (a *App) checkout(ref string) {
 	st := a.git
-	if ref == "" || ref == st.Branch {
+	if a.gitCheckoutBusy || ref == "" || ref == st.Branch {
 		return
 	}
 	remote := a.isRemoteRef(ref)
+	a.gitCheckoutBusy = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
@@ -228,11 +236,12 @@ func (a *App) checkout(ref string) {
 		} else {
 			err = workspace.Checkout(ctx, st.Root, ref)
 		}
-		if err != nil {
-			a.update(func() { a.setNotice("切换失败：" + shortErr(err.Error())) })
-			return
-		}
 		a.update(func() {
+			a.gitCheckoutBusy = false
+			if err != nil {
+				a.setNotice("切换失败：" + shortErr(err.Error()))
+				return
+			}
 			a.setNotice(done)
 			a.closeDiffTabs()
 			a.refreshTree(a.workdir())

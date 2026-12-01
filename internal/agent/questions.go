@@ -13,6 +13,7 @@ type InputQuestion struct {
 	ID       string
 	Header   string
 	Question string
+	IsSecret bool
 	Options  []InputOption
 	Answer   string `json:"-"`
 }
@@ -49,8 +50,11 @@ func (a *App) questionForm(c *ui.Context, ap *Approval) {
 							q.Answer = opt.Label
 						})
 					}
-					ui.TextInput(c, &q.Answer).WidthPercent(100).
+					input := ui.TextInput(c, &q.Answer).WidthPercent(100).
 						Placeholder("输入自定义答案").Label(q.Question)
+					if q.IsSecret {
+						input.Password()
+					}
 				})
 			}
 		})
