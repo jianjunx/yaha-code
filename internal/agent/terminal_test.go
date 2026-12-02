@@ -1,37 +1,41 @@
 package agent
 
 import (
+	"io"
+	"net"
+	"strings"
 	"testing"
 
-	"my-codex/internal/shell"
-
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
 
-// termApp is a window whose drawer holds one shell that has printed a
-// prompt and left it open, as a real one does while it waits for a command.
+// The connection keeps terminal tests independent of the user's shell configuration.
+func terminalFixture(t *testing.T, text string) *terminal.Terminal {
+	t.Helper()
+	client, server := net.Pipe()
+	term, err := terminal.New(terminal.Options{Conn: client, NoExitMessage: true,
+		Font: terminal.Font{Size: 13}, Padding: terminal.Padding{X: 10, Y: 4}, Cursor: terminal.CursorBar})
+	if err != nil {
+		client.Close()
+		server.Close()
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, server) }()
+	t.Cleanup(func() { term.Close(); server.Close() })
+	term.Feed([]byte(text))
+	return term
+}
+
 func termApp(t *testing.T) (*App, *ui.Tester) {
 	t.Helper()
 	a := New()
-	// The folder has to exist here: opening the drawer with the one on
-	// screen still shell-less starts a shell in it.
 	a.cwd = t.TempDir()
 	a.conn = ConnReady
 	a.themeMode = "light"
 	a.termHeight = termDefaultHeight
 	a.termOpen = true
-	term := &termTab{
-		Name: "zsh",
-		Open: true,
-		Lines: []shell.Line{
-			{Runs: []shell.Run{
-				{Text: "➜ ", Style: shell.Style{Fg: "#1f7a4d", Bold: true}},
-				{Text: "my-codex ", Style: shell.Style{Fg: "#2f6fed", Bold: true}},
-			}},
-		},
-	}
-	term.List.FollowEnd = true
-	a.terms = []*termTab{term}
+	a.terms = []*termTab{{Name: "zsh", Term: terminalFixture(t, "> "), Dir: a.cwd, Hold: true}}
 	a.termIndex = 0
 	tt := ui.NewTester(a.view, 1180, 820)
 	tt.Frame()
@@ -39,103 +43,99 @@ func termApp(t *testing.T) (*App, *ui.Tester) {
 	return a, tt
 }
 
-// TestShellTakesTheKeyboardWhenItOpens: a drawer that comes forward has the
-// cursor blinking in it, and typing lands there without a click first.
 func TestShellTakesTheKeyboardWhenItOpens(t *testing.T) {
 	a, tt := termApp(t)
 	a.termOpen = false
 	a.toggleTerminal()
 	tt.Frame()
-	tt.Frame()
-
 	if active, _ := tt.TextInputActive(); !active {
-		t.Fatal("opening the drawer did not focus the command line")
-	}
-	tt.Type("ls")
-	tt.Frame()
-	if got := a.activeTerm().Input; got != "ls" {
-		t.Fatalf("typed into the session: got %q", got)
+		t.Fatal("opening the drawer did not focus the terminal")
 	}
 }
 
-// TestShellCursorSitsOnItsPrompt: the command line shares the row the shell
-// left open, so the cursor is where a terminal's would be — after the
-// prompt, not on a row of its own below it.
-func TestShellCursorSitsOnItsPrompt(t *testing.T) {
+func TestTerminalSpaceMovesCursorImmediately(t *testing.T) {
 	a, tt := termApp(t)
-	a.focusTerm()
+	before, ok := tt.TextCaret()
+	if !ok {
+		t.Fatal("terminal cursor missing")
+	}
+	a.activeTerm().Term.Feed([]byte("a"))
 	tt.Frame()
+	letter, _ := tt.TextCaret()
+	a.activeTerm().Term.Feed([]byte(" "))
 	tt.Frame()
+	space, _ := tt.TextCaret()
+	if letter.X <= before.X || space.X <= letter.X {
+		t.Fatalf("space did not advance cursor: before=%+v letter=%+v space=%+v", before, letter, space)
+	}
+	if d1, d2 := letter.X-before.X, space.X-letter.X; d1 != d2 {
+		t.Fatalf("space occupies %v, letter occupies %v", d2, d1)
+	}
+}
 
+func TestTerminalMouseSelectionCopiesText(t *testing.T) {
+	a, tt := termApp(t)
+	a.activeTerm().Term.Feed([]byte("\r\x1b[2Kcopy these words"))
+	tt.Frame()
+	area, ok := tt.Find("Terminal")
+	if !ok {
+		t.Fatal("terminal view missing")
+	}
 	caret, ok := tt.TextCaret()
 	if !ok {
-		t.Fatal("no caret: the command line is not focused")
+		t.Fatal("terminal cursor missing")
 	}
-	prompt, ok := tt.Find("➜")
-	if !ok {
-		t.Fatalf("prompt not drawn: %v", tt.Texts())
-	}
-	if caret.Y < prompt.Y || caret.Y > prompt.Y+prompt.H {
-		t.Fatalf("caret on another row: caret y=%v..%v, prompt y=%v..%v",
-			caret.Y, caret.Y+caret.H, prompt.Y, prompt.Y+prompt.H)
-	}
-	if caret.X < prompt.X+prompt.W {
-		t.Fatalf("caret before the prompt: x=%v, prompt ends at %v",
-			caret.X, prompt.X+prompt.W)
+	left := area.X + 10
+	cell := (caret.X - left) / float32(len("copy these words"))
+	y := caret.Y + caret.H/2
+	tt.Press(left+cell*.1, y)
+	tt.Move(left+cell*3.9, y)
+	tt.Release(left+cell*3.9, y)
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != "copy" {
+		t.Fatalf("selected text copied as %q", got)
 	}
 }
 
-// TestShellWaitsForTheWindow: a system dialog over the window at launch can
-// swallow the focus the drawer asked for, so the ask is kept until the
-// window can take the keyboard — and dropped then, not held forever.
 func TestShellWaitsForTheWindow(t *testing.T) {
 	a, tt := termApp(t)
 	tt.SetWindowActive(false)
 	a.focusTerm()
 	tt.Frame()
-	tt.Frame()
-	if active, _ := tt.TextInputActive(); active {
-		t.Fatal("took the keyboard while another window had it")
+	if !a.activeTerm().Hold {
+		t.Fatal("focus request lost while window inactive")
 	}
-
 	tt.SetWindowActive(true)
 	tt.Frame()
-	tt.Frame()
 	if active, _ := tt.TextInputActive(); !active {
-		t.Fatal("did not take the keyboard when the window came back")
-	}
-	if t2 := a.activeTerm(); !t2.Hold {
-		t.Fatal("the drawer lost its claim on the keyboard")
+		t.Fatal("terminal did not regain focus")
 	}
 }
 
-// TestShellKeepsTheKeyboardWhenItsPromptArrives: the shell prints its prompt
-// a beat after the drawer opens, which adds a row above the command line —
-// the drawer must not go deaf when the list shifts under it.
 func TestShellKeepsTheKeyboardWhenItsPromptArrives(t *testing.T) {
 	a, tt := termApp(t)
-	term := a.activeTerm()
-	term.Lines, term.Open = nil, false
-	a.focusTerm()
+	a.activeTerm().Term.Feed([]byte("\r\nnew prompt> "))
 	tt.Frame()
-	tt.Frame()
-
-	// The prompt lands, so the command line moves from the only row to the
-	// second one.
-	term.Lines = []shell.Line{{Runs: []shell.Run{
-		{Text: "➜ ", Style: shell.Style{Fg: "#1f7a4d"}},
-		{Text: "my-codex ", Style: shell.Style{Fg: "#2f6fed"}},
-	}}}
-	term.Open = true
-	tt.Frame()
-	tt.Frame()
-
 	if active, _ := tt.TextInputActive(); !active {
-		t.Fatal("the prompt took the keyboard away")
+		t.Fatal("terminal redraw lost keyboard focus")
 	}
-	tt.Type("ls")
-	tt.Frame()
-	if got := term.Input; got != "ls" {
-		t.Fatalf("typing went nowhere: got %q", got)
+}
+
+func TestProjectSwitchPreservesTerminalScreen(t *testing.T) {
+	a, _ := termApp(t)
+	root := a.cwd
+	original := a.activeTerm().Term
+	original.Feed([]byte("persistent output"))
+	other := t.TempDir()
+	a.changeProject(other, nil)
+	if len(a.terms) != 0 {
+		t.Fatal("another project reused the previous terminal")
+	}
+	a.changeProject(root, nil)
+	if tab := a.activeTerm(); tab == nil || tab.Term != original {
+		t.Fatal("project terminal was recreated")
+	}
+	if text := original.Text(); !strings.Contains(text, "persistent output") {
+		t.Fatalf("terminal output lost: %q", text)
 	}
 }

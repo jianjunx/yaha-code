@@ -185,7 +185,9 @@ type App struct {
 	focusCode string
 	// projectTabs are the strips of the projects that are not on screen,
 	// so each folder keeps its own tabs.
-	projectTabs map[string]projectTabs
+	projectTabs      map[string]projectTabs
+	projectDefaults  projectOptions
+	projectTerminals map[string]projectTerminal
 	// pinned threads and projects rise to the top of their list; a removed
 	// project stays out of the sidebar. All three survive a launch.
 	pinned         map[string]bool
@@ -416,6 +418,10 @@ func New() *App {
 	if st.Sandbox != "" {
 		app.sandbox = st.Sandbox
 	}
+	app.projectDefaults = *app.currentProjectOptions()
+	if saved, ok := app.projectTabs[projectKey(app.cwd)]; ok && saved.Options != nil {
+		app.restoreProjectOptions(app.cwd)
+	}
 	if id := os.Getenv("MYCODEX_OPEN"); id != "" {
 		app.lastThread = id
 	}
@@ -473,6 +479,18 @@ func Run() error {
 			a.mentionIndex.cancel()
 		}
 		flushState()
+		for _, term := range a.terms {
+			if term.Term != nil {
+				term.Term.Close()
+			}
+		}
+		for _, project := range a.projectTerminals {
+			for _, term := range project.terms {
+				if term.Term != nil {
+					term.Term.Close()
+				}
+			}
+		}
 		a.mu.Lock()
 		a.closed = true
 		cli := a.cli
@@ -572,17 +590,23 @@ func (a *App) connect() {
 			a.hookReview = nil
 			a.models = models
 			a.account, a.signedIn = account, signedIn
-			if cfg.Model != "" {
+			if saved := a.projectTabs[projectKey(a.cwd)]; saved.Options == nil && cfg.Model != "" {
 				a.model = cfg.Model
-			} else {
+			} else if saved.Options == nil {
 				for _, m := range models {
 					if m.IsDefault {
 						a.model = m.Model
 					}
 				}
 			}
-			if cfg.ReasoningEffort != "" {
+			if saved := a.projectTabs[projectKey(a.cwd)]; saved.Options == nil && cfg.ReasoningEffort != "" {
 				a.effort = cfg.ReasoningEffort
+			}
+			if cfg.Model != "" {
+				a.projectDefaults.Model = cfg.Model
+			}
+			if cfg.ReasoningEffort != "" {
+				a.projectDefaults.Effort = cfg.ReasoningEffort
 			}
 			if cfg.CWD != "" && !a.cwdChosen {
 				a.cwd = cfg.CWD
@@ -922,20 +946,7 @@ func (a *App) syncWorkspace() {
 	case PanelGit:
 		a.refreshGit()
 	}
-	// The shells belong to the project too: entering another folder restarts
-	// them there rather than leaving them in the one just left.
-	for _, t := range a.terms {
-		if t.Dir == root {
-			continue
-		}
-		t.Lines = nil
-		if a.termOpen {
-			a.startTerm(t, root)
-		} else if t.Term != nil {
-			t.Term.Close()
-			t.Term = nil
-		}
-	}
+
 }
 
 // recentDirs lists the folders this window has worked in, newest first.

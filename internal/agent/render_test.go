@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"my-codex/internal/codex"
-	"my-codex/internal/shell"
 	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo/ui"
@@ -370,33 +369,8 @@ func TestRenderScreens(t *testing.T) {
 
 	// The terminal drawer under the conversation.
 	a.termOpen = true
-	prompt := func(cmd string) shell.Line {
-		return shell.Line{Runs: []shell.Run{
-			{Text: "➜ ", Style: shell.Style{Fg: "#1f7a4d", Bold: true}},
-			{Text: "my-codex ", Style: shell.Style{Fg: "#2f6fed", Bold: true}},
-			{Text: cmd, Style: shell.Style{Fg: ""}},
-		}}
-	}
-	plain := func(text, color string) shell.Line {
-		return shell.Line{Runs: []shell.Run{{Text: text, Style: shell.Style{Fg: color}}}}
-	}
-	lines := []shell.Line{
-		prompt("git status -sb"),
-		plain("## main...origin/main [ahead 1]", "#8b8b90"),
-		plain(" M internal/agent/app.go", "#a63a31"),
-		plain(" M internal/agent/chat.go", "#a63a31"),
-		plain("?? internal/agent/terminal.go", "#a63a31"),
-		prompt("go test ./..."),
-		plain("ok  \tmy-codex/internal/agent\t0.42s", "#1f7a4d"),
-		plain("ok  \tmy-codex/internal/codex\t0.28s", "#1f7a4d"),
-		plain("ok  \tmy-codex/internal/design\t0.01s", "#1f7a4d"),
-		plain("ok  \tmy-codex/internal/kit\t0.02s", "#1f7a4d"),
-		plain("ok  \tmy-codex/internal/shell\t0.31s", "#1f7a4d"),
-		plain("ok  \tmy-codex/internal/workspace\t0.44s", "#1f7a4d"),
-		prompt(""),
-	}
-	term := &termTab{Name: "zsh", Lines: lines, Open: true, Hold: true}
-	term.List.FollowEnd = true
+	output := "> git status -sb\r\n## main...origin/main\r\n M internal/agent/app.go\r\n> go test ./...\r\nok internal/agent\r\nok internal/codex\r\n> "
+	term := &termTab{Name: "zsh", Term: terminalFixture(t, output), Hold: true}
 	a.terms = []*termTab{term}
 	a.termIndex = 0
 	write("chat-terminal.png", 1180, 900)
@@ -430,8 +404,7 @@ func TestRenderScreens(t *testing.T) {
 	a2.conn = ConnReady
 	a2.themeMode = "light"
 	a2.termOpen = true
-	t2 := &termTab{Name: "zsh", Lines: lines}
-	t2.List.FollowEnd = true
+	t2 := &termTab{Name: "zsh", Term: terminalFixture(t, output)}
 	a2.terms = []*termTab{t2}
 	a2.termIndex = 0
 	a = a2

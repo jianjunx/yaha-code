@@ -187,6 +187,7 @@ func (a *App) saveState() {
 		Tabs:     a.snapshotTabs(),
 		Index:    a.tabIndex,
 		Expanded: a.expandedUnder(key),
+		Options:  a.currentProjectOptions(),
 	}
 
 	stateMu.Lock()

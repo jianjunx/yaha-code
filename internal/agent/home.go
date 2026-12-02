@@ -111,6 +111,14 @@ func (a *App) composer(c *ui.Context) {
 	}
 	outer := ui.Column(c).Radius(design.RadiusCard).
 		Border(1, design.LineStrong).Background(design.Surface).Clip()
+	if paths := outer.DroppedFiles(); len(paths) > 0 {
+		for _, path := range paths {
+			a.addAttachment(path)
+		}
+	}
+	if dragged, ok := ui.Drop[treeDrag](outer); ok {
+		a.addAttachment(dragged.path)
+	}
 	outer.Children(func() {
 		if len(a.attachments) > 0 {
 			ui.Row(c).Gap(6).Padding(8, 12, 0, 12).Wrap().Children(func() {

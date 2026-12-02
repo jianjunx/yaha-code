@@ -476,7 +476,11 @@ func (a *App) aboutSettings(c *ui.Context) {
 		})
 		ui.Row(c).Gap(6).Children(func() {
 			kit.Meta(c, "引擎")
-			ui.Text(c, "codex app-server").Font(design.Mono).FontSize(11.5).
+			engine := "codex app-server"
+			if a.cli != nil {
+				engine = a.cli.BinaryPath()
+			}
+			ui.Text(c, engine).Font(design.Mono).FontSize(11.5).
 				TextColor(design.Ink2).Grow(1)
 		})
 	})

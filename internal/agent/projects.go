@@ -43,10 +43,19 @@ type tabState struct {
 // screen in it; -1 means the project was left on a page. Expanded is the
 // folders it had unfolded — a project remembers its own tree, not another
 // one's.
+type projectOptions struct {
+	Model    string `json:"model"`
+	Effort   string `json:"effort"`
+	Approval string `json:"approval"`
+	Reviewer string `json:"reviewer"`
+	Sandbox  string `json:"sandbox"`
+}
+
 type projectTabs struct {
-	Tabs     []tabState `json:"tabs"`
-	Index    int        `json:"index"`
-	Expanded []string   `json:"expanded,omitempty"`
+	Options  *projectOptions `json:"options,omitempty"`
+	Tabs     []tabState      `json:"tabs"`
+	Index    int             `json:"index"`
+	Expanded []string        `json:"expanded,omitempty"`
 }
 
 // expandedUnder lists the folders open in one project.
@@ -67,7 +76,7 @@ func (a *App) expandedUnder(root string) []string {
 func (a *App) stashTabs() {
 	key := projectKey(a.cwd)
 	a.projectTabs[key] = projectTabs{Tabs: a.snapshotTabs(), Index: a.tabIndex,
-		Expanded: a.expandedUnder(key)}
+		Expanded: a.expandedUnder(key), Options: a.currentProjectOptions()}
 }
 
 // snapshotTabs turns the live strip into what state.json keeps. Diffs and
@@ -131,6 +140,38 @@ func (a *App) restoreProjectTabs(key string, activate bool) {
 	}
 }
 
+func (a *App) currentProjectOptions() *projectOptions {
+	return &projectOptions{Model: a.model, Effort: a.effort, Approval: a.approvalPolicy, Reviewer: a.approvalReviewer, Sandbox: a.sandbox}
+}
+
+func (a *App) restoreProjectOptions(path string) {
+	options := a.projectDefaults
+	if saved, ok := a.projectTabs[projectKey(path)]; ok && saved.Options != nil {
+		options = *saved.Options
+	}
+	a.model, a.effort = options.Model, options.Effort
+	a.approvalPolicy, a.approvalReviewer, a.sandbox = options.Approval, options.Reviewer, options.Sandbox
+}
+
+type projectTerminal struct {
+	terms []*termTab
+	index int
+	open  bool
+}
+
+func (a *App) stashProjectTerminal() {
+	if a.projectTerminals == nil {
+		a.projectTerminals = make(map[string]projectTerminal)
+	}
+	a.projectTerminals[projectKey(a.cwd)] = projectTerminal{terms: a.terms, index: a.termIndex, open: a.termOpen}
+}
+
+func (a *App) restoreProjectTerminal(path string) {
+	saved := a.projectTerminals[projectKey(path)]
+	delete(a.projectTerminals, projectKey(path))
+	a.terms, a.termIndex, a.termOpen = saved.terms, saved.index, saved.open
+}
+
 // openProject moves the window to another folder, bringing back that
 // project's strip and leaving the one on screen in its place.
 func (a *App) openProject(path string) { a.changeProject(path, nil) }
@@ -155,7 +196,10 @@ func (a *App) changeProject(path string, home func()) {
 		return
 	}
 	a.stashTabs()
+	a.stashProjectTerminal()
 	a.cwd = path
+	a.restoreProjectOptions(path)
+	a.restoreProjectTerminal(path)
 	a.cwdChosen = true
 	a.restoreProjectTabs(path, home == nil)
 	if home != nil {

@@ -112,7 +112,7 @@ type Options struct {
 
 // Start launches `codex app-server` and returns a connected client.
 func Start(opts Options) (*Client, error) {
-	path, err := FindBinary(opts.Path)
+	path, searchPath, err := findBinary(opts.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +120,10 @@ func Start(opts Options) (*Client, error) {
 	cmd := exec.Command(path, args...)
 	cmd.Dir = opts.Dir
 	env := os.Environ()
+	if searchPath == "" {
+		searchPath = os.Getenv("PATH")
+	}
+	env = append(env, "PATH="+filepath.Dir(path)+string(os.PathListSeparator)+searchPath)
 	env = append(env, "RUST_BACKTRACE=1")
 	env = append(env, opts.Env...)
 	cmd.Env = env
@@ -323,19 +327,35 @@ func (c *Client) Done() <-chan struct{} { return c.done }
 func (c *Client) Stderr() string { return c.stderr.String() }
 
 // FindBinary locates the codex executable: an explicit path, $CODEX_PATH, the
-// PATH, then the places the Codex editor extensions cache it.
+// PATH, the login shell PATH, then the places editor extensions cache it.
 func FindBinary(explicit string) (string, error) {
+	path, _, err := findBinary(explicit)
+	return path, err
+}
+
+// BinaryPath identifies the CLI serving this connection.
+func (c *Client) BinaryPath() string {
+	if c.cmd == nil {
+		return ""
+	}
+	return c.cmd.Path
+}
+
+func findBinary(explicit string) (string, string, error) {
 	if explicit != "" {
 		if isExecutable(explicit) {
-			return explicit, nil
+			return explicit, "", nil
 		}
-		return "", fmt.Errorf("codex not executable: %s", explicit)
+		return "", "", fmt.Errorf("codex not executable: %s", explicit)
 	}
 	if p := os.Getenv("CODEX_PATH"); p != "" && isExecutable(p) {
-		return p, nil
+		return p, "", nil
 	}
 	if p, err := exec.LookPath("codex"); err == nil {
-		return p, nil
+		return p, "", nil
+	}
+	if path, searchPath := loginShellCodex(); path != "" {
+		return path, searchPath, nil
 	}
 	home, _ := os.UserHomeDir()
 	candidates := []string{
@@ -347,7 +367,7 @@ func FindBinary(explicit string) (string, error) {
 	}
 	for _, p := range candidates {
 		if isExecutable(p) {
-			return p, nil
+			return p, "", nil
 		}
 	}
 	// Codex for VS Code and Zed cache the CLI per version.
@@ -365,9 +385,33 @@ func FindBinary(explicit string) (string, error) {
 		}
 	}
 	if len(found) > 0 {
-		return found[len(found)-1], nil
+		return found[len(found)-1], "", nil
 	}
-	return "", errors.New("找不到 codex CLI：请安装 Codex CLI，或在设置里指定路径")
+	return "", "", errors.New("找不到 codex CLI：请安装 Codex CLI，或在设置里指定路径")
+}
+
+// Finder-launched apps do not inherit version-manager paths from the user's shell.
+func loginShellCodex() (string, string) {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/zsh"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shell, "-lic", `printf '\000%s\000%s\000' "$PATH" "$(command -v codex)"`)
+	output, err := cmd.Output()
+	if err != nil {
+		return "", ""
+	}
+	parts := strings.Split(string(output), "\x00")
+	if len(parts) < 4 {
+		return "", ""
+	}
+	searchPath, path := parts[len(parts)-3], parts[len(parts)-2]
+	if !filepath.IsAbs(path) || !isExecutable(path) {
+		return "", ""
+	}
+	return path, searchPath
 }
 
 func isExecutable(path string) bool {

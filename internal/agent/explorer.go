@@ -1104,7 +1104,7 @@ func (a *App) openInTerminal(dir string) {
 		a.toggleTerminal()
 	}
 	if t := a.activeTerm(); t != nil && t.Term != nil {
-		t.Term.Run("cd " + shellQuote(dir))
+		t.Term.Send([]byte("cd " + shellQuote(dir) + "\r"))
 	}
 }
 
