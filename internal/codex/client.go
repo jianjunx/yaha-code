@@ -326,8 +326,11 @@ func (c *Client) Done() <-chan struct{} { return c.done }
 // Stderr returns the tail of the server's stderr.
 func (c *Client) Stderr() string { return c.stderr.String() }
 
+// ErrBinaryNotFound indicates that no installed Codex engine could be located.
+var ErrBinaryNotFound = errors.New("找不到 Codex 引擎：请安装 ChatGPT 或 Codex CLI，或通过 CODEX_PATH 指定路径")
+
 // FindBinary locates the codex executable: an explicit path, $CODEX_PATH, the
-// PATH, the login shell PATH, then the places editor extensions cache it.
+// ChatGPT app bundle, PATH, login shell PATH, then editor extension caches.
 func FindBinary(explicit string) (string, error) {
 	path, _, err := findBinary(explicit)
 	return path, err
@@ -342,6 +345,17 @@ func (c *Client) BinaryPath() string {
 }
 
 func findBinary(explicit string) (string, string, error) {
+	home, _ := os.UserHomeDir()
+	var bundles []string
+	if runtime.GOOS == "darwin" {
+		for _, dir := range []string{"/Applications", filepath.Join(home, "Applications")} {
+			bundles = append(bundles, filepath.Join(dir, "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex"))
+		}
+	}
+	return findBinaryWithBundles(explicit, bundles)
+}
+
+func findBinaryWithBundles(explicit string, bundles []string) (string, string, error) {
 	if explicit != "" {
 		if isExecutable(explicit) {
 			return explicit, "", nil
@@ -350,6 +364,12 @@ func findBinary(explicit string) (string, string, error) {
 	}
 	if p := os.Getenv("CODEX_PATH"); p != "" && isExecutable(p) {
 		return p, "", nil
+	}
+	// Prefer the desktop app's maintained engine over potentially stale editor caches.
+	for _, p := range bundles {
+		if isExecutable(p) {
+			return p, "", nil
+		}
 	}
 	if p, err := exec.LookPath("codex"); err == nil {
 		return p, "", nil
@@ -387,7 +407,7 @@ func findBinary(explicit string) (string, string, error) {
 	if len(found) > 0 {
 		return found[len(found)-1], "", nil
 	}
-	return "", "", errors.New("找不到 codex CLI：请安装 Codex CLI，或在设置里指定路径")
+	return "", "", ErrBinaryNotFound
 }
 
 // Finder-launched apps do not inherit version-manager paths from the user's shell.

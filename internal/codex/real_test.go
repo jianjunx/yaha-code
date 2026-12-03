@@ -19,6 +19,7 @@ func TestRealServer(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	defer c.Close()
+	t.Logf("engine %s", c.BinaryPath())
 	c.Log = func(s string) { t.Log(s) }
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
