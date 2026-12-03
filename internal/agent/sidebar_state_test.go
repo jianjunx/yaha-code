@@ -78,3 +78,22 @@ func TestGitHistoryCollapsedDefaultMigratesOnce(t *testing.T) {
 		t.Fatal("an explicit choice after migration was discarded")
 	}
 }
+
+func TestSidebarHeaderToggle(t *testing.T) {
+	a := New()
+	a.themeMode = "light"
+	a.collapsed = false
+	tt := ui.NewTester(a.view, 1180, 820)
+	if err := tt.Click("收起侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.collapsed {
+		t.Fatal("sidebar remained expanded")
+	}
+	if err := tt.Click("展开侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.Find("Yaha！"); a.collapsed || !ok {
+		t.Fatal("sidebar brand did not return")
+	}
+}

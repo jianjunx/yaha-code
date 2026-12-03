@@ -64,8 +64,8 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 	if msg.text == "" && len(msg.replies) == 0 && len(msg.attachments) == 0 {
 		return
 	}
-	ui.Row(c).FillWidth().Justify(ui.End).Margin(12, 0, 6, 0).Children(func() {
-		bubble := ui.Column(c).MaxWidthPercent(82).Shrink(1).Padding(10, 14).Radius(13).
+	ui.Row(c).FillWidth().Justify(ui.End).Margin(8, 0, 4, 0).Children(func() {
+		bubble := ui.Column(c).MaxWidthPercent(82).Shrink(1).Padding(8, 14).Radius(design.RadiusCard).
 			Background(design.Bubble)
 		bubble.Transition(ui.ElementTransition{
 			Animation: &design.EaseOutStrong,
@@ -100,7 +100,7 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 	if strings.TrimSpace(it.Text) == "" {
 		return
 	}
-	col := ui.Column(c).FillWidth().Padding(3, 0, 8, 0)
+	col := ui.Column(c).FillWidth().Padding(2, 0, 6, 0)
 	col.Transition(ui.ElementTransition{
 		Ease:     ui.CubicBezier(0, 0, .2, 1),
 		Duration: design.Base * time.Millisecond,

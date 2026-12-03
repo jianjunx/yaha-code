@@ -498,9 +498,10 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 		var strip ui.Element
 		row.Children(func() {
 			if a.collapsed {
-				kit.IconButton(c, kit.PanelLeft, "展开侧栏", a.toggleSidebar)
+				kit.IconButtonSized(c, kit.PanelLeft, tabButton, 16, design.Ink2, "展开侧栏", a.toggleSidebar).
+					Margin(0, 0, 0, bar.Left).Label("展开侧栏")
 			}
-			strip = ui.ScrollHorizontal(c).Width(a.tabStripWidth(c)).Height(32).Gap(3).
+			strip = ui.ScrollHorizontal(c).Width(a.tabStripWidth(c)).Height(32).Gap(4).
 				AlignItems(ui.Center).Padding(1, 2, 1, 2).Scrollbars(false).
 				TrackScroll(&a.tabScroll)
 			// A wheel over the tabs scrolls them sideways; a horizontal
@@ -552,7 +553,7 @@ const (
 func (a *App) tabStripWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
 	if a.collapsed {
-		w -= tabButton + 6 // the button that brings the sidebar back
+		w -= c.TitleBar().Left + tabButton + 6 // the button that brings the sidebar back
 	} else {
 		w -= a.sideW
 	}
@@ -568,11 +569,15 @@ func (a *App) tabStripWidth(c *ui.Context) float32 {
 // a drag, so the thumb does not have to be hit on its own few DIPs.
 func (a *App) tabScrollbar(c *ui.Context) ui.Element {
 	w := a.tabStripWidth(c)
+	var offset float32
+	if a.collapsed {
+		offset = c.TitleBar().Left + tabButton + 6
+	}
 	// The lane is always there, so the strip does not grow a few DIPs the
 	// moment the tabs start to overflow, nor when the indicator appears. It
 	// covers exactly the strip's box, so the thumb's math and its lane
 	// agree.
-	lane := ui.Row(c).Height(tabLane).Width(w+tabInset).Padding(0, tabInset, 0, 0).
+	lane := ui.Row(c).Height(tabLane).Margin(0, 0, 0, offset).Width(w+tabInset).Padding(0, tabInset, 0, 0).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	lane.HandleInput(a.tabWheel)
 	// Dragging scrolls as far as the pointer goes: the content moves by the
@@ -688,11 +693,10 @@ func (a *App) tabItem(c *ui.Context, i int) {
 	t := a.tabs[i]
 	active := i == a.tabIndex
 	title := t.tabTitle()
-	btn := ui.ButtonBase(c).Height(28).PaddingX(8).Gap(6).Radius(design.RadiusControl).
+	btn := ui.ButtonBase(c).Height(28).PaddingX(10).Gap(6).Radius(design.RadiusControl).
 		Shrink(0).MaxWidth(210).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 	if active {
-		btn.Background(design.Surface).Border(1, design.Line)
-		design.Shadow(btn, 1)
+		btn.Background(design.AccentTint)
 	} else {
 		hoverSurface(btn, ui.Transparent, design.Hover, design.Hover2)
 	}
@@ -701,7 +705,7 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		ink := design.Ink2
 		weight := 450
 		if active {
-			color, ink, weight = design.Accent, design.Ink, 600
+			color, ink, weight = design.AccentInk, design.AccentInk, 600
 		}
 		// The mark keeps its lane whatever it shows, so the pointer turning
 		// it into the close button does not widen the tab and shove the
@@ -735,7 +739,7 @@ func (a *App) tabItem(c *ui.Context, i int) {
 			kit.StatusDot(c, design.Accent, false)
 		}
 	})
-	btn.Label(title)
+	btn.Label(title).AccessSelected(active)
 	btn.Tooltip(a.tabTip(t))
 	// A tab chosen from anywhere — the sidebar, a search hit, a new file —
 	// comes into the strip's view rather than staying off to the right.

@@ -104,9 +104,9 @@ var lightPalette = Palette{
 	Hover:      ui.Hex("#f4f5f6"),
 	Hover2:     ui.Hex("#e7e9eb"),
 	Field:      ui.Hex("#f2f2f3"),
-	Ink:        ui.Hex("#1f2124"),
-	Ink2:       ui.Hex("#62656b"),
-	Ink3:       ui.Hex("#737780"),
+	Ink:        ui.Hex("#363b42"),
+	Ink2:       ui.Hex("#555e68"),
+	Ink3:       ui.Hex("#646c75"),
 	Line:       ui.Hex("#ecedef"),
 	LineStrong: ui.Hex("#e0e2e5"),
 	LineSoft:   ui.Hex("#f3f4f5"),
@@ -114,11 +114,11 @@ var lightPalette = Palette{
 	Stripe:     ui.Hex("#1012160a"),
 	StripeBg:   ui.Hex("#f7f7f8"),
 
-	Accent:        ui.Hex("#0285ff"),
-	AccentHover:   ui.Hex("#1b91ff"),
-	AccentPressed: ui.Hex("#0060be"),
-	AccentInk:     ui.Hex("#0070dd"),
-	AccentTint:    ui.Hex("#e9f3ff"),
+	Accent:        ui.Hex("#416b9b"),
+	AccentHover:   ui.Hex("#4874a4"),
+	AccentPressed: ui.Hex("#355a83"),
+	AccentInk:     ui.Hex("#3e6289"),
+	AccentTint:    ui.Hex("#e9eff6"),
 	OnAccent:      ui.Hex("#ffffff"),
 
 	Green:      ui.Hex("#199a4d"),
@@ -136,8 +136,8 @@ var lightPalette = Palette{
 	Teal:       ui.Hex("#16a6c7"),
 	TealTint:   ui.Hex("#e5f6fa"),
 
-	Bubble:  ui.Hex("#f1f2f3"),
-	CodeInk: ui.Hex("#a2354d"),
+	Bubble:  ui.Hex("#eef2f6"),
+	CodeInk: ui.Hex("#79556c"),
 
 	// A light terminal: a white sheet under the page, with the tab strip a
 	// step greyer so the active tab reads as raised.
@@ -166,9 +166,9 @@ var darkPalette = Palette{
 	Hover:      ui.Hex("#26282c"),
 	Hover2:     ui.Hex("#303338"),
 	Field:      ui.Hex("#26282b"),
-	Ink:        ui.Hex("#ecedee"),
-	Ink2:       ui.Hex("#a4a8ae"),
-	Ink3:       ui.Hex("#90969f"),
+	Ink:        ui.Hex("#d6d9dc"),
+	Ink2:       ui.Hex("#adb3ba"),
+	Ink3:       ui.Hex("#949ca5"),
 	Line:       ui.Hex("#2c2e32"),
 	LineStrong: ui.Hex("#3a3d42"),
 	LineSoft:   ui.Hex("#232529"),
@@ -176,11 +176,11 @@ var darkPalette = Palette{
 	Stripe:     ui.Hex("#ffffff08"),
 	StripeBg:   ui.Hex("#131416"),
 
-	Accent:        ui.Hex("#1f8af7"),
-	AccentHover:   ui.Hex("#3b9bfa"),
-	AccentPressed: ui.Hex("#0c72d6"),
-	AccentInk:     ui.Hex("#8cc0ff"),
-	AccentTint:    ui.Hex("#132538"),
+	Accent:        ui.Hex("#486f9b"),
+	AccentHover:   ui.Hex("#50749e"),
+	AccentPressed: ui.Hex("#3c6089"),
+	AccentInk:     ui.Hex("#a5bfdd"),
+	AccentTint:    ui.Hex("#233140"),
 	OnAccent:      ui.Hex("#ffffff"),
 
 	Green:      ui.Hex("#3fbf74"),
@@ -198,8 +198,8 @@ var darkPalette = Palette{
 	Teal:       ui.Hex("#4cc3da"),
 	TealTint:   ui.Hex("#11262c"),
 
-	Bubble:  ui.Hex("#26282b"),
-	CodeInk: ui.Hex("#eba4b8"),
+	Bubble:  ui.Hex("#29323b"),
+	CodeInk: ui.Hex("#cfaabe"),
 
 	// The dark terminal is the same drawer one step below the page, so it
 	// still reads as a separate material.

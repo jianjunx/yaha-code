@@ -24,7 +24,13 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	col.DragWindow()
 	col.Children(func() {
 		// The window controls float above the sidebar; leave room for them.
-		ui.Row(c).Height(maxf(bar.Bottom+13, 34)).FillWidth()
+		ui.Row(c).Height(maxf(bar.Bottom+13, 34)).FillWidth().PaddingX(8).
+			AlignItems(ui.Center).Justify(ui.End).Children(func() {
+				kit.IconButtonSized(c, kit.PanelLeft, 26, 16, design.Ink2, "收起侧栏", a.toggleSidebar).Label("收起侧栏")
+			})
+		ui.Row(c).Height(36).PaddingX(14).Margin(0, 0, 6, 0).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "Yaha！").FontSize(17).FontWeight(600).TextColor(design.Ink)
+		})
 		a.sideActions(c)
 
 		// Sessions header. Searching takes the row over instead of adding a
@@ -397,19 +403,19 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		// only under the pointer, so the list stays a list of names.
 		pinned := a.pinned[id]
 		if b.Hovered() {
-			pinColor := design.Ink3
+			pinColor := design.Ink2
 			pinTip := "置顶聊天"
 			if pinned {
 				pinColor, pinTip = design.AccentInk, "取消置顶"
 			}
-			pin := kit.IconButtonSized(c, kit.Pin, 18, 11, pinColor, pinTip, func() {
+			pin := kit.IconButtonSized(c, kit.Pin, 24, 15, pinColor, pinTip, func() {
 				a.guardClick()
 				a.togglePin(id)
 			})
 			pin.Label(pinTip)
 			// The ⋯ opens on the press, so the row must not also open the
 			// conversation under it: guard here, ask above.
-			more := kit.IconButtonSized(c, kit.More, 18, 11.5, design.Ink3, "任务操作", a.guardClick)
+			more := kit.IconButtonSized(c, kit.More, 24, 16, design.Ink2, "任务操作", a.guardClick)
 			more.Label("任务操作")
 			more.PopoverMenuButton(a.threadActions(id, s.Info.DisplayName(), s.Active, false),
 				ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
@@ -417,7 +423,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 			return
 		}
 		if pinned {
-			ui.Icon(c, kit.Pin).FontSize(10).TextColor(design.Ink3)
+			ui.Icon(c, kit.Pin).FontSize(15).TextColor(design.Ink2)
 		}
 	})
 	b.Label(s.Info.DisplayName())

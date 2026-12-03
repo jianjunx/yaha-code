@@ -51,7 +51,7 @@ func (a *App) chat(c *ui.Context) {
 					a.chatRow(c, s, group.items[0])
 				}
 			})
-		}).Height(0).Grow(1).FillWidth().Padding(30, 0, bottom, 0).Gap(9).
+		}).Height(0).Grow(1).FillWidth().Padding(24, 0, bottom, 0).Gap(8).
 			ScrollbarStyle(design.PaneScrollbar).Justify(ui.Start).Children(func() {
 			if len(s.Items) == 0 && s.Loading {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).FillWidth().Padding(0, 0, 40, 0).Children(func() { kit.LoadingState(c, "正在载入任务…", time.Time{}) })
@@ -272,8 +272,8 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 
 func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
 	open := s.thinking[group.key]
-	ui.Column(c).Gap(5).FillWidth().Margin(3, 0, 2, 0).Children(func() {
-		head := ui.ButtonBase(c).Height(27).PaddingX(9).Gap(7).AlignSelf(ui.Start).
+	ui.Column(c).Gap(4).FillWidth().Children(func() {
+		head := ui.ButtonBase(c).Height(26).PaddingX(8).Gap(7).AlignSelf(ui.Start).
 			Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 		background := design.Inset
 		label := fmt.Sprintf("思考与工具 · %d 项", len(group.items))
