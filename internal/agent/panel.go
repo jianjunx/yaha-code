@@ -107,7 +107,7 @@ func (a *App) toggleSidePanel() {
 // railCard is the strip of views at the window's edge.
 func (a *App) railCard(c *ui.Context) {
 	card := ui.Column(c).Width(railWidth).MinWidth(railWidth).MaxWidth(railWidth).Shrink(0).FillHeight().
-		Background(design.Surface).PaddingY(8).AlignItems(ui.Center).Gap(6)
+		Background(design.Page).PaddingY(8).AlignItems(ui.Center).Gap(6)
 	card.Children(func() {
 		a.railView(c, kit.Files, "资源管理器  ⌘B", PanelExplorer)
 		a.railView(c, kit.Search, "搜索  ⇧⌘F", PanelSearch)
@@ -126,15 +126,14 @@ func (a *App) railView(c *ui.Context, ic *ui.SVG, tip string, p Panel) {
 	active := a.panel == p
 	b := ui.ButtonBase(c).Size(30, 30).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
 	if active {
-		b.Background(design.Elevated)
-		design.Shadow(b, 1)
+		hoverSurface(b, design.AccentTint, design.AccentTint, design.Hover2)
 	} else {
 		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		color := design.Ink2
 		if active {
-			color = design.Ink
+			color = design.AccentInk
 		}
 		ui.Icon(c, ic).FontSize(15.5).TextColor(color)
 		if p == PanelGit {
@@ -167,15 +166,14 @@ func (a *App) changeCount() int {
 func (a *App) railAction(c *ui.Context, ic *ui.SVG, tip string, on bool, fn func()) {
 	b := ui.ButtonBase(c).Size(30, 30).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
 	if on {
-		b.Background(design.Elevated)
-		design.Shadow(b, 1)
+		hoverSurface(b, design.AccentTint, design.AccentTint, design.Hover2)
 	} else {
 		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		color := design.Ink2
 		if on {
-			color = design.Ink
+			color = design.AccentInk
 		}
 		ui.Icon(c, ic).FontSize(15.5).TextColor(color)
 	})

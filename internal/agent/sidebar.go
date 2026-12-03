@@ -39,7 +39,6 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 				kit.IconButtonSized(c, kit.Search, 24, 13, design.Ink3, "搜索任务  ⌘K", func() {
 					a.searching = true
 				})
-				kit.IconButtonSized(c, kit.Plus, 24, 14, design.Ink3, "新建任务  ⌘N", a.newThread)
 			})
 		}
 
@@ -125,12 +124,13 @@ type projectGroup struct {
 // project, newest first, folded away until asked for. Rows are single
 // lines: the list is a navigation index, not a dashboard.
 func (a *App) sessionList(c *ui.Context) {
+	const projectInset, folderWidth, folderGap = 6, 14, 8
 	groups := a.groups()
 	for _, g := range groups {
 		group := g
 		folded := a.folded[group.path]
 		pinned := a.projectPinned(group.path)
-		head := ui.ButtonBase(c).Height(28).Padding(0, 6).Gap(8).Radius(design.RadiusChip).
+		head := ui.ButtonBase(c).Height(28).Padding(0, projectInset).Gap(folderGap).Radius(design.RadiusChip).
 			FillWidth().Cursor(ui.CursorPointer).Key("group:" + group.path)
 		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
 		head.Children(func() {
@@ -140,7 +140,7 @@ func (a *App) sessionList(c *ui.Context) {
 			if !folded {
 				folder = kit.FolderOpen
 			}
-			ui.Icon(c, folder).FontSize(13.5).TextColor(design.Ink3)
+			ui.Icon(c, folder).Width(folderWidth).Shrink(0).FontSize(13.5).TextColor(design.Ink3)
 			ui.Text(c, group.name).FontSize(12).FontWeight(500).TextColor(design.Ink2).
 				SingleLine().Ellipsis("…").Grow(1)
 			if pinned {
@@ -164,7 +164,7 @@ func (a *App) sessionList(c *ui.Context) {
 				shown = items[:groupLimit]
 			}
 			for _, id := range shown {
-				a.sessionRow(c, id, 20)
+				a.sessionRow(c, id, projectInset+folderWidth+folderGap)
 			}
 			if len(items) > groupLimit {
 				a.groupMoreRow(c, group.path, len(items)-groupLimit, open)
@@ -373,7 +373,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		return
 	}
 	active := a.current == s
-	b := ui.ButtonBase(c).Key("session:"+id).Height(28).Radius(design.RadiusChip).FillWidth().
+	b := ui.ButtonBase(c).Key("session:"+id).Height(32).Radius(design.RadiusChip).FillWidth().
 		Padding(0, 7, 0, indent).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 	rest := ui.Transparent
 	if active {
@@ -382,7 +382,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 	hoverSurface(b, rest, design.Hover, design.Hover2)
 	b.Children(func() {
 		if s.Active {
-			kit.StatusDot(c, design.Accent, true)
+			kit.StatusDot(c, design.Accent, true).Absolute().Left(maxf(0, indent-19)).Top(12)
 		}
 		weight := 400
 		color := design.Ink
@@ -390,7 +390,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 			weight = 600
 			color = design.AccentInk
 		}
-		ui.Text(c, s.Info.DisplayName()).FontSize(12.5).FontWeight(weight).TextColor(color).
+		ui.Text(c, s.Info.DisplayName()).FontSize(13.5).FontWeight(weight).TextColor(color).
 			SingleLine().Ellipsis("…").Grow(1)
 		// The row's right end is the conversation's own: a pin, and the
 		// menu. A pinned one keeps its pin in sight; the rest show both
@@ -435,7 +435,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 
 // renameRow is the inline field a row becomes while it is being renamed.
 func (a *App) renameRow(c *ui.Context, id string, indent float32) {
-	ui.Row(c).Key("rename:"+id).Height(30).FillWidth().Padding(4, 8, 4, indent).Children(func() {
+	ui.Row(c).Key("rename:"+id).Height(30).FillWidth().Padding(4, 8, 4, indent-8).Children(func() {
 		field := ui.TextInput(c, &a.renameDraft).FontSize(12.5).Height(26).Padding(0, 8, 0, 8).
 			Radius(design.RadiusControl).Background(design.Surface).Border(1, design.LineStrong)
 		field.AutoFocus()

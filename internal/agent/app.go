@@ -1778,24 +1778,6 @@ func (a *App) initials() string {
 	return name
 }
 
-// greetingName is the short name in "Let's cook, JJ".
-func (a *App) greetingName() string {
-	name := os.Getenv("USER")
-	if len(name) == 0 || len(name) > 4 {
-		name = a.account.Email
-		if i := strings.IndexByte(name, '@'); i > 0 {
-			name = name[:i]
-		}
-	}
-	if name == "" {
-		return "there"
-	}
-	if len(name) <= 3 {
-		return strings.ToUpper(name)
-	}
-	return strings.ToUpper(name[:1]) + name[1:]
-}
-
 func (a *App) branch() string {
 	if a.current != nil {
 		return a.current.Info.Branch

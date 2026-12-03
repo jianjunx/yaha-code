@@ -15,36 +15,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// home is the empty state: a greeting, the composer, and the keyboard hints.
+// home lines up the project, prompt and shortcuts on one reading column.
 func (a *App) home(c *ui.Context) {
-	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).Grow(1).Justify(ui.Center).AlignItems(ui.Center).Padding(0, 0, 30, 0).Children(func() {
+	ui.Column(c).Fill().Background(design.Page).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		width := a.contentWidth(c)
+		ui.Column(c).Width(width).PaddingX(minf(28, width*.045)).Margin(0, 0, 32, 0).Children(func() {
 			if a.conn == ConnFailed {
 				a.errorBanner(c)
 			}
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, kit.Sparkle).FontSize(12).TextColor(design.Accent)
-				ui.Text(c, "MY CODEX").Font(design.Mono).FontSize(9.8).FontWeight(600).
-					TextColor(design.Ink3).LetterSpacing(.18)
-			})
-			ui.Box(c).Height(8)
-			ui.Text(c, "Let's cook, "+a.greetingName()).FontSize(35).FontWeight(600).
-				TextColor(design.Ink).TextAlign(ui.Center).LetterSpacing(-1.1)
-			ui.Text(c, "一个项目，一个任务，剩下的交给 Codex。").
-				FontSize(13).TextColor(design.Muted).TextAlign(ui.Center).Margin(8, 0, 0, 0)
-			ui.Box(c).Height(32)
-			ui.Column(c).Width(a.homeWidth(c)).Children(func() {
-				a.taskProjectBar(c)
-				a.composer(c)
-			})
-			ui.Box(c).Height(16)
+			ui.Text(c, "开始新任务").FontSize(30).FontWeight(600).TextColor(design.Ink).Margin(0, 0, 18, 0)
+			a.taskProjectBar(c)
+			a.composer(c)
 			a.homeHints(c)
 		})
 	})
 }
 
-// homeHints is the quiet shortcut legend under the cards: the three ways
-// into a prompt that are not typing a sentence.
 func (a *App) homeHints(c *ui.Context) {
 	hint := func(key, label string) {
 		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
@@ -52,27 +38,18 @@ func (a *App) homeHints(c *ui.Context) {
 			ui.Text(c, label).FontSize(11.5).TextColor(design.Ink2)
 		})
 	}
-	ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-		hint("⌘K", "搜索任务")
+	ui.Row(c).Wrap().Gap(12).Margin(14, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 		hint("@", "引用文件")
+		hint("$", "引用技能")
 		hint("/", "命令")
+		hint("⌘K", "搜索任务")
 	})
-}
-
-// homeWidth is the composer's width: the reference's 720 DIPs, or what fits.
-func (a *App) homeWidth(c *ui.Context) float32 {
-	w, _ := c.Size()
-	w -= a.sideW + a.sideWidth(c) + 96
-	if w > 724 {
-		return 724
-	}
-	return maxf(w, 0)
 }
 
 // errorBanner explains a failed connection and offers a retry.
 func (a *App) errorBanner(c *ui.Context) {
 	card := ui.Column(c).Padding(12, 14).Radius(design.RadiusCard).Background(design.RedTint).
-		Border(1, design.RedLine).Width(a.homeWidth(c)).Margin(0, 0, 18, 0).Gap(5)
+		Border(1, design.RedLine).FillWidth().Margin(0, 0, 18, 0).Gap(5)
 	card = design.Shadow(card, 2)
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -147,10 +124,13 @@ func (a *App) composer(c *ui.Context) {
 		}
 
 		ui.Box(c).Padding(14, 16, 4, 16).Children(func() {
-			ta := ui.TextAreaBase(c, &a.draft).Placeholder("描述你要做的事，/ 指令，@ 引用文件，$ 引用技能").
+			ta := ui.TextAreaBase(c, &a.draft).Placeholder("描述任务，或输入 / 查看命令").
 				Lines(3, 8).FontSize(13.5).TextColor(design.Text).
 				PlaceholderColor(design.Faint).WidthPercent(100).MinHeight(26)
 			ta.Label("描述你要做的事")
+			if ta.Focused() {
+				outer.BorderColor(design.AccentInk)
+			}
 			ta.OnChange(func() {
 				a.pickerIndex = 0
 				a.pickerReveal = true
