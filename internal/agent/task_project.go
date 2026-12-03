@@ -72,21 +72,33 @@ func (a *App) taskProjectBar(c *ui.Context) {
 			a.taskProjectQuery = ""
 		})
 		a.taskProjectPicker(c, project)
-		if a.gitWorkdir == a.workdir() && a.git.Repo && len(a.branches) > 0 {
-			label := a.git.Branch
-			if label == "" {
-				label = "分支"
-			}
-			b := a.taskContextButton(c, kit.GitBranch, label, "选择任务分支")
-			b.Disabled(a.gitCheckoutBusy).PopoverMenuButton(func(m *ui.Menu) {
-				for _, branch := range a.branches {
-					if m.Item(branch).Checked(branch == a.git.Branch).Chosen() {
-						a.checkout(branch)
-					}
-				}
-			})
-		}
 	})
+}
+
+func (a *App) composerBranchChip(c *ui.Context) {
+	if a.gitWorkdir != a.workdir() || !a.git.Repo {
+		return
+	}
+	label := a.git.Branch
+	if label == "" {
+		label = "分离 HEAD"
+	}
+	b := a.taskContextButton(c, kit.GitBranch, label, "选择任务分支").MaxWidth(160).Shrink(1)
+	b.Tooltip("当前分支："+label).Disabled(a.gitCheckoutBusy).PopoverMenuButton(func(m *ui.Menu) {
+		for _, branch := range a.branches {
+			if m.Item(branch).Checked(branch == a.git.Branch).Chosen() {
+				a.checkout(branch)
+			}
+		}
+		if len(a.remotes) > 0 {
+			m.Separator()
+			for _, branch := range a.remotes {
+				if m.Item(branch).Chosen() {
+					a.checkout(branch)
+				}
+			}
+		}
+	}, ui.PopoverMenuButtonOptions{At: ui.AnchorTopStart, Self: ui.AnchorBottomStart})
 }
 
 func (a *App) taskContextButton(c *ui.Context, icon *ui.SVG, title, label string) ui.Element {

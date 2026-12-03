@@ -521,9 +521,11 @@ type RateWindow struct {
 
 // ReadRateLimits returns the account rate limits.
 func (c *Client) ReadRateLimits(ctx context.Context) (RateLimits, error) {
-	var res RateLimits
+	var res struct {
+		RateLimits RateLimits `json:"rateLimits"`
+	}
 	err := c.Call(ctx, "account/rateLimits/read", map[string]any{}, &res)
-	return res, err
+	return res.RateLimits, err
 }
 
 // Config is the effective Codex configuration.

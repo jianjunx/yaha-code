@@ -133,6 +133,11 @@ func fakeServer() {
 			}()
 		case "turn/interrupt":
 			send(map[string]any{"id": *msg.ID, "result": map[string]any{}})
+		case "account/rateLimits/read":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{"rateLimits": map[string]any{
+				"primary":   map[string]any{"usedPercent": 28, "windowDurationMins": 300, "resetsAt": 1800000000},
+				"secondary": map[string]any{"usedPercent": 41, "windowDurationMins": 10080},
+			}}})
 		case "model/list":
 			send(map[string]any{"id": *msg.ID, "result": map[string]any{"data": []any{
 				map[string]any{"id": "m1", "model": "gpt-test", "displayName": "GPT Test", "isDefault": true},
@@ -154,6 +159,24 @@ func fakeServer() {
 }
 
 var approved = make(chan string, 1)
+
+func TestReadRateLimitsUnwrapsSnapshot(t *testing.T) {
+	t.Setenv("MYCODEX_FAKE_SERVER", "1")
+	c, err := Start(Options{Path: os.Args[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	limits, err := c.ReadRateLimits(ctx)
+	if err != nil || limits.Primary == nil || limits.Secondary == nil {
+		t.Fatalf("missing usage snapshot: %+v, err=%v", limits, err)
+	}
+	if limits.Primary.UsedPercent != 28 || limits.Primary.WindowDur != 300 || limits.Primary.ResetsAt != 1800000000 || limits.Secondary.UsedPercent != 41 {
+		t.Fatalf("incorrect usage windows: %+v %+v", limits.Primary, limits.Secondary)
+	}
+}
 
 func TestClientLifecycle(t *testing.T) {
 	t.Setenv("MYCODEX_FAKE_SERVER", "1")

@@ -10,6 +10,7 @@ func icon(body string) *ui.SVG {
 
 // The icon set, drawn in the Lucide style so it inherits text color and size.
 var (
+	Usage             = icon(`<path d="M12 8l4 4-4 4-4-4z" fill="currentColor" stroke="none"/>`)
 	Hook              = icon(`<circle cx="17" cy="4" r="2"/><path d="M17 6v9a6 6 0 0 1-12 0v-3l4 3"/>`)
 	Plus              = icon(`<path d="M12 5v14M5 12h14"/>`)
 	Minus             = icon(`<path d="M5 12h14"/>`)

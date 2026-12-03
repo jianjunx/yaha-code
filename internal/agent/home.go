@@ -183,6 +183,7 @@ func (a *App) composer(c *ui.Context) {
 
 		ui.Row(c).Padding(4, 10, 10, 10).Gap(2).AlignItems(ui.Center).Children(func() {
 			a.attachButton(c)
+			a.composerBranchChip(c)
 			a.permissionChip(c)
 			a.hookChip(c)
 			ui.Spacer(c).Grow(1)
@@ -196,7 +197,7 @@ func (a *App) composer(c *ui.Context) {
 // attachButton adds pictures and files to the next message, from the file
 // dialog or the clipboard.
 func (a *App) attachButton(c *ui.Context) {
-	b := kit.IconButtonSized(c, kit.Plus, 26, 14, design.Muted, "添加文件或图片", nil)
+	b := kit.IconButtonSized(c, kit.Plus, 26, 14, design.Muted, "添加文件或图片", nil).Label("添加文件或图片")
 	services := c.Services()
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("选择文件或图片…").Chosen() {

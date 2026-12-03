@@ -89,23 +89,6 @@ func (a *App) sideActions(c *ui.Context) {
 	})
 }
 
-// projectPickerItems is the folder switch: the recent directories, radio'd
-// on the current one. It lives in the account's menu now — the sidebar's top
-// row belongs to search and the new task button.
-func (a *App) projectPickerItems(m *ui.Menu) {
-	if m.Item("切换项目…").Chosen() {
-		a.pickFolder()
-	}
-	for _, dir := range a.recentDirs() {
-		d := dir
-		item := m.Item(filepath.Base(d)).Radio(d == a.workdir())
-		item.Subtitle(shortPath(filepath.Dir(d)))
-		if item.Chosen() {
-			a.switchWorkspace(d)
-		}
-	}
-}
-
 // hoverSurface is Beautiful UI's gliding row state: 150ms ease-out between
 // rest, hover and pressed, with no hard border.
 func hoverSurface(e ui.Element, rest, hov, act ui.Color) {
@@ -473,6 +456,9 @@ func (a *App) renameRow(c *ui.Context, id string, indent float32) {
 }
 
 func (a *App) sidebarFooter(c *ui.Context) {
+	if a.conn != ConnConnecting && a.conn != ConnFailed {
+		return
+	}
 	ui.Column(c).Padding(6, 8, 8, 8).Gap(2).Children(func() {
 		kit.Hairline(c).Margin(0, 2, 7, 2)
 		switch a.conn {
@@ -493,49 +479,6 @@ func (a *App) sidebarFooter(c *ui.Context) {
 			col.Tooltip(a.errText)
 		}
 
-		row := ui.Row(c).Gap(8).Padding(4, 6).Radius(design.RadiusControl).AlignItems(ui.Center)
-		hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
-		row.Children(func() {
-			av := ui.Box(c).Size(22, 22).Radius(999).Background(design.Accent).AlignItems(ui.Center).Justify(ui.Center)
-			av.Children(func() {
-				ui.Text(c, initialsOf(a.account.Email)).FontSize(9.5).FontWeight(600).TextColor(design.OnAccent)
-			})
-			info := ui.Column(c).Gap(1).Grow(1)
-			info.Children(func() {
-				name := a.account.Email
-				if name == "" {
-					name = "未登录"
-				}
-				ui.Text(c, name).FontSize(11.2).TextColor(design.Ink).SingleLine().Ellipsis("…")
-				if a.plan() != "" {
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, a.plan()).FontSize(9.6).TextColor(design.Ink3)
-						ui.Text(c, "·").FontSize(9.6).TextColor(design.Faint)
-						ui.Text(c, shortModel(a.model)).FontSize(9.6).TextColor(design.Ink3).SingleLine()
-					})
-				}
-			})
-			// The top bar lost its appearance switch, so the account's own
-			// menu carries it, next to the settings page.
-			gear := kit.IconButtonSized(c, kit.Settings, 22, 12, design.Faint, "设置与外观", nil)
-			gear.PopoverMenuButton(func(m *ui.Menu) {
-				a.projectPickerItems(m)
-				m.Separator()
-				for _, ap := range appearances {
-					item := m.Item(ap.label).Radio(a.themeMode == ap.value)
-					if ap.hint != "" {
-						item.Subtitle(ap.hint)
-					}
-					if item.Chosen() {
-						a.setThemeMode(ap.value)
-					}
-				}
-				m.Separator()
-				if m.Item("设置…").Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
-					a.openSettings(0)
-				}
-			})
-		})
 	})
 }
 
@@ -599,20 +542,6 @@ func shortErr(s string) string {
 		s = s[:90] + "…"
 	}
 	return s
-}
-
-func initialsOf(s string) string {
-	if i := strings.IndexByte(s, '@'); i > 0 {
-		s = s[:i]
-	}
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "CX"
-	}
-	if len(s) >= 2 {
-		return strings.ToUpper(s[:2])
-	}
-	return strings.ToUpper(s)
 }
 
 func maxf(a, b float32) float32 {

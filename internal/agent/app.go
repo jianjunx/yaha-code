@@ -104,10 +104,14 @@ type App struct {
 	order    []string // recent thread ids, in sidebar order
 	current  *Session
 
-	archived []codex.SessionInfo
-	models   []codex.Model
-	account  codex.Account
-	signedIn bool
+	archived  []codex.SessionInfo
+	models    []codex.Model
+	account   codex.Account
+	signedIn  bool
+	usage     codex.RateLimits
+	usageOpen bool
+	usageBusy bool
+	usageErr  string
 
 	model  string
 	effort string
@@ -604,6 +608,10 @@ func (a *App) connect() {
 			a.hookReview = nil
 			a.models = models
 			a.account, a.signedIn = account, signedIn
+			a.usage = codex.RateLimits{}
+			a.usageErr = ""
+			a.usageBusy = false
+			a.refreshUsage()
 			if saved := a.projectTabs[projectKey(a.cwd)]; saved.Options == nil && cfg.Model != "" {
 				a.model = cfg.Model
 			} else if saved.Options == nil {
@@ -960,10 +968,8 @@ func (a *App) syncWorkspace() {
 	case PanelExplorer:
 		a.ensureTree(root)
 		a.ensureExpanded()
-		a.refreshGit()
-	case PanelGit:
-		a.refreshGit()
 	}
+	a.refreshGit()
 
 }
 
@@ -1305,6 +1311,19 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		turnID = s.TurnID
 	}
 	switch method {
+	case "account/rateLimits/updated":
+		var p struct {
+			RateLimits codex.RateLimits `json:"rateLimits"`
+		}
+		if json.Unmarshal(params, &p) == nil {
+			if p.RateLimits.Primary != nil {
+				a.usage.Primary = p.RateLimits.Primary
+			}
+			if p.RateLimits.Secondary != nil {
+				a.usage.Secondary = p.RateLimits.Secondary
+			}
+			a.usageErr = ""
+		}
 	case "turn/started":
 		var p struct {
 			Turn struct {
