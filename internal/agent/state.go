@@ -35,9 +35,11 @@ type state struct {
 
 	// Pinned threads and projects rise to the top of their list; removed
 	// ones stay out of the sidebar without their chats being lost.
-	PinnedThreads   []string `json:"pinnedThreads"`
-	PinnedProjects  []string `json:"pinnedProjects"`
-	RemovedProjects []string `json:"removedProjects"`
+	FoldedProjects        []string `json:"foldedProjects,omitempty"`
+	ExpandedProjectGroups []string `json:"expandedProjectGroups,omitempty"`
+	PinnedThreads         []string `json:"pinnedThreads"`
+	PinnedProjects        []string `json:"pinnedProjects"`
+	RemovedProjects       []string `json:"removedProjects"`
 
 	// RecentOpen and RecentArchived fold 最近 and show its archive.
 	RecentOpen     bool `json:"recentOpen"`
@@ -46,13 +48,14 @@ type state struct {
 	// The window's furniture: which tool the right strip shows and the one
 	// folding brings back, the drawer under the conversation, and how much
 	// of the tree is open.
-	Panel          string  `json:"panel"`
-	LastPanel      string  `json:"lastPanel"`
-	TermOpen       bool    `json:"termOpen"`
-	TermHeight     float32 `json:"termHeight"`
-	ShowHidden     bool    `json:"showHidden"`
-	TreeOpen       bool    `json:"treeOpen"`
-	GitHistoryOpen bool    `json:"gitHistoryOpen"`
+	Panel                   string  `json:"panel"`
+	LastPanel               string  `json:"lastPanel"`
+	TermOpen                bool    `json:"termOpen"`
+	TermHeight              float32 `json:"termHeight"`
+	ShowHidden              bool    `json:"showHidden"`
+	TreeOpen                bool    `json:"treeOpen"`
+	GitHistoryOpen          bool    `json:"gitHistoryOpen"`
+	GitHistoryLayoutVersion int     `json:"gitHistoryLayoutVersion,omitempty"`
 }
 
 // The state lives under the app's own name. The app used to be called
@@ -115,13 +118,13 @@ func migrateState() {
 
 func loadState() state {
 	// The defaults are the window a first launch opens: the tree with
-	// hidden files, both its sections folded out, and a 250 DIP drawer. A
+	// hidden files, the tree expanded, history collapsed and a 250 DIP drawer. A
 	// field the file does not carry keeps them.
 	st := state{
 		SidebarOpen:    true,
 		ShowHidden:     true,
 		TreeOpen:       true,
-		GitHistoryOpen: true,
+		GitHistoryOpen: false,
 		TermHeight:     termDefaultHeight,
 	}
 	path := statePath()
@@ -134,6 +137,15 @@ func loadState() state {
 		return st
 	}
 	_ = json.Unmarshal(data, &st)
+	// Earlier versions saved an expanded default before the fixed history footer existed.
+	if st.GitHistoryLayoutVersion == 0 {
+		st.GitHistoryOpen = false
+		for _, project := range st.Projects {
+			if project.View != nil {
+				project.View.GitHistoryOpen = false
+			}
+		}
+	}
 	return st
 }
 
@@ -148,31 +160,34 @@ func (a *App) saveState() {
 		return
 	}
 	st := state{
-		LastThread:       a.lastThread,
-		Model:            a.model,
-		Effort:           a.effort,
-		Approval:         a.approvalPolicy,
-		ApprovalReviewer: a.approvalReviewer,
-		Sandbox:          a.sandbox,
-		Theme:            a.themeMode,
-		SidebarOpen:      !a.collapsed,
-		Workspace:        a.cwd,
-		AutoSave:         a.autoSave,
-		AutoSaveDelay:    a.autoSaveDelay,
-		SidebarWidth:     a.sideW,
-		PanelWidth:       a.panelW,
-		PinnedThreads:    keysWhere(a.pinned),
-		PinnedProjects:   append([]string(nil), a.pinnedProjects...),
-		RemovedProjects:  keysWhere(a.removed),
-		RecentOpen:       a.recentOpen,
-		RecentArchived:   a.recentArchived,
-		Panel:            panelName(a.panel),
-		LastPanel:        panelName(a.lastPanel),
-		TermOpen:         a.termOpen,
-		TermHeight:       a.termHeight,
-		ShowHidden:       a.showHidden,
-		TreeOpen:         a.treeOpen,
-		GitHistoryOpen:   a.gitHistoryOpen,
+		GitHistoryLayoutVersion: 1,
+		LastThread:              a.lastThread,
+		Model:                   a.model,
+		Effort:                  a.effort,
+		Approval:                a.approvalPolicy,
+		ApprovalReviewer:        a.approvalReviewer,
+		Sandbox:                 a.sandbox,
+		Theme:                   a.themeMode,
+		SidebarOpen:             !a.collapsed,
+		Workspace:               a.cwd,
+		AutoSave:                a.autoSave,
+		AutoSaveDelay:           a.autoSaveDelay,
+		SidebarWidth:            a.sideW,
+		PanelWidth:              a.panelW,
+		FoldedProjects:          keysWhere(a.folded),
+		ExpandedProjectGroups:   keysWhere(a.groupExpanded),
+		PinnedThreads:           keysWhere(a.pinned),
+		PinnedProjects:          append([]string(nil), a.pinnedProjects...),
+		RemovedProjects:         keysWhere(a.removed),
+		RecentOpen:              a.recentOpen,
+		RecentArchived:          a.recentArchived,
+		Panel:                   panelName(a.panel),
+		LastPanel:               panelName(a.lastPanel),
+		TermOpen:                a.termOpen,
+		TermHeight:              a.termHeight,
+		ShowHidden:              a.showHidden,
+		TreeOpen:                a.treeOpen,
+		GitHistoryOpen:          a.gitHistoryOpen,
 	}
 	if a.current != nil && a.current.Info.ID != "" {
 		st.LastThread = a.current.Info.ID
@@ -188,6 +203,7 @@ func (a *App) saveState() {
 		Index:    a.tabIndex,
 		Expanded: a.expandedUnder(key),
 		Options:  a.currentProjectOptions(),
+		View:     a.snapshotProjectView(),
 	}
 
 	stateMu.Lock()

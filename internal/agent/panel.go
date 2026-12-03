@@ -61,7 +61,7 @@ func panelWidthFor(want, avail float32) float32 {
 // that strip, so it stays put whether a view is open or not.
 func (a *App) sidePanels(c *ui.Context) {
 	w := a.sideWidth(c)
-	col := ui.Column(c).Width(w).MinWidth(w).MaxWidth(w).Shrink(0).FillHeight().
+	col := ui.Column(c).Key("project-panel:" + projectKey(a.cwd)).Width(w).MinWidth(w).MaxWidth(w).Shrink(0).FillHeight().
 		Background(design.Surface)
 	col.Children(func() {
 		row := ui.Row(c).Grow(1).AlignItems(ui.Stretch)
@@ -114,7 +114,7 @@ func (a *App) railCard(c *ui.Context) {
 		a.railView(c, kit.GitBranch, "源代码管理", PanelGit)
 		ui.Spacer(c).Grow(1)
 		ui.Box(c).Width(18).Height(1).Background(design.Line).Margin(0, 0, 7, 0)
-		a.railAction(c, kit.Terminal, "终端  ⌘J", a.termOpen, a.toggleTerminal)
+		a.railAction(c, kit.Terminal, "终端  ⌘`", a.termOpen, a.toggleTerminal)
 	})
 }
 

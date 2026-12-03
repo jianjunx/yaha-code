@@ -56,6 +56,7 @@ func (a *App) ensureDollarCatalog() {
 		previous := *d
 		*d = dollarPicker{generation: previous.generation + 1, root: root, thread: thread}
 		if previous.root == root {
+			d.chosen = previous.chosen
 			for _, item := range previous.items {
 				if !strings.HasPrefix(item.Path, "app://") {
 					d.items = append(d.items, item)

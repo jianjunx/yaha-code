@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -348,7 +349,7 @@ func stagePaths(ctx context.Context, st Status, paths []string, stage bool) erro
 
 // Discard throws away a file's uncommitted changes, staged or not.
 func Discard(ctx context.Context, st Status, path string) error {
-	return discardPaths(ctx, st, []string{path})
+	return DiscardMany(ctx, st, []string{path})
 }
 
 // discardPaths empties the index of these paths and then restores them from
@@ -360,11 +361,11 @@ func discardPaths(ctx context.Context, st Status, paths []string) error {
 	// The index first: a staged change is the one HEAD still disagrees
 	// with, and restoring the worktree before it would resurrect the file
 	// only to overwrite it again.
-	if _, err := gitOutput(ctx, st.Root, append([]string{"restore", "--staged", "--"}, paths...)...); err != nil {
-		_, _ = gitOutput(ctx, st.Root, append([]string{"reset", "-q", "HEAD", "--"}, paths...)...)
+	if _, err := gitOutput(ctx, st.Root, append([]string{"--literal-pathspecs", "restore", "--staged", "--"}, paths...)...); err != nil {
+		_, _ = gitOutput(ctx, st.Root, append([]string{"--literal-pathspecs", "reset", "-q", "HEAD", "--"}, paths...)...)
 	}
-	if _, err := gitOutput(ctx, st.Root, append([]string{"restore", "--worktree", "--"}, paths...)...); err != nil {
-		if _, err2 := gitOutput(ctx, st.Root, append([]string{"checkout", "--"}, paths...)...); err2 != nil {
+	if _, err := gitOutput(ctx, st.Root, append([]string{"--literal-pathspecs", "restore", "--worktree", "--"}, paths...)...); err != nil {
+		if _, err2 := gitOutput(ctx, st.Root, append([]string{"--literal-pathspecs", "checkout", "--"}, paths...)...); err2 != nil {
 			return err2
 		}
 	}
@@ -636,12 +637,63 @@ func StageMany(ctx context.Context, st Status, paths []string, stage bool) error
 	})
 }
 
-// DiscardMany throws away the changes of several files, two commands per
-// batch — index, then worktree — for the same reason StageMany batches.
+// DiscardMany restores tracked changes and moves untracked files to the Trash.
 func DiscardMany(ctx context.Context, st Status, paths []string) error {
-	return eachBatch(ctx, paths, func(ctx context.Context, batch []string) error {
-		return discardPaths(ctx, st, batch)
-	})
+	if len(paths) == 0 {
+		return nil
+	}
+	for _, path := range paths {
+		if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
+			return fmt.Errorf("无法丢弃项目外的路径：%s", path)
+		}
+	}
+	var tracked, untracked []string
+	// Recheck after confirmation so newly staged files are restored through Git.
+	for _, batch := range batches(paths) {
+		output, err := gitOutput(ctx, st.Root, append([]string{"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"}, batch...)...)
+		if err != nil {
+			return err
+		}
+		current := make(map[string]bool)
+		for _, path := range strings.Split(output, "\x00") {
+			if path != "" {
+				current[path] = true
+			}
+		}
+		for _, path := range batch {
+			if current[path] {
+				untracked = append(untracked, path)
+			} else {
+				tracked = append(tracked, path)
+			}
+		}
+	}
+	result := eachBatch(ctx, tracked, func(ctx context.Context, batch []string) error { return discardPaths(ctx, st, batch) })
+	root, err := filepath.EvalSymlinks(st.Root)
+	if err != nil {
+		return errors.Join(result, err)
+	}
+	for _, path := range untracked {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
+		target := filepath.Join(st.Root, path)
+		parent, err := filepath.EvalSymlinks(filepath.Dir(target))
+		if err == nil {
+			var relative string
+			relative, err = filepath.Rel(root, parent)
+			if err == nil && relative != "." && !filepath.IsLocal(relative) {
+				err = fmt.Errorf("文件目录已移到项目之外：%s", path)
+			}
+		}
+		if err == nil {
+			err = Trash(target)
+		}
+		if err != nil {
+			result = errors.Join(result, fmt.Errorf("%s: %w", path, err))
+		}
+	}
+	return result
 }
 
 // eachBatch runs op over the paths in command-line-sized batches, and — when

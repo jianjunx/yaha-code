@@ -23,7 +23,16 @@ import (
 // menuAction turns one of the app's handlers into a menu item's click.
 // The menu calls it on the main thread, the thread the UI lives on.
 func (a *App) menuAction(fn func()) func(*mygo.MenuItem, *mygo.Window) {
-	return func(*mygo.MenuItem, *mygo.Window) { fn() }
+	return func(_ *mygo.MenuItem, win *mygo.Window) {
+		fn()
+		// Native menu actions do not pass through the UI's input redraw.
+		if win == nil {
+			win = a.win
+		}
+		if win != nil {
+			win.Invalidate()
+		}
+	}
 }
 
 func (a *App) installMenu() {
@@ -73,7 +82,7 @@ func (a *App) installMenu() {
 				Click: a.menuAction(func() { a.togglePanel(PanelSearch) })},
 			{ID: "view.git", Label: "版本", Accelerator: "CmdOrCtrl+Shift+G",
 				Click: a.menuAction(func() { a.togglePanel(PanelGit) })},
-			{ID: "view.terminal", Label: "终端", Accelerator: "CmdOrCtrl+J",
+			{ID: "view.terminal", Label: "终端", Accelerator: "CmdOrCtrl+`",
 				Click: a.menuAction(a.toggleTerminal)},
 			sep,
 			{ID: "view.appearance", Label: "切换外观", Accelerator: "Shift+CmdOrCtrl+L",

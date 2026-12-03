@@ -109,7 +109,7 @@ func (a *App) composer(c *ui.Context) {
 			a.ensureDollarCatalog()
 		}
 	}
-	outer := ui.Column(c).Radius(design.RadiusCard).
+	outer := ui.Column(c).Key("composer:"+projectKey(a.cwd)).Radius(design.RadiusCard).
 		Border(1, design.LineStrong).Background(design.Surface).Clip()
 	if paths := outer.DroppedFiles(); len(paths) > 0 {
 		for _, path := range paths {

@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -348,5 +350,70 @@ func TestPickerDismissesLikeADropdown(t *testing.T) {
 	tt.Frame()
 	if a.gitQuick != nil {
 		t.Fatal("the picker stayed up after Escape")
+	}
+}
+
+func TestUntrackedFilesOfferDiscard(t *testing.T) {
+	a := New()
+	a.git = workspace.Status{Repo: true, Root: t.TempDir(), Untracked: []workspace.Change{{Path: "new.txt", Untracked: true}}}
+	if paths := a.discardablePaths(); len(paths) != 1 || paths[0] != "new.txt" {
+		t.Fatalf("bulk discard omitted untracked files: %v", paths)
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { a.gitSection(c, "未跟踪", a.git.Untracked, gitUntracked) })
+	}, 380, 200)
+	if _, ok := tt.Find("全部丢弃…"); !ok {
+		t.Fatal("untracked section has no bulk discard")
+	}
+	row, ok := tt.Find("new.txt")
+	if !ok {
+		t.Fatal("untracked file row missing")
+	}
+	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.Frame()
+	if _, ok := tt.Find("丢弃改动"); !ok {
+		t.Fatalf("untracked row has no discard button: row=%+v texts=%v", row, tt.Texts())
+	}
+	tt.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	if !strings.Contains(strings.Join(tt.Menu(), "\n"), "丢弃改动…") {
+		t.Fatalf("untracked context menu has no discard: %v", tt.Texts())
+	}
+}
+
+func TestGitHistoryStaysAtBottomAndCapsHeight(t *testing.T) {
+	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
+	a := New()
+	a.cwd = t.TempDir()
+	t.Cleanup(flushState)
+	a.git = workspace.Status{Repo: true, Root: a.cwd, Branch: "main"}
+	for index := 0; index < 80; index++ {
+		a.git.Changed = append(a.git.Changed, workspace.Change{Path: fmt.Sprintf("changed-%d.go", index)})
+		a.git.Untracked = append(a.git.Untracked, workspace.Change{Path: fmt.Sprintf("new-%d.go", index), Untracked: true})
+	}
+	for index := 0; index < 20; index++ {
+		a.gitLog = append(a.gitLog, workspace.CommitEntry{Short: "abcdef", Subject: fmt.Sprintf("Commit %d", index)})
+	}
+	if a.gitHistoryOpen {
+		t.Fatal("history must default to collapsed")
+	}
+	for _, height := range []float32{520, 260} {
+		tt := ui.NewTester(a.gitBody, 360, int(height))
+		footer, ok := tt.Find("最近提交区域")
+		if !ok {
+			t.Fatal("history footer was pushed out of the panel")
+		}
+		if footer.Y+footer.H > height+1 || footer.Y+footer.H < height-1 {
+			t.Fatalf("collapsed history is not at bottom: footer=%+v height=%v", footer, height)
+		}
+		if err := tt.Click("最近提交"); err != nil {
+			t.Fatal(err)
+		}
+		footer, ok = tt.Find("最近提交区域")
+		if !ok || footer.H > 300 || footer.Y+footer.H > height+1 || footer.Y+footer.H < height-1 {
+			t.Fatalf("expanded history exceeds panel or maximum: footer=%+v height=%v", footer, height)
+		}
+		if err := tt.Click("最近提交"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

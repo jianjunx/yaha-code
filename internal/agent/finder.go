@@ -47,7 +47,7 @@ func (a *App) runFind() {
 		defer cancel()
 		res := workspace.Search(ctx, root, q, opts, 500)
 		a.update(func() {
-			if seq != a.findSeq {
+			if seq != a.findSeq || root != a.workdir() {
 				return
 			}
 			a.findBusy = false
@@ -65,7 +65,7 @@ func (a *App) findBody(c *ui.Context) {
 		})
 		kit.SoftRule(c)
 		a.findSummary(c)
-		ui.Scroll(c).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(2, 4, 8, 4).Children(func() {
+		ui.Scroll(c).TrackScroll(&a.findScroll).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(2, 4, 8, 4).Children(func() {
 			a.findResults(c)
 		})
 	})
@@ -474,6 +474,7 @@ func (a *App) replaceAll() {
 	if q == "" {
 		return
 	}
+	root := a.workdir()
 	replacement := a.findReplace
 	opts := a.findOpts
 	go func() {
@@ -492,11 +493,18 @@ func (a *App) replaceAll() {
 		if err != nil || res.Button != 1 {
 			return
 		}
-		a.update(func() { a.findBusy = true })
+		a.update(func() {
+			if root == a.workdir() {
+				a.findBusy = true
+			}
+		})
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
-		out := workspace.Replace(ctx, a.workdir(), q, replacement, opts)
+		out := workspace.Replace(ctx, root, q, replacement, opts)
 		a.update(func() {
+			if root != a.workdir() {
+				return
+			}
 			a.findBusy = false
 			if out.Err != "" && out.Count == 0 {
 				a.setNotice("替换失败：" + out.Err)

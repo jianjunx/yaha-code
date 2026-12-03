@@ -97,6 +97,9 @@ func (a *App) extensionJob(change func(context.Context, *codex.Client) error) {
 		defer readCancel()
 		readErr := result.read(readCtx, cli, root, section, catalog)
 		a.update(func() {
+			if x.root != root || a.workdir() != root || x.section != section || x.catalog != catalog {
+				return
+			}
 			x.busy = false
 			if change != nil && err == nil {
 				a.dollars.generation++

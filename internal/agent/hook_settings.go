@@ -347,6 +347,9 @@ func (a *App) saveHookDraft(draft hookDraft, remove bool) {
 			err = writeHookDraft(path, expected, draft, false)
 		}
 		a.update(func() {
+			if state.root != root || a.workdir() != root {
+				return
+			}
 			state.busy = false
 			if err != nil {
 				state.err = settingsError(err)

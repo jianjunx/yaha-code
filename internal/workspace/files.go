@@ -100,8 +100,16 @@ func Trash(path string) error {
 		return err
 	}
 	dest := filepath.Join(dir, filepath.Base(path))
-	if _, err := os.Lstat(dest); err == nil {
-		dest = filepath.Join(dir, filepath.Base(path)+" "+time.Now().Format("20060102-150405"))
+	stamp := time.Now().Format("20060102-150405.000000000")
+	for index := 1; ; index++ {
+		_, err := os.Lstat(dest)
+		if os.IsNotExist(err) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		dest = filepath.Join(dir, filepath.Base(path)+" "+stamp+" "+strconv.Itoa(index))
 	}
 	if err := os.Rename(path, dest); err == nil {
 		return nil

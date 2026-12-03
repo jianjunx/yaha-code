@@ -35,6 +35,7 @@ func (a *App) readGit(full bool) {
 	a.gitBusy = true
 	a.gitPending = false
 	a.gitPendingFull = false
+	epoch := a.gitEpoch
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
@@ -48,6 +49,9 @@ func (a *App) readGit(full bool) {
 			remotes, _ = workspace.RemoteBranches(ctx, st.Root)
 		}
 		a.update(func() {
+			if epoch != a.gitEpoch {
+				return
+			}
 			a.gitBusy = false
 			if root != a.workdir() {
 				if a.gitPending {
@@ -129,24 +133,26 @@ func (a *App) gitBody(c *ui.Context) {
 		})
 		return
 	}
-	ui.Column(c).Grow(1).Children(func() {
+	ui.Column(c).Height(0).Grow(1).Children(func() {
 		a.gitBranchRow(c)
 		kit.Hairline(c)
 		a.commitBox(c)
 		kit.Hairline(c)
-		ui.Scroll(c).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(2, 2, 8, 4).Children(func() {
+		ui.Scroll(c).TrackScroll(&a.gitScroll).Height(0).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(2, 2, 8, 4).Children(func() {
 			if !a.git.Dirty() {
 				ui.Column(c).Padding(14, 8).Gap(4).Children(func() {
 					ui.Text(c, "没有未提交的改动").FontSize(11.5).TextColor(design.Muted)
-					ui.Text(c, "Codex 改过的文件会出现在这里。").FontSize(10.5).TextColor(design.Faint)
 				})
 			} else {
 				a.gitSection(c, "暂存的更改", a.git.Staged, gitStaged)
 				a.gitSection(c, "更改", a.git.Changed, gitChanged)
 				a.gitSection(c, "未跟踪", a.git.Untracked, gitUntracked)
 			}
-			a.gitHistory(c)
 		})
+		if len(a.gitLog) > 0 {
+			kit.Hairline(c)
+			a.gitHistory(c)
+		}
 	})
 }
 
@@ -225,12 +231,15 @@ func (a *App) gitBranchRow(c *ui.Context) {
 // as a local branch that tracks it: leaving for someone else's work means
 // wanting that work, not a detached HEAD.
 func (a *App) checkout(ref string) {
+	root := a.workdir()
+	jobs := a.gitJobsFor(root)
 	st := a.git
 	if a.gitCheckoutBusy || ref == "" || ref == st.Branch {
 		return
 	}
 	remote := a.isRemoteRef(ref)
 	a.gitCheckoutBusy = true
+	jobs.checkout = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
@@ -243,6 +252,10 @@ func (a *App) checkout(ref string) {
 			err = workspace.Checkout(ctx, st.Root, ref)
 		}
 		a.update(func() {
+			jobs.checkout = false
+			if root != a.workdir() {
+				return
+			}
 			a.gitCheckoutBusy = false
 			if err != nil {
 				a.setNotice("切换失败：" + shortErr(err.Error()))
@@ -343,9 +356,6 @@ func (a *App) gitSectionActions(c *ui.Context, items []workspace.Change, group g
 	a.gitBulk(c, kit.Check, "全部暂存", func() {
 		a.stagePaths(paths, true)
 	})
-	if group == gitUntracked {
-		return
-	}
 	a.gitBulk(c, kit.Undo, "全部丢弃…", func() {
 		a.discardPaths(paths)
 	})
@@ -403,11 +413,11 @@ func (a *App) gitRow(c *ui.Context, ch workspace.Change, group gitGroup) {
 				a.guardClick()
 				a.stage(ch, !staged)
 			})
-			if !staged && !ch.Untracked {
+			if !staged {
 				kit.IconButtonSized(c, kit.Undo, 18, 10, design.Ink3, "丢弃改动", func() {
 					a.guardClick()
 					a.discard(ch)
-				})
+				}).Label("丢弃改动")
 			}
 			return
 		}
@@ -443,7 +453,7 @@ func (a *App) gitRow(c *ui.Context, ch workspace.Change, group gitGroup) {
 		if m.Item("复制路径").Chosen() {
 			a.copyToClipboard(ch.Path, "已复制路径")
 		}
-		if !staged && !ch.Untracked && m.Item("丢弃改动…").Chosen() {
+		if !staged && m.Item("丢弃改动…").Chosen() {
 			a.discard(ch)
 		}
 	})
@@ -454,40 +464,45 @@ func (a *App) gitHistory(c *ui.Context) {
 	if len(a.gitLog) == 0 {
 		return
 	}
-	ui.Box(c).Height(8)
-	head := ui.ButtonBase(c).Height(28).Padding(4, 7).Gap(6).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Radius(design.RadiusChip)
-	hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
-	head.Children(func() {
-		chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
-		if a.gitHistoryOpen {
-			chev.Rotate(90)
-		}
-		ui.Text(c, "最近提交").FontSize(11).FontWeight(600).TextColor(design.Muted).Grow(1)
-		kit.Tag(c, fmt.Sprint(len(a.gitLog)), design.Ink3, design.Inset)
-	})
-	head.OnClick(func() {
-		a.gitHistoryOpen = !a.gitHistoryOpen
-		a.saveState()
-	})
-	if !a.gitHistoryOpen {
-		return
-	}
-	for _, entry := range a.gitLog {
-		e := entry
-		row := ui.ButtonBase(c).Height(27).FillWidth().Radius(design.RadiusChip).
-			Padding(0, 7).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-		hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
-		row.Children(func() {
-			ui.Text(c, e.Short).Font(design.Mono).FontSize(9.8).TextColor(design.Faint).Width(48)
-			ui.Text(c, e.Subject).FontSize(11).TextColor(design.Ink2).
-				SingleLine().Ellipsis("…").Grow(1)
-			ui.Text(c, relativeTime(e.When)).FontSize(9.5).TextColor(design.Faint).SingleLine()
+	ui.Column(c).Key("git-history").Label("最近提交区域").FillWidth().MaxHeight(300).Clip().Children(func() {
+		head := ui.ButtonBase(c).Height(28).MinHeight(28).Shrink(0).FillWidth().Label("最近提交").Padding(4, 7).Gap(6).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Radius(design.RadiusChip)
+		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+		head.Children(func() {
+			chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
+			if a.gitHistoryOpen {
+				chev.Rotate(90)
+			}
+			ui.Text(c, "最近提交").FontSize(11).FontWeight(600).TextColor(design.Muted).Grow(1)
+			kit.Tag(c, fmt.Sprint(len(a.gitLog)), design.Ink3, design.Inset)
 		})
-		row.Label(e.Subject)
-		row.Tooltip(e.Subject + " · " + e.Author)
-		row.OnClick(func() { a.openCommitTab(e) })
-	}
+		head.OnClick(func() {
+			a.gitHistoryOpen = !a.gitHistoryOpen
+			a.saveState()
+		})
+		if !a.gitHistoryOpen {
+			return
+		}
+		ui.Scroll(c).TrackScroll(&a.gitHistoryScroll).FillWidth().MaxHeight(272).Shrink(1).ScrollbarStyle(design.PaneScrollbar).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				for _, entry := range a.gitLog {
+					e := entry
+					row := ui.ButtonBase(c).Height(27).FillWidth().Radius(design.RadiusChip).
+						Padding(0, 7).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+					hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
+					row.Children(func() {
+						ui.Text(c, e.Short).Font(design.Mono).FontSize(9.8).TextColor(design.Faint).Width(48)
+						ui.Text(c, e.Subject).FontSize(11).TextColor(design.Ink2).
+							SingleLine().Ellipsis("…").Grow(1)
+						ui.Text(c, relativeTime(e.When)).FontSize(9.5).TextColor(design.Faint).SingleLine()
+					})
+					row.Label(e.Subject)
+					row.Tooltip(e.Subject + " · " + e.Author)
+					row.OnClick(func() { a.openCommitTab(e) })
+				}
+			})
+		})
+	})
 }
 
 func (a *App) stage(ch workspace.Change, stage bool) {
@@ -513,36 +528,7 @@ func (a *App) stagePaths(paths []string, stage bool) {
 
 // discard throws away a file's uncommitted changes, after asking.
 func (a *App) discard(ch workspace.Change) {
-	go func() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
-			Type:               mygo.MessageWarning,
-			Title:              "丢弃改动",
-			Message:            "丢弃 " + ch.Path + " 的改动？",
-			Detail:             "这一步无法撤销。已暂存的改动也会一起丢掉。",
-			Buttons:            []string{"取消", "丢弃"},
-			DefaultButton:      0,
-			CancelButton:       0,
-			DestructiveButtons: []int{1},
-		})
-		if err != nil || res.Button != 1 {
-			return
-		}
-		st := a.git
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if err := workspace.Discard(ctx, st, ch.Path); err != nil {
-				a.update(func() { a.setNotice("丢弃失败：" + shortErr(err.Error())) })
-				return
-			}
-			a.update(func() {
-				a.setNotice("已丢弃 " + ch.Path)
-				a.closeDiffTabs()
-				a.refreshGit()
-				a.reloadDir(filepath.Join(a.git.Root, filepath.Dir(ch.Path)))
-			})
-		}()
-	}()
+	a.discardPaths([]string{ch.Path})
 }
 
 // discardPaths throws away the changes of a whole section, asking once for
@@ -551,12 +537,28 @@ func (a *App) discardPaths(paths []string) {
 	if len(paths) == 0 {
 		return
 	}
+	st := a.git
+	untracked := make(map[string]bool)
+	for _, change := range st.Untracked {
+		untracked[change.Path] = true
+	}
+	count := 0
+	for _, path := range paths {
+		if untracked[path] {
+			count++
+		}
+	}
 	go func() {
 		message := "丢弃 " + paths[0] + " 的改动？"
 		detail := "这一步无法撤销。已暂存的改动也会一起丢掉。"
 		if len(paths) > 1 {
 			message = fmt.Sprintf("丢弃这 %d 个文件的改动？", len(paths))
 			detail = "所有这些文件的改动都会丢掉，已暂存的也一起，无法撤销。"
+		}
+		if count == len(paths) {
+			detail = "未跟踪文件将移到废纸篓，可以从废纸篓恢复。"
+		} else if count > 0 {
+			detail = "已跟踪文件的改动（包括暂存内容）将恢复且无法撤销。未跟踪文件将移到废纸篓，可以从废纸篓恢复。"
 		}
 		res, err := mygo.Dialog.Message(mygo.MessageOptions{
 			Type:               mygo.MessageWarning,
@@ -571,7 +573,6 @@ func (a *App) discardPaths(paths []string) {
 		if err != nil || res.Button != 1 {
 			return
 		}
-		st := a.git
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
@@ -689,6 +690,9 @@ func (a *App) commit() {
 	if !a.canCommit() {
 		return
 	}
+	root := a.workdir()
+	jobs := a.gitJobsFor(root)
+	jobs.commit = true
 	st := a.git
 	msg := strings.TrimSpace(a.commitDraft)
 	a.gitBusy = true
@@ -699,6 +703,10 @@ func (a *App) commit() {
 		if len(st.Staged) == 0 {
 			if !a.askStageAll(st) {
 				a.update(func() {
+					jobs.commit = false
+					if root != a.workdir() {
+						return
+					}
 					a.gitBusy = false
 					a.refreshGit()
 				})
@@ -709,6 +717,10 @@ func (a *App) commit() {
 			stageCancel()
 			if err != nil {
 				a.update(func() {
+					jobs.commit = false
+					if root != a.workdir() {
+						return
+					}
 					a.gitBusy = false
 					a.setNotice("暂存失败：" + shortErr(err.Error()))
 					a.refreshGit()
@@ -720,13 +732,19 @@ func (a *App) commit() {
 		defer cancel()
 		out, err := workspace.Commit(ctx, st, msg)
 		a.update(func() {
+			jobs.commit = false
+			if err == nil {
+				a.finishProjectCommit(root, msg)
+			}
+			if root != a.workdir() {
+				return
+			}
 			a.gitBusy = false
 			if err != nil {
 				a.setNotice("提交失败：" + firstLineOf(out))
 				a.refreshGit()
 				return
 			}
-			a.commitDraft = ""
 			a.closeDiffTabs()
 			a.setNotice(firstLineOf(out))
 			a.refreshGit()

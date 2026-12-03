@@ -166,7 +166,7 @@ func (a *App) sessionList(c *ui.Context) {
 			ui.Text(c, fmt.Sprint(len(group.items))).Font(design.Mono).
 				FontSize(9.8).TextColor(design.Faint)
 		})
-		head.OnClick(func() { a.folded[group.path] = !folded })
+		head.OnClick(func() { a.folded[group.path] = !folded; a.saveState() })
 		head.Tooltip(group.path)
 		a.projectMenu(head, group, pinned)
 
@@ -206,7 +206,7 @@ func (a *App) sessionList(c *ui.Context) {
 // how many are waiting, and turns into 收起 once they are out.
 func (a *App) groupMoreRow(c *ui.Context, path string, hidden int, open bool) {
 	b := ui.ButtonBase(c).Height(24).Padding(0, 7, 0, 20).Gap(5).Radius(design.RadiusChip).
-		FillWidth().Cursor(ui.CursorPointer).AlignItems(ui.Center).Key("group-more:" + path)
+		FillWidth().Cursor(ui.CursorPointer).AlignItems(ui.Center).Justify(ui.Start).Key("group-more:" + path)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	label := fmt.Sprintf("更多 %d 个", hidden)
 	if open {
@@ -219,7 +219,7 @@ func (a *App) groupMoreRow(c *ui.Context, path string, hidden int, open bool) {
 		}
 		ui.Text(c, label).FontSize(11.8).TextColor(design.Ink3)
 	})
-	b.OnClick(func() { a.groupExpanded[path] = !open })
+	b.OnClick(func() { a.groupExpanded[path] = !open; a.saveState() })
 }
 
 // projectMenu is a project row's right-click menu: pin it, look at the

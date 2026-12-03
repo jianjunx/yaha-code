@@ -179,7 +179,7 @@ func (a *App) terminalDrawer(c *ui.Context) {
 			height = max
 		}
 	}
-	ui.Column(c).FillWidth().Height(height).MinHeight(height).Shrink(0).Clip().
+	ui.Column(c).Key("terminal-drawer").FillWidth().Height(height).MinHeight(height).Shrink(0).Clip().
 		Background(design.TermBg).Children(func() {
 		a.termGrip(c)
 		a.termBar(c)
@@ -216,7 +216,7 @@ func (a *App) termBar(c *ui.Context) {
 			}
 			kit.IconButtonSized(c, kit.Plus, 22, 12, design.TermInk2, "新建终端", a.newTerm)
 			ui.Spacer(c).Grow(1)
-			kit.IconButtonSized(c, kit.X, 22, 12, design.TermInk2, "收起终端  ⌘J", a.toggleTerminal)
+			kit.IconButtonSized(c, kit.X, 22, 12, design.TermInk2, "收起终端  ⌘`", a.toggleTerminal)
 		})
 }
 
@@ -307,14 +307,18 @@ func (a *App) termScreen(c *ui.Context) {
 		tab.Term.SetTheme(theme, nil)
 		tab.themeDark, tab.themeReady = dark, true
 	}
-	view := terminal.View(c, tab.Term).Key(tab.Term).Height(0).Grow(1).FillWidth()
-	if tab.Hold && c.WindowActive() {
-		view.Focus()
-		tab.Hold = false
-	}
+	ui.Column(c).Key(tab.Term).Height(0).Grow(1).FillWidth().Children(func() {
+		view := terminal.View(c, tab.Term).Fill()
+		if tab.Hold && c.WindowActive() {
+			view.Focus()
+			tab.Hold = false
+		}
+	})
 }
 
 func (a *App) focusTerm() {
+	a.focusComposer = false
+	a.focusCode = ""
 	for index, tab := range a.terms {
 		tab.Hold = index == a.termIndex
 	}

@@ -29,10 +29,14 @@ func TestTerminalForwardsTypedCharactersAndCompletionToZsh(t *testing.T) {
 	}
 	defer term.Close()
 	text := term.Text
+	var tt *ui.Tester
 	wait := func(want string) {
 		t.Helper()
 		deadline := time.Now().Add(8 * time.Second)
 		for time.Now().Before(deadline) {
+			if tt != nil {
+				tt.Frame()
+			}
 			if strings.Contains(text(), strings.ReplaceAll(want, "/var/", "/private/var/")) || strings.Contains(text(), want) {
 				return
 			}
@@ -43,10 +47,13 @@ func TestTerminalForwardsTypedCharactersAndCompletionToZsh(t *testing.T) {
 	term.Send([]byte("autoload -Uz compinit; compinit -D; zmodload zsh/complist; zstyle ':completion:*' menu select; bindkey '^I' menu-select; PS1='READY> '; print SHELL_READY\r"))
 	wait("SHELL_READY\n")
 	a := New()
+	a.cwd = dir
+	a.termOpen = true
+	a.conn = ConnReady
 	tab := &termTab{Term: term, Dir: dir, Hold: true}
 	a.terms = []*termTab{tab}
 	a.termIndex = 0
-	tt := ui.NewTester(func(c *ui.Context) { a.termScreen(c) }, 600, 220)
+	tt = ui.NewTester(a.view, 1180, 820)
 	tt.Frame()
 	if err := tt.Click("Terminal"); err != nil {
 		t.Fatal(err)
@@ -56,6 +63,10 @@ func TestTerminalForwardsTypedCharactersAndCompletionToZsh(t *testing.T) {
 	tt.Type("d")
 	tt.Key(0, ui.KeyEnter)
 	wait(dir + "\n")
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("command completion lost terminal keyboard focus")
+	}
 	if strings.Contains(text(), "command not found") {
 		t.Fatalf("characters were lost: %s", text())
 	}

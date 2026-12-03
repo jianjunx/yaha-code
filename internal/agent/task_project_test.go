@@ -45,8 +45,11 @@ func TestNewTaskProjectPicker(t *testing.T) {
 	if err := tt.Click("beta-project"); err != nil {
 		t.Fatal(err)
 	}
-	if a.cwd != second || a.page != PageHome || a.tabIndex != -1 || a.draft != "keep this draft" {
-		t.Fatalf("project picker did not preserve the draft page: cwd=%s page=%v tabs=%d draft=%q", a.cwd, a.page, a.tabIndex, a.draft)
+	if a.cwd != second || a.page != PageHome || a.tabIndex != -1 || a.draft != "" {
+		t.Fatalf("project picker did not isolate the draft page: cwd=%s page=%v tabs=%d draft=%q", a.cwd, a.page, a.tabIndex, a.draft)
+	}
+	if saved := a.projectTabs[first].View; saved == nil || saved.Draft != "keep this draft" {
+		t.Fatal("switching projects lost the original draft")
 	}
 	a.gitWorkdir = second
 	a.git = workspace.Status{Root: second, Repo: true, Branch: "main"}

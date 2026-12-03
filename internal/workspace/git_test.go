@@ -358,3 +358,63 @@ func TestPushSaysWhatIsMissing(t *testing.T) {
 		t.Fatalf("the message does not name the remotes: %v", err)
 	}
 }
+
+func TestDiscardUntrackedMovesFilesToTrash(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := gitRepo(t)
+	ctx := context.Background()
+	tracked := writeFiles(t, dir, 1)[0]
+	commitAll(t, dir, "base")
+	if err := os.WriteFile(filepath.Join(dir, tracked), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{tracked}
+	for _, parent := range []string{"a", "b", "c"} {
+		path := filepath.Join(parent, "new[1].txt")
+		if err := os.MkdirAll(filepath.Join(dir, parent), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(parent), 0600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	st := ReadStatus(ctx, dir)
+	if err := DiscardMany(ctx, st, paths); err != nil {
+		t.Fatal(err)
+	}
+	if fresh := ReadStatus(ctx, dir); fresh.Dirty() {
+		t.Fatal("discard left changes in the repository")
+	}
+	entries, err := os.ReadDir(filepath.Join(home, ".Trash"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("expected all 3 untracked files in Trash, got %d", len(entries))
+	}
+	contents := map[string]bool{}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(home, ".Trash", entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents[string(data)] = true
+	}
+	for _, want := range []string{"a", "b", "c"} {
+		if !contents[want] {
+			t.Fatalf("untracked file %q was overwritten", want)
+		}
+	}
+	outside := filepath.Join(filepath.Dir(dir), "outside.txt")
+	if err := os.WriteFile(outside, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Discard(ctx, st, "../outside.txt"); err == nil {
+		t.Fatal("outside path was accepted")
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal("outside file was removed")
+	}
+}

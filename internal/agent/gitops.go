@@ -157,7 +157,7 @@ func (a *App) gitChangeMenu(m *ui.Menu) {
 	if unstageAll.Chosen() {
 		a.stagePaths(a.stagedPaths(), false)
 	}
-	if m.Item("全部丢弃…").Danger().Disabled(len(st.Staged)+len(st.Changed) == 0).Chosen() {
+	if m.Item("全部丢弃…").Danger().Disabled(len(st.Staged)+len(st.Changed)+len(st.Untracked) == 0).Chosen() {
 		a.discardPaths(a.discardablePaths())
 	}
 }
@@ -181,13 +181,14 @@ func (a *App) unstagedPaths() []string {
 	return out
 }
 
-// discardablePaths is what 全部丢弃 acts on: the staged and the changed
-// files. An untracked file has no earlier version to go back to — discarding
-// it would mean deleting it — so it stays out, as it does from the row menu.
+// discardablePaths includes tracked changes and untracked files.
 func (a *App) discardablePaths() []string {
-	out := make([]string, 0, len(a.git.Staged)+len(a.git.Changed))
+	out := make([]string, 0, len(a.git.Staged)+len(a.git.Changed)+len(a.git.Untracked))
 	out = append(out, a.stagedPaths()...)
 	for _, ch := range a.git.Changed {
+		out = append(out, ch.Path)
+	}
+	for _, ch := range a.git.Untracked {
 		out = append(out, ch.Path)
 	}
 	return out
@@ -197,17 +198,24 @@ func (a *App) discardablePaths() []string {
 // reports what Git said. The commit box stays usable meanwhile: the
 // remote's business never blocks the index's.
 func (a *App) gitRemote(label string, run func(ctx context.Context, st workspace.Status) (string, error)) {
+	root := a.workdir()
+	jobs := a.gitJobsFor(root)
 	st := a.git
 	if !st.Repo || a.gitRemoteBusy {
 		return
 	}
 	a.gitRemoteBusy = true
+	jobs.remote = true
 	a.setNotice(label + "中…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
 		out, err := run(ctx, st)
 		a.update(func() {
+			jobs.remote = false
+			if root != a.workdir() {
+				return
+			}
 			a.gitRemoteBusy = false
 			if err != nil {
 				a.setNotice(label + "失败：" + firstLineOf(strings.TrimSpace(err.Error())))
@@ -331,6 +339,7 @@ func (a *App) openGitQuick(verb string) {
 // loadBranches re-reads the local and remote branch names without running
 // a whole status refresh, which would also churn the index and the diff.
 func (a *App) loadBranches() {
+	project := a.workdir()
 	root := a.git.Root
 	if root == "" {
 		return
@@ -344,6 +353,9 @@ func (a *App) loadBranches() {
 		}
 		remotes, _ := workspace.RemoteBranches(ctx, root)
 		a.update(func() {
+			if project != a.workdir() {
+				return
+			}
 			a.branches = branches
 			a.remotes = remotes
 		})

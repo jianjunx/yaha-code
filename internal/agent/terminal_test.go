@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
@@ -137,5 +138,58 @@ func TestProjectSwitchPreservesTerminalScreen(t *testing.T) {
 	}
 	if text := original.Text(); !strings.Contains(text, "persistent output") {
 		t.Fatalf("terminal output lost: %q", text)
+	}
+}
+
+func TestTerminalShortcutUsesTilde(t *testing.T) {
+	a, tt := termApp(t)
+	tt.Key(ui.Cmd, ui.KeyBackquote)
+	if a.termOpen {
+		t.Fatal("Command+backquote did not hide terminal")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBackquote)
+	if !a.termOpen {
+		t.Fatal("Command+tilde did not show terminal")
+	}
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("terminal shortcut did not focus terminal")
+	}
+}
+
+func TestNativeTerminalMenuShortcut(t *testing.T) {
+	a, tt := termApp(t)
+	previous := mygo.App.Menu()
+	t.Cleanup(func() { mygo.App.SetMenu(previous) })
+	a.installMenu()
+	item := mygo.App.Menu().ItemByID("view.terminal")
+	if item == nil || item.Accelerator != "CmdOrCtrl+`" {
+		t.Fatal("native terminal shortcut must bind the backquote key, not the shifted tilde character")
+	}
+	item.Click(item, nil)
+	tt.Frame()
+	if a.termOpen {
+		t.Fatal("native menu action did not close terminal")
+	}
+	item.Click(item, nil)
+	tt.Frame()
+	if !a.termOpen {
+		t.Fatal("native menu action did not open terminal")
+	}
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("native menu action did not focus terminal")
+	}
+}
+
+func TestTerminalKeepsFocusWhenSurroundingContentChanges(t *testing.T) {
+	a, tt := termApp(t)
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("initial terminal focus missing")
+	}
+	a.draft = "Longer draft\nsecond line\nthird line"
+	tt.Frame()
+	a.activeTerm().Term.Feed([]byte("pwd\r\n/project\r\n> "))
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("terminal output and composer layout lost keyboard focus")
 	}
 }

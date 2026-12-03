@@ -1,0 +1,130 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"my-codex/internal/codex"
+	"my-codex/internal/workspace"
+)
+
+func TestProjectsRestoreDraftAndPanelState(t *testing.T) {
+	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
+	rootA, rootB := t.TempDir(), t.TempDir()
+	t.Cleanup(flushState)
+	a := New()
+	a.cwd = rootA
+	a.projectTabs = make(map[string]projectTabs)
+	a.treeRoot = rootA
+	a.draft = "Draft A"
+	a.attachments = []Attachment{{Path: filepath.Join(rootA, "notes.txt"), Name: "notes.txt"}}
+	a.panel, a.lastPanel = PanelSearch, PanelGit
+	a.panelW, a.termHeight = 340, 310
+	a.findQuery, a.findReplace = "find A", "replace A"
+	a.findOpts = workspace.SearchOptions{Regex: true, Include: "*.go"}
+	a.findFiltersOpen, a.findReplaceOpen = true, true
+	a.findFolded = map[string]bool{"main.go": true}
+	a.findRes = workspace.Result{Query: "find A", Files: 3}
+	a.commitDraft = "Commit A"
+	a.gitHistoryOpen = false
+	a.gitFolded = map[gitGroup]bool{gitUntracked: true}
+	a.selPath = filepath.Join(rootA, "selected.go")
+	a.treeOpen, a.showHidden = false, false
+	a.treeScroll = ui.ScrollState{Y: 81}
+	a.findScroll = ui.ScrollState{Y: 124}
+	a.gitScroll = ui.ScrollState{Y: 63}
+	a.pickerOpen, a.pickerIndex = true, 2
+	a.dollars = dollarPicker{root: rootA, chosen: []codex.UserPart{{Type: "skill", Name: "review", Path: filepath.Join(rootA, "SKILL.md")}}}
+	a.git = workspace.Status{Root: rootA}
+	a.changeProject(rootB, nil)
+	if a.draft != "" || len(a.attachments) != 0 || a.findQuery != "" || a.commitDraft != "" || a.panel != PanelNone || a.git.Root != rootB {
+		t.Fatalf("project B inherited project A's input or panels: draft=%q search=%q commit=%q panel=%v git=%s", a.draft, a.findQuery, a.commitDraft, a.panel, a.git.Root)
+	}
+	a.draft, a.commitDraft, a.findQuery = "Draft B", "Commit B", "find B"
+	a.panel = PanelGit
+	a.changeProject(rootA, nil)
+	if a.draft != "Draft A" || a.commitDraft != "Commit A" || a.findQuery != "find A" || a.findReplace != "replace A" || len(a.attachments) != 1 {
+		t.Fatal("project A lost its unfinished input")
+	}
+	if a.panel != PanelSearch || a.lastPanel != PanelGit || a.panelW != 340 || a.termHeight != 310 {
+		t.Fatal("project A lost its layout")
+	}
+	if a.treeOpen || a.showHidden || a.selPath != filepath.Join(rootA, "selected.go") || a.treeScroll.Y != 81 || a.findScroll.Y != 124 || a.gitScroll.Y != 63 {
+		t.Fatal("explorer or scrolling state was not restored")
+	}
+	if !a.findOpts.Regex || !a.findFiltersOpen || !a.findReplaceOpen || !a.findFolded["main.go"] || !a.gitFolded[gitUntracked] || a.gitHistoryOpen {
+		t.Fatal("project control states leaked")
+	}
+	if a.findRes.Query != "find A" || a.findRes.Files != 3 || !a.pickerOpen || a.pickerIndex != 2 || len(a.dollars.chosen) != 1 {
+		t.Fatal("project runtime state was not restored")
+	}
+	a.changeProject(rootB, nil)
+	if a.draft != "Draft B" || a.commitDraft != "Commit B" || a.findQuery != "find B" || a.panel != PanelGit {
+		t.Fatal("project B lost its own edits")
+	}
+	a.saveState()
+	flushState()
+	restarted := New()
+	if restarted.cwd != rootB || restarted.draft != "Draft B" || restarted.commitDraft != "Commit B" || restarted.panel != PanelGit {
+		t.Fatal("project input and controls did not survive restart")
+	}
+	restarted.changeProject(rootA, nil)
+	if restarted.draft != "Draft A" || restarted.findQuery != "find A" || len(restarted.attachments) != 1 {
+		t.Fatal("inactive project input did not survive restart")
+	}
+}
+
+func TestMoreRowAlignsWithConversationText(t *testing.T) {
+	a := New()
+	s := a.ensureSession(codex.SessionInfo{ID: "example", Name: "Conversation text"})
+	s.Info.CWD = t.TempDir()
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			a.sessionRow(c, "example", 20)
+			a.groupMoreRow(c, s.Info.CWD, 4, false)
+		})
+	}, 300, 100)
+	conversation, ok := tt.Find("Conversation text")
+	if !ok {
+		t.Fatal("conversation missing")
+	}
+	more, ok := tt.Find("更多 4 个")
+	if !ok {
+		t.Fatal("more label missing")
+	}
+	if more.X < conversation.X+20 || more.X-conversation.X > 40 {
+		t.Fatalf("more row is not left aligned: conversation=%+v more=%+v", conversation, more)
+	}
+}
+
+func TestProjectCommitCompletionOnlyClearsItsOwnDraft(t *testing.T) {
+	a := New()
+	a.cwd = t.TempDir()
+	other := t.TempDir()
+	a.commitDraft = "current draft"
+	a.projectTabs = map[string]projectTabs{other: {View: &projectViewState{CommitDraft: "old draft"}}}
+	a.finishProjectCommit(other, "old draft")
+	if a.commitDraft != "current draft" || a.projectTabs[other].View.CommitDraft != "" {
+		t.Fatal("background commit changed another project's draft")
+	}
+}
+
+// Ensure draft state contains paths rather than native image handles.
+func TestProjectViewPersistsAttachmentPath(t *testing.T) {
+	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
+	a := New()
+	a.cwd = t.TempDir()
+	file := filepath.Join(a.cwd, "attachment.txt")
+	if err := os.WriteFile(file, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.attachments = []Attachment{{Path: file, Name: "attachment.txt"}}
+	a.saveState()
+	flushState()
+	view := loadState().Projects[projectKey(a.cwd)].View
+	if view == nil || len(view.Attachments) != 1 || view.Attachments[0].Path != file {
+		t.Fatal("attachment path was not saved")
+	}
+}

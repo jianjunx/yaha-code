@@ -69,7 +69,7 @@ type Attachment struct {
 	Path    string
 	Name    string
 	Image   bool
-	Preview *ui.Bitmap
+	Preview *ui.Bitmap `json:"-"`
 }
 
 // Approval is a server request waiting for the user.
@@ -185,9 +185,13 @@ type App struct {
 	focusCode string
 	// projectTabs are the strips of the projects that are not on screen,
 	// so each folder keeps its own tabs.
-	projectTabs      map[string]projectTabs
-	projectDefaults  projectOptions
-	projectTerminals map[string]projectTerminal
+	projectTabs                       map[string]projectTabs
+	projectDefaults                   projectOptions
+	projectTerminals                  map[string]projectTerminal
+	projectRuntime                    map[string]projectRuntime
+	projectGitJobs                    map[string]*projectGitJobs
+	gitEpoch                          uint64
+	treeScroll, findScroll, gitScroll ui.ScrollState
 	// pinned threads and projects rise to the top of their list; a removed
 	// project stays out of the sidebar. All three survive a launch.
 	pinned         map[string]bool
@@ -263,6 +267,7 @@ type App struct {
 	gitMarks         map[string]workspace.Change
 	gitLog           []workspace.CommitEntry
 	gitHistoryOpen   bool
+	gitHistoryScroll ui.ScrollState
 	gitFolded        map[gitGroup]bool
 	gitQuick         *gitQuick
 	gitQuickOpen     bool
@@ -336,7 +341,7 @@ func New() *App {
 		expanded:       map[string]bool{},
 		gitMarks:       map[string]workspace.Change{},
 		fileScroll:     map[string]*ui.ScrollState{},
-		gitHistoryOpen: true,
+		gitHistoryOpen: false,
 		treeOpen:       true,
 		showHidden:     true,
 		findFolded:     map[string]bool{},
@@ -365,6 +370,12 @@ func New() *App {
 	app.projectTabs = st.Projects
 	if app.projectTabs == nil {
 		app.projectTabs = map[string]projectTabs{}
+	}
+	for _, path := range st.FoldedProjects {
+		app.folded[projectKey(path)] = true
+	}
+	for _, path := range st.ExpandedProjectGroups {
+		app.groupExpanded[projectKey(path)] = true
 	}
 	for _, id := range st.PinnedThreads {
 		app.pinned[id] = true
@@ -417,6 +428,9 @@ func New() *App {
 	app.approvalReviewer = st.ApprovalReviewer
 	if st.Sandbox != "" {
 		app.sandbox = st.Sandbox
+	}
+	if view := app.projectTabs[projectKey(app.cwd)].View; view != nil {
+		app.applyProjectView(view)
 	}
 	app.projectDefaults = *app.currentProjectOptions()
 	if saved, ok := app.projectTabs[projectKey(app.cwd)]; ok && saved.Options != nil {
@@ -622,6 +636,10 @@ func (a *App) connect() {
 			last := a.lastThread
 			_, hadTabs := a.projectTabs[projectKey(a.cwd)]
 			a.restoreTabs(projectKey(a.cwd))
+			a.restoreProjectSelection(a.cwd)
+			if view := a.projectTabs[projectKey(a.cwd)].View; view != nil {
+				a.selPath = view.SelectedPath
+			}
 			if a.startupPrompt == "" && !hadTabs && last != "" {
 				if _, ok := a.sessions[last]; ok {
 					a.openThread(last)
@@ -711,7 +729,6 @@ func (a *App) resetThread() {
 	a.current = nil
 	a.lastThread = ""
 	a.tabIndex = -1
-	a.saveState()
 	a.page = PageHome
 	a.dollars.chosen = nil
 	a.dollars.open = false
@@ -721,6 +738,7 @@ func (a *App) resetThread() {
 	a.pushHist("")
 	a.syncWorkspace()
 	a.refreshTaskGit()
+	a.saveState()
 }
 
 // showPage leaves the tabs where they are and shows a page instead.
@@ -999,7 +1017,19 @@ func (a *App) send() {
 	if s.Info.ID == "" {
 		s.Loading, s.Err = true, ""
 		a.threadTab(s)
+		project := a.workdir()
 		go a.startAndSend(cli, s, s.Info.CWD, prompt, opts, func() {
+			if project != a.workdir() {
+				saved := a.projectTabs[projectKey(project)]
+				if saved.View != nil && saved.View.Draft == "" && len(saved.View.Attachments) == 0 {
+					view := *saved.View
+					view.Draft, view.Attachments, view.References = text, attachments, opts.References
+					saved.View = &view
+					a.projectTabs[projectKey(project)] = saved
+					a.saveState()
+				}
+				return
+			}
 			if a.current == s && a.draft == "" && len(a.attachments) == 0 {
 				a.draft, a.attachments = text, attachments
 				a.dollars.chosen = opts.References
@@ -1791,7 +1821,8 @@ func (a *App) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
 		c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
 		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
-		c.OnShortcut(ui.Cmd, ui.KeyJ, a.toggleTerminal)
+		c.OnShortcut(ui.Cmd, ui.KeyBackquote, a.toggleTerminal)
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
 		c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.closeTab(a.tabIndex) })
 		// ⌘S writes the file of the tab on screen. The editor has no save
 		// binding, so the key is the window's wherever a file is open, and

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"my-codex/internal/codex"
-	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -52,10 +51,11 @@ type projectOptions struct {
 }
 
 type projectTabs struct {
-	Options  *projectOptions `json:"options,omitempty"`
-	Tabs     []tabState      `json:"tabs"`
-	Index    int             `json:"index"`
-	Expanded []string        `json:"expanded,omitempty"`
+	View     *projectViewState `json:"view,omitempty"`
+	Options  *projectOptions   `json:"options,omitempty"`
+	Tabs     []tabState        `json:"tabs"`
+	Index    int               `json:"index"`
+	Expanded []string          `json:"expanded,omitempty"`
 }
 
 // expandedUnder lists the folders open in one project.
@@ -76,7 +76,7 @@ func (a *App) expandedUnder(root string) []string {
 func (a *App) stashTabs() {
 	key := projectKey(a.cwd)
 	a.projectTabs[key] = projectTabs{Tabs: a.snapshotTabs(), Index: a.tabIndex,
-		Expanded: a.expandedUnder(key), Options: a.currentProjectOptions()}
+		Expanded: a.expandedUnder(key), Options: a.currentProjectOptions(), View: a.snapshotProjectView()}
 }
 
 // snapshotTabs turns the live strip into what state.json keeps. Diffs and
@@ -167,9 +167,12 @@ func (a *App) stashProjectTerminal() {
 }
 
 func (a *App) restoreProjectTerminal(path string) {
-	saved := a.projectTerminals[projectKey(path)]
+	saved, ok := a.projectTerminals[projectKey(path)]
 	delete(a.projectTerminals, projectKey(path))
-	a.terms, a.termIndex, a.termOpen = saved.terms, saved.index, saved.open
+	a.terms, a.termIndex = saved.terms, saved.index
+	if ok {
+		a.termOpen = saved.open
+	}
 }
 
 // openProject moves the window to another folder, bringing back that
@@ -196,24 +199,35 @@ func (a *App) changeProject(path string, home func()) {
 		return
 	}
 	a.stashTabs()
+	a.stashProjectRuntime()
 	a.stashProjectTerminal()
 	a.cwd = path
 	a.restoreProjectOptions(path)
+	a.prepareProjectView(path)
 	a.restoreProjectTerminal(path)
 	a.cwdChosen = true
-	a.restoreProjectTabs(path, home == nil)
+	activate := home == nil
+	if _, cached := a.projectRuntime[path]; cached {
+		activate = false
+	}
+	a.restoreProjectTabs(path, activate)
 	if home != nil {
 		home()
 	}
-	// After the restore, so the state carries this project's own strip
-	// rather than the one the window walked in with.
-	a.saveState()
 	a.syncWorkspace()
-	// Findings belong to the folder that was searched.
-	a.findRes = workspace.Result{}
+	a.selPath = ""
+	if view := a.projectTabs[path].View; view != nil {
+		a.selPath = view.SelectedPath
+	}
+	a.restoreProjectRuntime(path, home == nil)
+	if home == nil {
+		a.restoreProjectSelection(path)
+	}
+	a.saveState()
 	if a.panel == PanelSearch && a.findQuery != "" {
 		a.runFind()
 	}
+
 }
 
 // togglePin lifts a conversation to the top of its project, or lets it fall
