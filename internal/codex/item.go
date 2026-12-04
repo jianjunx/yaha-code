@@ -129,6 +129,7 @@ type Item struct {
 	Text           string
 	Phase          string
 	AsyncQuestions []AsyncQuestion
+	ComposerText   string `json:"-"` // original inline references for a locally sent message
 
 	Inputs  []UserPart
 	Replies []UserReply

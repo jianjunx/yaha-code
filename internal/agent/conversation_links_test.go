@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -44,5 +45,32 @@ func TestConversationFileLinks(t *testing.T) {
 	tab := a.activeTab()
 	if tab == nil || tab.Kind != TabFile || tab.Path != tests[0].path || tab.Line != 12 {
 		t.Fatalf("file link did not open a tab at line 12: %+v", tab)
+	}
+}
+
+func TestMessageChipsInUserBubble(t *testing.T) {
+	a := New()
+	path := filepath.Join(t.TempDir(), "100% # ready.go")
+	ref := codex.UserPart{Type: "skill", Name: "review", Path: "/skills/review/SKILL.md"}
+	body := "查看" + fileChipText(path) + "并用 " + skillChipText(ref) + " 参考 https://example.com。"
+	a.linkPreviews = map[string]*sitePreview{"https://example.com": {title: "文档站"}}
+	tt := ui.NewTester(func(c *ui.Context) { a.messageText(c, "", body, nil) }, 540, 120)
+	for _, label := range []string{"文档站", "$review", filepath.Base(path)} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("missing %q in %v", label, tt.Texts())
+		}
+	}
+	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" {
+		writeActivityShot(t, tt, dir, "message-chips.png")
+	}
+	if err := tt.Click(filepath.Base(path)); err != nil {
+		t.Fatal(err)
+	}
+	if tab := a.activeTab(); tab == nil || tab.Path != path {
+		t.Fatalf("file chip opened %+v", tab)
+	}
+	old := messageChips("检查 @/src/main.go 和 $review，参考 www.example.com。 /hooks", []codex.UserPart{ref})
+	if len(old) != 4 || old[0].kind != "file" || old[1].kind != "skill" || old[2].target != "https://www.example.com" || old[3].kind != "command" {
+		t.Fatalf("history references %+v", old)
 	}
 }

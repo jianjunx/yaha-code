@@ -231,7 +231,7 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 			hoverSurface(b, design.Surface, design.Inset, design.Hover)
 			b.Children(func() {
 				ui.Image(c, kit.FileGlyph(f.path)).Size(14, 14).Shrink(0)
-				ui.Text(c, filepath.Base(f.path)).Font(design.Mono).FontSize(11).TextColor(design.Ink).SingleLine().Ellipsis("…").Shrink(1)
+				ui.Text(c, filepath.Base(f.path)).Font(design.Mono).FontSize(11).TextColor(design.AccentInk).SingleLine().Ellipsis("…").Shrink(1)
 				changeCounts(c, f)
 			})
 			b.OnClick(func() {

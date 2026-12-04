@@ -296,21 +296,12 @@ func (a *App) composerEditor(c *ui.Context) ui.Element {
 	if b.needsLayout {
 		b.needsLayout = false
 		var replacements []editor.Replacement
-		visibleLinks := make(map[string]bool)
 		// Measure the space between glyphs because MeasureText trims trailing spaces.
 		spaced, _ := c.MeasureText(0, ui.Span{Text: "i i", Font: st.Font.Family, Size: st.Font.Size})
 		joined, _ := c.MeasureText(0, ui.Span{Text: "ii", Font: st.Font.Family, Size: st.Font.Size})
 		space := spaced - joined
 		for _, chip := range chips {
-			if chip.kind == "link" {
-				visibleLinks[chip.target] = true
-			}
 			replacements = append(replacements, a.chipReplacement(c, chip, space))
-		}
-		for address := range a.linkPreviews {
-			if !visibleLinks[address] {
-				delete(a.linkPreviews, address)
-			}
 		}
 		st.SetReplacements(replacements)
 	}
@@ -319,32 +310,18 @@ func (a *App) composerEditor(c *ui.Context) ui.Element {
 }
 
 func (a *App) chipReplacement(c *ui.Context, chip composerChip, space float32) editor.Replacement {
-	var glyph *ui.SVG
-	var artwork ui.ImageSource
-	switch chip.kind {
-	case "file":
-		artwork = kit.FileGlyph(chip.target)
-	case "command":
-		glyph = kit.Terminal
-	case "skill":
-		glyph = kit.Wrench
-	case "link":
-		glyph = kit.Globe
-		if site := a.sitePreview(chip.target); site != nil {
-			if site.title != "" {
-				chip.label = site.title
-			}
-			if site.icon != nil {
-				artwork = site.icon
-			}
-		}
+	var site *sitePreview
+	if chip.kind == "link" {
+		site = a.sitePreview(chip.target)
 	}
+	label, glyph, artwork := chipAppearance(chip, site)
+	chip.label = label
 	w, _ := c.MeasureText(0, ui.Span{Text: chip.label, Size: 12, Font: design.Sans})
 	clickable := chip.kind == "file" || chip.kind == "link"
 	return editor.Replacement{Start: chip.start, End: chip.end, Width: min(240, w+30) + 2*space, Interactive: clickable,
 		Content: func(c *ui.Context, e ui.Element, _ editor.Replacement) {
 			labelColor := design.Ink
-			if chip.kind == "skill" {
+			if clickable || chip.kind == "skill" {
 				labelColor = design.AccentInk
 			}
 			e.Center().PaddingX(space).Children(func() {
@@ -372,4 +349,29 @@ func (a *App) chipReplacement(c *ui.Context, chip composerChip, space float32) e
 				})
 			})
 		}}
+}
+
+func chipAppearance(chip composerChip, site *sitePreview) (string, *ui.SVG, ui.ImageSource) {
+	label := chip.label
+	var glyph *ui.SVG
+	var artwork ui.ImageSource
+	switch chip.kind {
+	case "file":
+		artwork = kit.FileGlyph(chip.target)
+	case "command":
+		glyph = kit.Terminal
+	case "skill":
+		glyph = kit.Wrench
+	case "link":
+		glyph = kit.Globe
+		if site != nil {
+			if site.title != "" {
+				label = site.title
+			}
+			if site.icon != nil {
+				artwork = site.icon
+			}
+		}
+	}
+	return label, glyph, artwork
 }

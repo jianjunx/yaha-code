@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 // mdTheme is the Markdown palette: Inter for prose, JetBrains Mono for
@@ -95,7 +96,7 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 			if len(files) > 0 {
 				ui.Row(c).Gap(6).Wrap().Children(func() {
 					for _, attachment := range files {
-						kit.QuietButton(c, attachment.name, func() { a.openFileTab(attachment.path, 0) })
+						a.messageText(c, s.Info.CWD, fileChipText(attachment.path), nil)
 					}
 				})
 			}
@@ -105,11 +106,15 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 						ui.Text(c, reply.Question).FontSize(12).LineHeight(1.4).TextColor(design.Muted).
 							BorderWidth(0, 0, 0, 2).BorderColor(design.LineStrong).Padding(1, 0, 1, 8).Selectable()
 					}
-					ui.Text(c, reply.Answer).FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable()
+					a.messageText(c, s.Info.CWD, reply.Answer, it.Inputs)
 				})
 			}
 			if msg.text != "" {
-				ui.Text(c, msg.text).FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable()
+				body := msg.text
+				if it.ComposerText != "" {
+					body = it.ComposerText
+				}
+				a.messageText(c, s.Info.CWD, body, it.Inputs)
 			}
 		})
 	})
@@ -138,6 +143,7 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 	if cwd == "" {
 		cwd = a.workdir()
 	}
+	options.LinkIcon = a.messageLinkIcon
 	options.OnLink = func(destination string) {
 		if slug, ok := strings.CutPrefix(destination, "#"); ok {
 			anchor.slug = slug
@@ -149,6 +155,9 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 	}
 	col.Children(func() {
 		if it.Complete {
+			options.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+				return a.referenceParagraph(c, cwd, d, i, a.dollars.items)
+			}
 			markdown.View(c, it.Text, &options)
 		} else {
 			markdown.Stream(c, it.Text, &options)

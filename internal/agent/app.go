@@ -1047,7 +1047,7 @@ func (a *App) send() {
 		s.Loading, s.Err = true, ""
 		a.threadTab(s)
 		project := a.workdir()
-		go a.startAndSend(cli, s, s.Info.CWD, prompt, opts, func() {
+		go a.startAndSend(cli, s, s.Info.CWD, prompt, text, opts, func() {
 			if project != a.workdir() {
 				saved := a.projectTabs[projectKey(project)]
 				if saved.View != nil && saved.View.Draft == "" && !hasDetachedAttachments(saved.View.Attachments) {
@@ -1065,7 +1065,7 @@ func (a *App) send() {
 		})
 		return
 	}
-	a.appendLocalUser(s, prompt, opts.Images)
+	a.appendLocalUser(s, prompt, text, opts.Images)
 	a.sendToSession(cli, s, prompt, opts, nil)
 }
 
@@ -1097,7 +1097,7 @@ func (a *App) sendToSession(cli *codex.Client, s *Session, text string, opts cod
 	}()
 }
 
-func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text string, opts codex.TurnOptions, restoreDraft func()) {
+func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text, draft string, opts codex.TurnOptions, restoreDraft func()) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	info, err := cli.StartThread(ctx, codex.ThreadOptions{
@@ -1123,7 +1123,7 @@ func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text string, opts
 			a.lastThread = info.ID
 			a.saveState()
 		}
-		a.appendLocalUser(s, text, opts.Images)
+		a.appendLocalUser(s, text, draft, opts.Images)
 		a.startTurn(cli, s, text, opts, nil)
 	})
 }
@@ -1155,13 +1155,16 @@ func (a *App) startTurn(cli *codex.Client, s *Session, text string, opts codex.T
 	}()
 }
 
-func (a *App) appendLocalUser(s *Session, text string, images []string) {
+func (a *App) appendLocalUser(s *Session, text, draft string, images []string) {
 	a.reqSeq++
 	it := &codex.Item{
 		ID:        fmt.Sprintf("local-%d", a.reqSeq),
 		Kind:      codex.KindUserMessage,
 		Text:      text,
 		StartedAt: time.Now(),
+	}
+	if len(composerChips(draft)) > 0 {
+		it.ComposerText = draft
 	}
 	for _, path := range images {
 		it.Inputs = append(it.Inputs, codex.UserPart{Type: "localImage", Path: path})
@@ -1184,6 +1187,9 @@ func (a *App) upsert(s *Session, it *codex.Item) {
 		if it.Output == "" {
 			it.Output = old.Output
 		}
+		if old.Text == it.Text {
+			it.ComposerText = old.ComposerText
+		}
 		*old = *it
 		return
 	}
@@ -1191,6 +1197,9 @@ func (a *App) upsert(s *Session, it *codex.Item) {
 	if it.Kind == codex.KindUserMessage && len(it.Replies) == 0 && !strings.HasPrefix(it.ID, "local-") {
 		for i, existing := range s.Items {
 			if strings.HasPrefix(existing.ID, "local-") {
+				if existing.Text == it.Text {
+					it.ComposerText = existing.ComposerText
+				}
 				s.Items = append(s.Items[:i], s.Items[i+1:]...)
 				delete(s.index, existing.ID)
 				break
