@@ -166,7 +166,7 @@ func (a *App) prepareComposer() {
 		Buffer: editor.NewBuffer(a.draft), Font: ui.Font{Family: design.Sans, Size: 13.5}, LineHeight: 1.65,
 		SoftWrap: true, LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true, NoAutoClose: true,
 		NoIndentGuides: true, NoScrollPastEnd: true, NoScrollbars: true, Whitespace: editor.WhitespaceNone,
-		Label: "描述你要做的事", Placeholder: "描述任务，或输入 / 查看命令",
+		Label: "描述你要做的事", Placeholder: "想要说点什么？",
 	}
 	st.Select(len(a.draft), len(a.draft))
 	*b = composerBuffer{editor: st, project: a.workdir(), synced: a.draft, version: st.Buffer.Version(), caret: st.Cursor(), needsLayout: true}
