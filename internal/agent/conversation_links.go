@@ -20,7 +20,7 @@ func (a *App) openConversationLink(services ui.Services, cwd, destination string
 	}
 	path, line := conversationFile(cwd, destination)
 	if path != "" {
-		a.openFileTab(path, line)
+		a.openFile(path, line, true, isMarkdownPath(path))
 	}
 }
 

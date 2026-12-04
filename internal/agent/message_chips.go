@@ -139,7 +139,32 @@ func (a *App) messageText(c *ui.Context, cwd, text string, refs []codex.UserPart
 	a.drawMessageChips(c, cwd, text, chips)
 }
 
+// A run is either ordinary formatted prose or one inline reference.
+type messageRun struct {
+	span ui.Span
+	chip composerChip
+}
+
+func messageRuns(text string, chips []composerChip, style ui.Span) []messageRun {
+	var runs []messageRun
+	at := 0
+	for _, ch := range chips {
+		style.Text = text[at:ch.start] + " "
+		runs = append(runs, messageRun{span: style}, messageRun{span: style, chip: ch}, messageRun{span: ui.Span{Text: " "}})
+		at = ch.end
+	}
+	if at < len(text) {
+		style.Text = text[at:]
+		runs = append(runs, messageRun{span: style})
+	}
+	return runs
+}
+
 func (a *App) drawMessageChips(c *ui.Context, cwd, text string, chips []composerChip) {
+	a.drawMessageRuns(c, cwd, messageRuns(text, chips, ui.Span{}))
+}
+
+func (a *App) drawMessageRuns(c *ui.Context, cwd string, runs []messageRun) {
 	icons := make(map[int]markdown.InlineObject)
 	services := c.Services()
 	ui.Text(c, "").FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable().DrawObjects(func(p *ui.Painter, at int, r ui.Rect) {
@@ -147,11 +172,14 @@ func (a *App) drawMessageChips(c *ui.Context, cwd, text string, chips []composer
 			icon.Draw(p, r)
 		}
 	}).Children(func() {
-		at, pos := 0, 0
-		for _, ch := range chips {
-			prefix := text[at:ch.start] + " "
-			ui.Text(c, prefix)
-			pos += utf8.RuneCountInString(prefix)
+		pos := 0
+		for _, run := range runs {
+			ch := run.chip
+			if ch.kind == "" {
+				ui.RichText(c, run.span)
+				pos += utf8.RuneCountInString(run.span.Text)
+				continue
+			}
 			visual := ch
 			if ch.kind == "file" {
 				if path, _ := conversationFile(cwd, ch.target); path != "" {
@@ -160,55 +188,90 @@ func (a *App) drawMessageChips(c *ui.Context, cwd, text string, chips []composer
 			}
 			label, glyph, art := chipAppearance(visual, a.linkPreviews[ch.target])
 			icons[pos] = messageIcon(14, glyph, art)
-			el := ui.RichText(c, ui.Span{Text: "\uFFFC", ObjectWidth: 18, ObjectHeight: 12, ObjectDescent: 2}, ui.Span{Text: "\u2060" + label, Size: 12}).Label(label).TextColor(design.AccentInk).Background(design.Inset).Radius(5).PaddingX(4)
-			if ch.kind == "file" || ch.kind == "link" || ch.kind == "skill" && (filepath.IsAbs(ch.target) || strings.HasPrefix(ch.target, "file:")) {
+			el := ui.Text(c, "").Label(label).TextColor(design.AccentInk).PaddingX(4)
+			clickable := ch.kind == "file" || ch.kind == "link" || ch.kind == "skill" && (filepath.IsAbs(ch.target) || strings.HasPrefix(ch.target, "file:"))
+			if clickable {
 				el.Role(ui.RoleLink).Focusable().Cursor(ui.CursorPointer).Tooltip(ch.target).OnClick(func() { a.openConversationLink(services, cwd, ch.target) })
 			}
-			ui.Text(c, " ")
-			pos += 3 + utf8.RuneCountInString(label)
-			at = ch.end
+			textSpan := run.span
+			textSpan.Text = "\u2060" + label
+			textSpan.DottedUnderline = clickable && el.Hovered()
+			textSpan.DecorationThickness = 1
+			el.Children(func() {
+				ui.RichText(c, ui.Span{Text: "\uFFFC", ObjectWidth: 18, ObjectHeight: 12, ObjectDescent: 2}, textSpan)
+			})
+			pos += 2 + utf8.RuneCountInString(label)
 		}
-		ui.Text(c, text[at:])
 	})
 }
 
-// Use the parsed paragraph so code examples and Markdown destinations never
-// get scanned as prose. Richly formatted paragraphs keep Markdown's renderer.
+// Scan prose for references while preserving inline formatting around links.
 func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, i int, refs []codex.UserPart) bool {
 	if d.Block(i).Kind != parser.Paragraph {
 		return false
 	}
-	var body strings.Builder
-	var chips []composerChip
-	in := d.Inlines(i)
-	for k := 0; k < len(in); k++ {
-		n := in[k]
-		switch n.Kind {
-		case parser.Text:
-			start := body.Len()
-			for _, ch := range messageChips(n.Text, refs) {
-				ch.start += start
-				ch.end += start
-				chips = append(chips, ch)
-			}
-			body.WriteString(n.Text)
-		case parser.Link:
-			kind := messageLinkKind(n.Dest)
-			if n.Pending || kind == "" || n.Next != k+2 || (in[k+1].Kind != parser.Text && in[k+1].Kind != parser.Code) {
-				return false
-			}
-			label := in[k+1].Text
-			start := body.Len()
-			body.WriteString(label)
-			chips = append(chips, composerChip{start: start, end: body.Len(), kind: kind, target: n.Dest, label: label})
-			k = n.Next - 1
-		default:
-			return false
-		}
-	}
-	if len(chips) == 0 {
+	if !strings.ContainsAny(d.Source()[d.Block(i).Start:d.Block(i).End], "[:/@$<.") {
 		return false
 	}
-	a.drawMessageChips(c, cwd, body.String(), chips)
+	in := d.Inlines(i)
+	var runs []messageRun
+	hasChip := false
+	var appendInlines func(int, int, ui.Span) bool
+	appendInlines = func(start, end int, style ui.Span) bool {
+		for k := start; k < end; {
+			n := in[k]
+			switch n.Kind {
+			case parser.Text, parser.Mention, parser.Reference:
+				chips := messageChips(n.Text, refs)
+				hasChip = hasChip || len(chips) > 0
+				runs = append(runs, messageRuns(n.Text, chips, style)...)
+			case parser.Code, parser.LineBreak, parser.SoftBreak:
+				span := style
+				switch n.Kind {
+				case parser.Code:
+					span.Text = n.Text
+					span.Font = design.Mono
+					span.Size = 12
+					span.Background = design.Inset
+					span.Radius = 3
+				case parser.LineBreak:
+					span.Text = "\n"
+				case parser.SoftBreak:
+					span.Text = " "
+				}
+				runs = append(runs, messageRun{span: span})
+			case parser.Strong, parser.Emphasis, parser.Strikethrough:
+				nested := style
+				switch n.Kind {
+				case parser.Strong:
+					nested.Weight = 600
+				case parser.Emphasis:
+					nested.Italic = true
+				case parser.Strikethrough:
+					nested.Strikethrough = true
+				}
+				if !appendInlines(k+1, n.Next, nested) {
+					return false
+				}
+			case parser.Link:
+				kind := messageLinkKind(n.Dest)
+				if n.Pending || kind == "" {
+					return false
+				}
+				label := parser.PlainText(in[k+1 : n.Next])
+				chip := composerChip{end: len(label), kind: kind, target: n.Dest, label: label}
+				runs = append(runs, messageRuns(label, []composerChip{chip}, style)...)
+				hasChip = true
+			default:
+				return false
+			}
+			k = n.Next
+		}
+		return true
+	}
+	if !appendInlines(0, len(in), ui.Span{}) || !hasChip {
+		return false
+	}
+	a.drawMessageRuns(c, cwd, runs)
 	return true
 }

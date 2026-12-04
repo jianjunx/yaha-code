@@ -339,7 +339,7 @@ func (a *App) fileView(c *ui.Context, t *Tab) {
 		case t.Preview && isMarkdownPath(t.Path):
 			ui.Scroll(c).Grow(1).TrackScroll(a.previewScroll(t.Path)).Children(func() {
 				ui.Column(c).WidthPercent(100).MaxWidth(760).AlignSelf(ui.Center).
-					Padding(22, 0, 40, 0).Children(func() {
+					Padding(22, 20, 40, 20).Children(func() {
 					markdown.View(c, a.mdBody(t), a.docMarkdown())
 				})
 			})

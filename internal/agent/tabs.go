@@ -214,13 +214,13 @@ func (a *App) threadTab(s *Session) {
 
 // openFileTab shows a file in the strip for good, revealing a line when one
 // is given.
-func (a *App) openFileTab(path string, line int) { a.openFile(path, line, true) }
+func (a *App) openFileTab(path string, line int) { a.openFile(path, line, true, false) }
 
 // previewFileTab shows a file in the strip's one temporary tab: opening
 // another file in preview replaces it, a double click keeps it.
-func (a *App) previewFileTab(path string, line int) { a.openFile(path, line, false) }
+func (a *App) previewFileTab(path string, line int) { a.openFile(path, line, false, false) }
 
-func (a *App) openFile(path string, line int, pin bool) {
+func (a *App) openFile(path string, line int, pin, markdownPreview bool) {
 	if path == "" {
 		return
 	}
@@ -231,6 +231,9 @@ func (a *App) openFile(path string, line int, pin bool) {
 	if i := a.tabAt(key); i >= 0 {
 		if pin {
 			a.tabs[i].Temp = false
+		}
+		if markdownPreview {
+			a.tabs[i].Preview = true
 		}
 		if line > 0 && line != a.tabs[i].Line {
 			a.tabs[i].Line = line
@@ -246,13 +249,13 @@ func (a *App) openFile(path string, line int, pin bool) {
 				a.pinTab(i)
 			} else {
 				delete(a.fileScroll, old.Path)
-				a.tabs[i] = Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Temp: true}
+				a.tabs[i] = Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Preview: markdownPreview, Temp: true}
 				a.activateTab(i)
 				return
 			}
 		}
 	}
-	a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Temp: !pin})
+	a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Preview: markdownPreview, Temp: !pin})
 	a.activateTab(len(a.tabs) - 1)
 }
 

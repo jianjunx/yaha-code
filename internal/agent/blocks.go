@@ -154,10 +154,10 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 		a.openConversationLink(services, cwd, destination)
 	}
 	col.Children(func() {
+		options.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+			return a.referenceParagraph(c, cwd, d, i, a.dollars.items)
+		}
 		if it.Complete {
-			options.Block = func(c *ui.Context, d *parser.Document, i int) bool {
-				return a.referenceParagraph(c, cwd, d, i, a.dollars.items)
-			}
 			markdown.View(c, it.Text, &options)
 		} else {
 			markdown.Stream(c, it.Text, &options)

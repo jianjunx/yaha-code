@@ -131,8 +131,10 @@ func (a *App) sessionList(c *ui.Context) {
 		folded := a.folded[group.path]
 		pinned := a.projectPinned(group.path)
 		head := ui.ButtonBase(c).Height(28).Padding(0, projectInset).Gap(folderGap).Radius(design.RadiusChip).
-			FillWidth().Cursor(ui.CursorPointer).Key("group:" + group.path)
+			FillWidth().Cursor(ui.CursorPointer).Key("group:" + group.path).Label(group.name)
 		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+		menu := a.projectActions(group, pinned)
+		menuOpen := ui.Local(head, "project-menu-open", func() bool { return false })
 		head.Children(func() {
 			// The folder is the fold: open while its conversations show,
 			// closed when they are put away.
@@ -146,12 +148,27 @@ func (a *App) sessionList(c *ui.Context) {
 			if pinned {
 				ui.Icon(c, kit.Pin).FontSize(10.5).TextColor(design.Ink3)
 			}
-			ui.Text(c, fmt.Sprint(len(group.items))).Font(design.Mono).
-				FontSize(9.8).TextColor(design.Faint)
+			if head.Hovered() || head.FocusWithin() || *menuOpen {
+				add := kit.IconButtonSized(c, kit.Plus, 22, 14, design.Ink2, "新建对话", func() {
+					a.guardClick()
+					a.changeProject(group.path, a.resetThread)
+				})
+				add.Label("新建对话")
+				more := kit.IconButtonSized(c, kit.More, 22, 15, design.Ink2, "项目操作", a.guardClick)
+				more.Label("项目操作")
+				more.PopoverMenuButton(menu, ui.PopoverMenuButtonOptions{
+					At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: menuOpen,
+				})
+			}
 		})
-		head.OnClick(func() { a.folded[group.path] = !folded; a.saveState() })
+		head.OnClick(func() {
+			if !a.clickGuarded() {
+				a.folded[group.path] = !folded
+				a.saveState()
+			}
+		})
 		head.Tooltip(group.path)
-		a.projectMenu(head, group, pinned)
+		head.PopoverMenu(menu)
 
 		ui.Column(c).Key("group-body:" + group.path).Gap(1).Children(func() {
 			if folded {
@@ -205,10 +222,8 @@ func (a *App) groupMoreRow(c *ui.Context, path string, hidden int, open bool) {
 	b.OnClick(func() { a.groupExpanded[path] = !open; a.saveState() })
 }
 
-// projectMenu is a project row's right-click menu: pin it, look at the
-// folder, archive its conversations, or take it out of the sidebar.
-func (a *App) projectMenu(head ui.Element, g projectGroup, pinned bool) {
-	head.PopoverMenu(func(m *ui.Menu) {
+func (a *App) projectActions(g projectGroup, pinned bool) func(*ui.Menu) {
+	return func(m *ui.Menu) {
 		label := "置顶项目"
 		if pinned {
 			label = "取消置顶"
@@ -231,7 +246,7 @@ func (a *App) projectMenu(head ui.Element, g projectGroup, pinned bool) {
 		if m.Item("移除项目").Danger().Chosen() {
 			a.removeProject(g.path)
 		}
-	})
+	}
 }
 
 // recentSection is 最近: the last conversations of every project, with the

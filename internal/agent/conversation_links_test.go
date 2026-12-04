@@ -36,14 +36,23 @@ func TestConversationFileLinks(t *testing.T) {
 	a.current = s
 	s.Items = []*codex.Item{{
 		ID: "reply", Kind: codex.KindAgentMessage, Complete: true,
-		Text: "查看 [Runner 配置](docs/runner%20config.go#L12)。",
+		Text: "**查看** [Runner 配置](docs/runner%20config.go#L12)。",
 	}}
 	tt := ui.NewTester(a.chat, 700, 400)
+	r, ok := tt.Find("Runner 配置")
+	if !ok {
+		t.Fatal("missing formatted paragraph link")
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" {
+		writeActivityShot(t, tt, dir, "message-link-hover.png")
+	}
 	if err := tt.Click("Runner 配置"); err != nil {
 		t.Fatal(err)
 	}
 	tab := a.activeTab()
-	if tab == nil || tab.Kind != TabFile || tab.Path != tests[0].path || tab.Line != 12 {
+	if tab == nil || tab.Kind != TabFile || tab.Path != tests[0].path || tab.Line != 12 || tab.Preview {
 		t.Fatalf("file link did not open a tab at line 12: %+v", tab)
 	}
 }
@@ -72,5 +81,20 @@ func TestMessageChipsInUserBubble(t *testing.T) {
 	old := messageChips("检查 @/src/main.go 和 $review，参考 www.example.com。 /hooks", []codex.UserPart{ref})
 	if len(old) != 4 || old[0].kind != "file" || old[1].kind != "skill" || old[2].target != "https://www.example.com" || old[3].kind != "command" {
 		t.Fatalf("history references %+v", old)
+	}
+}
+
+func TestConversationMarkdownLinkOpensPreview(t *testing.T) {
+	a := New()
+	root := t.TempDir()
+	a.openConversationLink(ui.Services{}, root, "guide.MD#L4")
+	tab := a.activeTab()
+	if tab == nil || !tab.Preview || tab.Path != filepath.Join(root, "guide.MD") || tab.Line != 4 {
+		t.Fatalf("unexpected Markdown tab: %+v", tab)
+	}
+	tab.Preview = false
+	a.openConversationLink(ui.Services{}, root, "guide.MD")
+	if a.activeTab() != tab || !tab.Preview {
+		t.Fatal("opening the link again should restore preview on the existing tab")
 	}
 }

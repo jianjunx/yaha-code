@@ -97,3 +97,43 @@ func TestSidebarHeaderToggle(t *testing.T) {
 		t.Fatal("sidebar brand did not return")
 	}
 }
+
+func TestSidebarProjectHoverActions(t *testing.T) {
+	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(flushState)
+	a := New()
+	a.cwd = t.TempDir()
+	target := filepath.Join(t.TempDir(), "target-project")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.pinProject(target)
+	a.ensureSession(codex.SessionInfo{ID: "target-chat", CWD: target})
+	a.order = []string{"target-chat"}
+	tt := ui.NewTester(a.sessionList, 360, 500)
+	row, ok := tt.Find("target-project")
+	if !ok || tt.HasText("新建对话") {
+		t.Fatal("project should be visible with actions hidden")
+	}
+	tt.Move(row.X+20, row.Y+row.H/2)
+	if err := tt.Click("项目操作"); err != nil {
+		t.Fatal(err)
+	}
+	item, ok := tt.Find("在 Finder 中打开")
+	if !ok {
+		t.Fatal("project menu did not open")
+	}
+	tt.Move(item.X+item.W/2, item.Y+item.H/2)
+	tt.Frame()
+	if !tt.HasText("移除项目") || a.folded[target] {
+		t.Fatal("project menu closed or project folded")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Move(row.X+20, row.Y+row.H/2)
+	if err := tt.Click("新建对话"); err != nil {
+		t.Fatal(err)
+	}
+	if a.cwd != target || a.page != PageHome || a.current != nil || a.folded[target] {
+		t.Fatalf("unexpected new-task state: project=%q page=%v folded=%v", a.cwd, a.page, a.folded[target])
+	}
+}
