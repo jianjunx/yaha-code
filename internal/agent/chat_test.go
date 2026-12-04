@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -111,9 +112,11 @@ func TestComposerMentionToken(t *testing.T) {
 
 func TestComposerPastesImage(t *testing.T) {
 	a := New()
+	a.themeMode = "light"
 	a.collapsed = true
 	a.current = a.ensureSession(codex.SessionInfo{ID: "paste-chat"})
-	tt := ui.NewTester(a.chat, 720, 500)
+	a.page = PageChat
+	tt := ui.NewTester(a.view, 720, 500)
 	var buffer bytes.Buffer
 	if err := png.Encode(&buffer, image.NewRGBA(image.Rect(0, 0, 300, 150))); err != nil {
 		t.Fatal(err)
@@ -136,9 +139,24 @@ func TestComposerPastesImage(t *testing.T) {
 	if !ok || thumb.W > 60 {
 		t.Fatalf("missing compact thumbnail: %+v", thumb)
 	}
+	if _, shown := tt.Find("移除图片"); shown {
+		t.Fatal("remove button is visible before hover")
+	}
+	checkImagePreview(t, tt, "粘贴的图片")
 	tt.Move(thumb.X+thumb.W/2, thumb.Y+thumb.H/2)
-	tt.Advance(time.Second)
-	checkHoveredImagePosition(t, tt, thumb)
+	tt.Frame()
+	remove, shown := tt.Find("移除图片")
+	if !shown || math.Abs(float64(remove.Y-thumb.Y+3)) > .5 ||
+		math.Abs(float64(remove.X+remove.W-thumb.X-thumb.W-3)) > .5 {
+		t.Fatalf("remove button should sit in the thumbnail's top-right corner: %+v", remove)
+	}
+	tt.Move(remove.X+remove.W/2, remove.Y+remove.H/2)
+	if err := tt.Click("移除图片"); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.attachments) != 0 || a.imagePreview != nil {
+		t.Fatal("remove button did not delete the attachment on its own")
+	}
 }
 
 func TestComposerPicker(t *testing.T) {
@@ -422,7 +440,8 @@ func TestUserMessageShowsImageAndQuotedFormReply(t *testing.T) {
 	if msg.text != "Please review this screenshot." || len(msg.attachments) != 1 {
 		t.Fatalf("wrong message presentation: %+v", msg)
 	}
-	tt := ui.NewTester(a.chat, 740, 620)
+	a.page, a.themeMode = PageChat, "light"
+	tt := ui.NewTester(a.view, 740, 620)
 	for deadline := time.Now().Add(time.Second); ; {
 		if thumbnail, ok := tt.Find("消息图片"); ok {
 			if thumbnail.W != 92 {
@@ -437,9 +456,11 @@ func TestUserMessageShowsImageAndQuotedFormReply(t *testing.T) {
 		tt.Frame()
 	}
 	thumbnail, _ := tt.Find("消息图片")
-	tt.Move(thumbnail.X+thumbnail.W/2, thumbnail.Y+thumbnail.H/2)
-	tt.Advance(time.Second)
-	checkHoveredImagePosition(t, tt, thumbnail)
+	bubble, ok := tt.Find("用户消息")
+	if !ok || thumbnail.Y+thumbnail.H > bubble.Y || math.Abs(float64(thumbnail.X+thumbnail.W-bubble.X-bubble.W)) > 1 {
+		t.Fatalf("image should sit above the right-aligned bubble: image=%+v bubble=%+v", thumbnail, bubble)
+	}
+	checkImagePreview(t, tt, "消息图片")
 
 	texts := strings.Join(tt.Texts(), "\n")
 	if strings.Contains(texts, "Files mentioned") || strings.Contains(texts, "[form:environment]") ||
@@ -455,16 +476,53 @@ func TestUserMessageShowsImageAndQuotedFormReply(t *testing.T) {
 	}
 }
 
-func checkHoveredImagePosition(t *testing.T, tt *ui.Tester, thumb ui.Rect) {
+func checkImagePreview(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
-	preview, ok := tt.Find("图片预览")
-	center := thumb.X + thumb.W/2
-	if !ok || center < preview.X || center > preview.X+preview.W {
-		t.Fatalf("preview is not aligned to its thumbnail: preview=%+v thumbnail=%+v", preview, thumb)
+	thumb, _ := tt.Find(label)
+	tt.Move(thumb.X+thumb.W/2, thumb.Y+thumb.H/2)
+	tt.Advance(time.Second)
+	if _, found := tt.Find("图片预览"); found || tt.Cursor() != ui.CursorPointer {
+		t.Fatal("thumbnail should show a pointer without opening on hover")
 	}
-	gap := max(thumb.Y-(preview.Y+preview.H), preview.Y-(thumb.Y+thumb.H))
-	if gap < -4 || gap > 18 {
-		t.Fatalf("preview is not next to its thumbnail: preview=%+v thumbnail=%+v", preview, thumb)
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	panel, found := tt.Find("图片预览")
+	screen := tt.Image().Bounds()
+	if !found || math.Abs(float64(panel.X+panel.W/2)-float64(screen.Dx())/2) > 2 ||
+		math.Abs(float64(panel.Y+panel.H/2)-float64(screen.Dy())/2) > 2 {
+		t.Fatalf("preview is not centered: %+v, screen=%v", panel, screen)
+	}
+	image, _ := tt.Find("预览图片")
+	if err := tt.Click("放大"); err != nil {
+		t.Fatal(err)
+	}
+	larger, _ := tt.Find("预览图片")
+	if larger.W <= image.W || !tt.HasText("125%") {
+		t.Fatal("zoom in did not enlarge the image")
+	}
+	if err := tt.Click("缩小"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("100%") {
+		t.Fatal("zoom out did not restore the fit")
+	}
+	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" && label == "消息图片" {
+		writeActivityShot(t, tt, dir, "image-preview.png")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if _, found := tt.Find("图片预览"); found {
+		t.Fatal("Escape did not close the preview")
+	}
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("关闭预览"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := tt.Find("图片预览"); found {
+		t.Fatal("close button did not dismiss the preview")
 	}
 }
 

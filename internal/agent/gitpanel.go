@@ -159,13 +159,13 @@ func (a *App) gitBody(c *ui.Context) {
 // gitBranchRow shows the current branch, its divergence, and the applicable remote actions.
 func (a *App) gitBranchRow(c *ui.Context) {
 	st := a.git
-	row := ui.Row(c).Height(34).Padding(0, 9, 0, 5).Gap(2).AlignItems(ui.Center)
+	row := ui.Row(c).Height(29).Padding(0, 7, 0, 5).Gap(2).AlignItems(ui.Center)
 	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
 	row.Children(func() {
-		pick := ui.ButtonBase(c).Grow(1).Height(28).Gap(7).Justify(ui.Start).
+		pick := ui.ButtonBase(c).Grow(1).Height(24).Gap(5).Justify(ui.Start).
 			Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 		pick.Children(func() {
-			ui.Icon(c, kit.GitBranch).FontSize(panelActionIconSize).TextColor(design.AccentInk).Shrink(0)
+			ui.Icon(c, kit.GitBranch).FontSize(14).TextColor(design.AccentInk).Shrink(0)
 			ui.Text(c, st.Branch).Font(design.Mono).FontSize(11.5).FontWeight(500).
 				TextColor(design.Text).SingleLine().Ellipsis("…").Shrink(1)
 			if st.Ahead > 0 {
@@ -193,23 +193,28 @@ func (a *App) gitBranchRow(c *ui.Context) {
 		}
 		busy := a.gitBusy || a.gitRemoteBusy || a.gitCheckoutBusy
 		if st.Ahead > 0 {
-			c.Key("git-push")
-			kit.IconButtonSized(c, kit.Upload, 24, panelActionIconSize, design.Ink2, "推送", func() {
+			gitBranchAction(c, kit.Upload, "推送", busy, func() {
 				a.gitRemote("推送", workspace.Push)
-			}).Label("推送").Disabled(busy).Shrink(0)
+			})
 		}
 		if st.Behind > 0 {
-			c.Key("git-pull")
-			kit.IconButtonSized(c, kit.Download, 24, panelActionIconSize, design.Ink2, "拉取", a.gitPull).
-				Label("拉取").Disabled(busy).Shrink(0)
+			gitBranchAction(c, kit.Download, "拉取", busy, a.gitPull)
 		}
 		if st.Ahead > 0 && st.Behind > 0 {
-			c.Key("git-sync")
-			kit.IconButtonSized(c, kit.Refresh, 24, 14, design.Ink2, "同步", func() {
+			gitBranchAction(c, kit.Refresh, "同步", busy, func() {
 				a.gitRemote("同步", workspace.Sync)
-			}).Label("同步").Disabled(busy).Shrink(0)
+			})
 		}
 	})
+}
+
+func gitBranchAction(c *ui.Context, icon *ui.SVG, label string, disabled bool, click func()) {
+	c.Key("git-branch-action:" + label)
+	b := kit.IconButtonSized(c, icon, 23, 14, design.Ink2, label, click).
+		Label(label).Disabled(disabled).Shrink(0)
+	if !disabled && (b.Hovered() || b.Focused()) {
+		b.Border(1, design.LineStrong)
+	}
 }
 
 func gitBranchCount(c *ui.Context, icon *ui.SVG, color ui.Color, count int, label string) {

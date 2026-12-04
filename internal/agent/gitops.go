@@ -67,9 +67,6 @@ func (a *App) gitMenu(m *ui.Menu) {
 	if m.Item("在 Finder 中显示").Chosen() {
 		a.revealInFinder(st.Root)
 	}
-	if m.Item("刷新").Chosen() {
-		a.refreshGit()
-	}
 }
 
 // gitSyncMenu is the remote's side of the panel: what comes down, what

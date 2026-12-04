@@ -88,7 +88,7 @@ func (a *App) snapshotProjectView() *projectViewState {
 
 func (a *App) applyProjectView(view *projectViewState) {
 	if view == nil {
-		view = &projectViewState{Panel: "none", LastPanel: "explorer", PanelWidth: 306, SidebarWidth: 244,
+		view = &projectViewState{Panel: "none", LastPanel: "explorer", PanelWidth: 306, SidebarWidth: defaultSidebarWidth,
 			SidebarOpen: true, TerminalHeight: termDefaultHeight, TreeOpen: true, ShowHidden: true, GitHistoryOpen: false}
 	}
 	a.draft, a.attachments = view.Draft, slices.Clone(view.Attachments)

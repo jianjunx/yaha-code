@@ -97,7 +97,7 @@ func (a *App) watchWorkspacePath(ctx context.Context, root, path string, gitOnly
 	if ctx.Err() == nil && !errors.Is(err, io.EOF) {
 		a.update(func() {
 			if a.workdir() == root {
-				a.setNotice("文件监听失败，可手动刷新：" + shortErr(err.Error()))
+				a.setNotice("文件监听失败：" + shortErr(err.Error()))
 			}
 		})
 	}
@@ -110,6 +110,10 @@ func (a *App) applyWorkspaceHints(events []mygo.FileEvent) {
 	fullGit := false
 	for _, event := range events {
 		relative := filepath.ToSlash(filepath.Clean(event.Path))
+		// A root hint can absorb hints from .git in the same batch.
+		if relative == "." {
+			fullGit = true
+		}
 		if relative == ".git" || strings.HasPrefix(relative, ".git/") {
 			fullGit = true
 			continue

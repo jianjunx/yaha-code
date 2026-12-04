@@ -6,11 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 
 	"my-codex/internal/codex"
-	"my-codex/internal/design"
-	"my-codex/internal/kit"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -108,59 +105,19 @@ func splitAttachmentPreamble(text string) (string, []messageAttachment) {
 	return body, files
 }
 
-type imageLoad struct {
-	path, url string
-	result    atomic.Pointer[messageBitmap]
-}
-
-type messageBitmap struct{ bitmap *ui.Bitmap }
-
-func (a *App) userAttachment(c *ui.Context, attachment messageAttachment, index int) {
-	if !attachment.image {
-		kit.QuietButton(c, attachment.name, func() { a.openFileTab(attachment.path, 0) })
-		return
-	}
-	cell := ui.Column(c).Key(index).Size(92, 68).Shrink(0)
-	load := ui.Local(cell, "message-image", func() *imageLoad { return nil })
-	if *load == nil || (*load).path != attachment.path || (*load).url != attachment.url {
-		job := &imageLoad{path: attachment.path, url: attachment.url}
-		*load = job
-		services := c.Services()
-		go func() {
-			job.result.Store(&messageBitmap{bitmap: loadMessageBitmap(job.path, job.url)})
-			services.Invalidate()
-		}()
-	}
-	cell.Children(func() {
-		if result := (*load).result.Load(); result != nil && result.bitmap != nil {
-			imageThumbnail(c, result.bitmap, 92, 68, "消息图片")
-		} else {
-			label := "正在读取图片…"
-			if result != nil {
-				label = "图片不可用"
-			}
-			ui.Column(c).Fill().Gap(4).Center().Radius(design.RadiusControl).
-				Background(design.Inset).Children(func() {
-				ui.Icon(c, kit.Layers).FontSize(12).TextColor(design.Ink3)
-				ui.Text(c, label).FontSize(11).TextColor(design.Muted)
-			})
-		}
-	})
-}
-
-func loadMessageBitmap(path, imageURL string) *ui.Bitmap {
+func loadMessageBitmap(path, imageURL string, maxSide int) *ui.Bitmap {
 	if header, encoded, ok := strings.Cut(imageURL, ","); ok &&
 		strings.HasPrefix(header, "data:image/") && strings.HasSuffix(header, ";base64") &&
 		len(encoded) <= base64.StdEncoding.EncodedLen(maxImageFile) {
 		if data, err := base64.StdEncoding.DecodeString(encoded); err == nil {
-			if bitmap, err := ui.DecodeBitmapScaled(data, 512); err == nil {
+			if bitmap, err := ui.DecodeBitmapScaled(data, maxSide); err == nil {
 				return bitmap
 			}
 		}
 	}
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() <= maxImageFile {
 		if data, err := os.ReadFile(path); err == nil && len(data) <= maxImageFile {
-			bitmap, _ := ui.DecodeBitmapScaled(data, 512)
+			bitmap, _ := ui.DecodeBitmapScaled(data, maxSide)
 			return bitmap
 		}
 	}

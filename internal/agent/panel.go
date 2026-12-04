@@ -230,11 +230,6 @@ func (a *App) panelHeader(c *ui.Context) {
 	ui.Row(c).Height(34).Padding(0, 8, 0, 12).Gap(2).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, title).FontSize(12.2).FontWeight(600).TextColor(design.Ink).
 			PaddingX(4).Grow(1).SingleLine()
-		// The status panel reads the repository again from here, as an
-		// editor's source control toolbar does.
-		if a.panel == PanelGit {
-			kit.IconButtonSized(c, kit.Refresh, 24, 14, design.Ink3, "刷新", a.refreshGit)
-		}
 		menu := kit.IconButtonSized(c, kit.More, 24, panelActionIconSize, design.Ink3, "面板操作", nil)
 		menu.Label("面板操作")
 		menu.PopoverMenuButton(func(m *ui.Menu) {
@@ -330,6 +325,7 @@ func panelFrom(name string) Panel {
 
 // syncPanel loads what the freshly opened panel needs.
 func (a *App) syncPanel() {
+	a.ensureWorkspaceWatch(a.workdir())
 	switch a.panel {
 	case PanelExplorer:
 		a.ensureTree(a.workdir())

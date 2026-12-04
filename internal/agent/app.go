@@ -142,7 +142,8 @@ type App struct {
 	autoSaveFocus bool
 
 	// attachments are the pictures and files waiting to go with the draft.
-	attachments []Attachment
+	attachments  []Attachment
+	imagePreview *imagePreview
 
 	draft             string
 	pickerOpen        bool
@@ -356,7 +357,7 @@ func New() *App {
 		projectTabs:    map[string]projectTabs{},
 		pinned:         map[string]bool{},
 		removed:        map[string]bool{},
-		sideW:          244,
+		sideW:          defaultSidebarWidth,
 		panelW:         306,
 	}
 	st := loadState()
@@ -547,6 +548,11 @@ func Run() error {
 			}
 			e.PreventDefault()
 			a.askSaveMany(a.dirtyFileKeys(), func() { win.Close() })
+		})
+		win.OnFocus(func() {
+			if a.panel == PanelGit {
+				a.refreshGit()
+			}
 		})
 		a.connect()
 		go capture(win)
@@ -1405,6 +1411,15 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		}
 		a.upsert(s, it)
 		if it != nil && it.Complete {
+			if it.Kind == codex.KindCommand {
+				cwd := it.CWD
+				if cwd == "" {
+					cwd = s.Info.CWD
+				}
+				if root := a.workdir(); filepath.IsAbs(root) && inside(root, cwd) {
+					a.refreshGit()
+				}
+			}
 			a.queueAsyncForm(s, it)
 			if it.Kind == codex.KindUserMessage {
 				a.resolveAsyncReply(s, it.Text)
@@ -1807,22 +1822,24 @@ func (a *App) view(c *ui.Context) {
 	// it, ⌘, opens it from anywhere and closes it again. Everything else
 	// stands down, so a stray ⌘N does not start a task behind the sheet.
 	// The branch card is the same, one Escape smaller.
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		if a.gitQuick != nil {
-			a.closeGitQuick()
-			return
-		}
-		if a.settingsOpen {
-			a.closeSettings()
-			return
-		}
-		if a.treeEdit != nil {
-			a.treeEdit = nil
-			a.treeFocus.Focus(c)
-		}
-	})
-	c.OnShortcut(ui.Cmd, ui.KeyComma, a.toggleSettings)
-	if !a.settingsOpen && a.gitQuick == nil {
+	if a.imagePreview == nil {
+		c.OnShortcut(0, ui.KeyEscape, func() {
+			if a.gitQuick != nil {
+				a.closeGitQuick()
+				return
+			}
+			if a.settingsOpen {
+				a.closeSettings()
+				return
+			}
+			if a.treeEdit != nil {
+				a.treeEdit = nil
+				a.treeFocus.Focus(c)
+			}
+		})
+		c.OnShortcut(ui.Cmd, ui.KeyComma, a.toggleSettings)
+	}
+	if a.imagePreview == nil && !a.settingsOpen && a.gitQuick == nil {
 		c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
 		c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
 		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })

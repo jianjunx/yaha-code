@@ -121,8 +121,11 @@ func (a *App) composer(c *ui.Context) {
 			ui.Row(c).Gap(6).Padding(8, 12, 0, 12).Wrap().Children(func() {
 				for i, att := range a.attachments {
 					index := i
-					if att.Preview != nil {
-						a.imageAttachment(c, att, index)
+					if att.Image && (att.Path != "" || att.Preview != nil) {
+						c.Key(index)
+						a.imageThumbnail(c, messageAttachment{path: att.Path, name: att.Name}, att.Preview, 52, 40, "粘贴的图片", func() {
+							a.removeAttachment(index)
+						})
 						continue
 					}
 					chip := ui.Row(c).Height(23).PaddingX(8).Gap(6).Radius(design.RadiusChip).
@@ -265,30 +268,6 @@ func (a *App) pasteImage(services ui.Services) bool {
 	}
 	a.attachments = append(a.attachments, Attachment{Path: f.Name(), Name: "粘贴的图片", Image: true, Preview: preview})
 	return true
-}
-
-func (a *App) imageAttachment(c *ui.Context, att Attachment, index int) {
-	ui.Row(c).Gap(2).AlignItems(ui.Start).Children(func() {
-		imageThumbnail(c, att.Preview, 52, 40, "粘贴的图片")
-		kit.IconButtonSized(c, kit.X, 16, 9, design.Ink3, "移除", func() {
-			a.removeAttachment(index)
-		})
-	})
-}
-
-func imageThumbnail(c *ui.Context, bitmap *ui.Bitmap, width, height float32, label string) {
-	thumb := ui.Image(c, bitmap).Size(width, height).Fit(ui.Cover).
-		Radius(design.RadiusControl).Border(1, design.Line).Clip().Label(label)
-	ui.TooltipBase(c, thumb, func(tip ui.Element) {
-		tip.Radius(design.RadiusCard).Background(design.Surface).Border(1, design.Line).Padding(4)
-		design.Shadow(tip, 3)
-		w, h := ui.ImageSize(bitmap)
-		scale := minf(minf(340/w, 240/h), 1)
-		tip.Children(func() {
-			ui.Image(c, bitmap).Size(w*scale, h*scale).Fit(ui.Contain).
-				Radius(design.RadiusChip).Clip().Label("图片预览")
-		})
-	})
 }
 
 func (a *App) addAttachment(path string) {

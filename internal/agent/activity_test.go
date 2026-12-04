@@ -40,7 +40,7 @@ func TestLiveCommandsFoldWithoutHidingCommentary(t *testing.T) {
 			t.Fatalf("missing %s: %v", text, tt.Texts())
 		}
 	}
-	for _, text := range []string{"Previous first command", "Previous third command", "Codex 正在工作"} {
+	for _, text := range []string{"Previous first command", "Previous third command", "Codex 正在工作", "执行中"} {
 		if tt.HasText(text) {
 			t.Fatalf("unexpected %s", text)
 		}
@@ -163,7 +163,8 @@ func TestFinishedProcessShowsOnlyDuration(t *testing.T) {
 	if err := tt.Click("用时 4分32秒"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Failed command") || !tt.HasText("失败") {
+	failureIcon, found := tt.Find("失败")
+	if !tt.HasText("Failed command") || !found || failureIcon.W > 12 {
 		t.Fatal("expanded process lost command failure details")
 	}
 
@@ -192,7 +193,8 @@ func TestInterruptedCommandDoesNotKeepAnimating(t *testing.T) {
 	s.finishTurn("turn", "interrupted", time.Second)
 	s.thinking["turn:turn"] = true
 	tt := ui.NewTester(a.chat, 700, 500)
-	if tt.HasText("执行中") || !tt.HasText("已停止") {
+	stoppedIcon, found := tt.Find("已停止")
+	if tt.HasText("执行中") || !found || stoppedIcon.W > 12 {
 		t.Fatalf("stale running state: %v", tt.Texts())
 	}
 }

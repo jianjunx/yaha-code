@@ -1,10 +1,13 @@
 package agent
 
 import (
-	"github.com/egoist/mygo"
-	"my-codex/internal/workspace"
+	"encoding/json"
 	"path/filepath"
 	"testing"
+
+	"github.com/egoist/mygo"
+	"my-codex/internal/codex"
+	"my-codex/internal/workspace"
 )
 
 func TestWorkspaceHintsOnlyReloadAffectedCachedDirectories(t *testing.T) {
@@ -34,6 +37,32 @@ func TestWorkspaceHintsOnlyReloadAffectedCachedDirectories(t *testing.T) {
 	a.applyWorkspaceHints([]mygo.FileEvent{{Op: mygo.FileHint, Path: ".git", IsDir: true}})
 	if len(a.treePending) != 0 || !a.gitPendingFull {
 		t.Fatal("Git metadata change reloaded the file tree or skipped Git history")
+	}
+	a.gitPending, a.gitPendingFull = false, false
+	a.applyWorkspaceHints([]mygo.FileEvent{{Op: mygo.FileHint, Path: ".", IsDir: true}})
+	if !a.gitPending || !a.gitPendingFull {
+		t.Fatal("a root hint may include Git metadata and must refresh history")
+	}
+}
+
+func TestCommandCompletionRefreshesOnlyCurrentProjectGit(t *testing.T) {
+	a := New()
+	a.cwd = t.TempDir()
+	a.gitWorkdir = a.cwd
+	a.gitBusy = true
+	a.ensureSession(codex.SessionInfo{ID: "thread", CWD: a.cwd})
+	for _, cwd := range []string{t.TempDir(), filepath.Join(a.cwd, "src")} {
+		payload, err := json.Marshal(map[string]any{
+			"threadId": "thread",
+			"item":     map[string]any{"id": "command", "type": "commandExecution", "cwd": cwd, "status": "completed"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.onNotify("item/completed", payload)
+		if a.gitPendingFull != (cwd == filepath.Join(a.cwd, "src")) {
+			t.Fatalf("unexpected refresh request after command in %s", cwd)
+		}
 	}
 }
 

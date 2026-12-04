@@ -64,19 +64,38 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 	if msg.text == "" && len(msg.replies) == 0 && len(msg.attachments) == 0 {
 		return
 	}
-	ui.Row(c).FillWidth().Justify(ui.End).Margin(8, 0, 4, 0).Children(func() {
-		bubble := ui.Column(c).MaxWidthPercent(82).Shrink(1).Padding(8, 14).Radius(design.RadiusCard).
-			Background(design.Bubble)
+	var images, files []messageAttachment
+	for _, attachment := range msg.attachments {
+		if attachment.image {
+			images = append(images, attachment)
+		} else {
+			files = append(files, attachment)
+		}
+	}
+	ui.Column(c).FillWidth().AlignItems(ui.End).Gap(6).Margin(8, 0, 4, 0).Children(func() {
+		if len(images) > 0 {
+			ui.Row(c).Key("message-images").FillWidth().Gap(6).Wrap().Justify(ui.End).Children(func() {
+				for index, image := range images {
+					c.Key(index)
+					a.imageThumbnail(c, image, nil, 92, 68, "消息图片", nil)
+				}
+			})
+		}
+		if msg.text == "" && len(msg.replies) == 0 && len(files) == 0 {
+			return
+		}
+		bubble := ui.Column(c).Key("message-bubble").MaxWidthPercent(82).Shrink(1).Padding(8, 14).Radius(design.RadiusCard).
+			Background(design.Bubble).Label("用户消息")
 		bubble.Transition(ui.ElementTransition{
 			Animation: &design.EaseOutStrong,
 			Enter:     &ui.Motion{Y: 8, Opacity: 0, Scale: .98},
 			Exit:      &ui.Motion{Opacity: 1},
 		})
 		bubble.Gap(6).Children(func() {
-			if len(msg.attachments) > 0 {
+			if len(files) > 0 {
 				ui.Row(c).Gap(6).Wrap().Children(func() {
-					for i, attachment := range msg.attachments {
-						a.userAttachment(c, attachment, i)
+					for _, attachment := range files {
+						kit.QuietButton(c, attachment.name, func() { a.openFileTab(attachment.path, 0) })
 					}
 				})
 			}
@@ -218,6 +237,7 @@ func compactChip(c *ui.Context, ic *ui.SVG, label, detail string, trailing func(
 // commandRow is a Tool Chip for one shell command, expandable to its output.
 func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
 	open := s.output[it.ID]
+	running := runningActivity(s, it)
 	col := ui.Column(c).Gap(0).FillWidth()
 	col.Transition(ui.ElementTransition{
 		Animation: &design.EaseOutStrong,
@@ -227,7 +247,20 @@ func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
 	})
 	col.Children(func() {
 		head := compactChip(c, kit.Terminal, it.Title(), "", func() {
-			a.statusBadge(c, s, it)
+			if !running {
+				switch it.Status {
+				case "failed":
+					ui.Icon(c, kit.Alert).FontSize(11.5).TextColor(design.RedInk).Label("失败").Tooltip("执行失败")
+				case "declined":
+					ui.Icon(c, kit.Stop).FontSize(10).TextColor(design.Ink3).Label("已拒绝").Tooltip("已拒绝")
+				default:
+					if activityDone(it) && (it.Status == "completed" || it.Status == "" || it.Status == "inProgress") {
+						ui.Icon(c, kit.Check).FontSize(11.5).TextColor(design.GreenInk).Label("已完成").Tooltip("已完成")
+					} else {
+						ui.Icon(c, kit.Stop).FontSize(10).TextColor(design.Ink3).Label("已停止").Tooltip("已停止")
+					}
+				}
+			}
 			if it.Output != "" {
 				chev := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Faint)
 				if open {
@@ -235,7 +268,7 @@ func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
 				}
 			}
 		})
-		if runningActivity(s, it) {
+		if running {
 			kit.Flow(head)
 		}
 		head = kit.Pressable(head, it.Title(), func() {
