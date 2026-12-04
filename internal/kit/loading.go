@@ -9,6 +9,8 @@ import (
 	"my-codex/internal/design"
 )
 
+var thinkingStar = icon(`<path fill="currentColor" stroke="none" d="M12 2C13.5 9 15 10.5 22 12C15 13.5 13.5 15 12 22C10.5 15 9 13.5 2 12C9 10.5 10.5 9 12 2Z"/>`)
+
 // Flow sweeps a soft highlight left to right while the element is visible.
 func Flow(e ui.Element) ui.Element {
 	phase := e.Timeline("flow", ui.TimelineOptions{Repeat: ui.RepeatForever}).Tween(ui.Tween{From: 0, To: 1, Duration: 1400 * time.Millisecond, Ease: ui.Linear})
@@ -25,8 +27,17 @@ func Flow(e ui.Element) ui.Element {
 	})
 }
 
-// LoadingState follows Beautiful UI's pixel grid, text shimmer and elapsed time.
+// LoadingState shows a pixel grid, text shimmer and elapsed time.
 func LoadingState(c *ui.Context, label string, started time.Time) {
+	loadingState(c, label, started, false)
+}
+
+// ThinkingState shows a twinkling star while the model prepares its next step.
+func ThinkingState(c *ui.Context, label string, started time.Time) {
+	loadingState(c, label, started, true)
+}
+
+func loadingState(c *ui.Context, label string, started time.Time, thinking bool) {
 	row := ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(8, 0).Role(ui.RoleStatus).Label(label)
 	phase := row.Timeline("loading", ui.TimelineOptions{Repeat: ui.RepeatForever, NonMotion: true}).Tween(ui.Tween{From: 0, To: 1, Duration: 1400 * time.Millisecond, Ease: ui.Linear})
 	if started.IsZero() {
@@ -34,12 +45,20 @@ func LoadingState(c *ui.Context, label string, started time.Time) {
 	}
 	elapsed := max(0, c.Now().Sub(started).Seconds())
 	row.Children(func() {
-		ui.Box(c).Size(15, 15).Draw(func(p *ui.Painter, r ui.Rect) {
-			for i := range 9 {
-				wave := (1 + float32(math.Sin(float64(phase*2*math.Pi-float32(i%3+i/3)*.8)))) / 2
-				p.Fill(ui.Rect{X: r.X + float32(i%3)*5.5, Y: r.Y + float32(i/3)*5.5, W: 4, H: 4}, design.Ink.Alpha(.15+.85*wave), 1)
+		if thinking {
+			star := ui.Icon(c, thinkingStar).FontSize(15).TextColor(design.Ink3)
+			if !c.Preferences().ReduceMotion {
+				glow := .35 + .65*(1-abs(2*phase-1))
+				star.Opacity(glow)
 			}
-		})
+		} else {
+			ui.Box(c).Size(15, 15).Draw(func(p *ui.Painter, r ui.Rect) {
+				for i := range 9 {
+					wave := (1 + float32(math.Sin(float64(phase*2*math.Pi-float32(i%3+i/3)*.8)))) / 2
+					p.Fill(ui.Rect{X: r.X + float32(i%3)*5.5, Y: r.Y + float32(i/3)*5.5, W: 4, H: 4}, design.Ink.Alpha(.15+.85*wave), 1)
+				}
+			})
+		}
 		chars := []rune(label)
 		spans := make([]ui.Span, 0, len(chars))
 		for i, ch := range chars {

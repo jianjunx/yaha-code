@@ -56,7 +56,7 @@ func (a *App) ensureMentionIndex() {
 }
 
 func (a *App) searchMention() {
-	_, query, active := mentionToken(a.draft)
+	_, query, active := mentionToken(a.composerPrefix())
 	a.mentionRoot, a.mentionQuery, a.mentionFiles = a.workdir(), query, nil
 	a.mentionBusy = false
 	if !active {
@@ -68,7 +68,7 @@ func (a *App) searchMention() {
 }
 
 func (a *App) applyMentionResults() {
-	_, query, active := mentionToken(a.draft)
+	_, query, active := mentionToken(a.composerPrefix())
 	root := a.workdir()
 	if !active || a.mentionIndex.root != root {
 		return

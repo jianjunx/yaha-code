@@ -59,3 +59,26 @@ func TestLoadingStateHasPixelMotionAndElapsedTime(t *testing.T) {
 		t.Fatalf("elapsed time did not update: %v", tt.Texts())
 	}
 }
+
+func TestThinkingStarTwinklesAndRespectsReducedMotion(t *testing.T) {
+	design.SetMode(false)
+	tt := ui.NewTester(func(c *ui.Context) {
+		ThinkingState(c, "正在思考…", time.Time{})
+	}, 300, 45)
+	starCenter := func() [4]uint8 {
+		p := tt.Image().RGBAAt(7, 16)
+		return [4]uint8{p.R, p.G, p.B, p.A}
+	}
+	before := starCenter()
+	tt.Advance(700 * time.Millisecond)
+	if starCenter() == before || !tt.HasText("0.7s") {
+		t.Fatal("the thinking star or elapsed time did not update")
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	before = starCenter()
+	tt.Advance(350 * time.Millisecond)
+	if starCenter() != before {
+		t.Fatal("the thinking star ignored reduced motion")
+	}
+}

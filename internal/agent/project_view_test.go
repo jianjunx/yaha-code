@@ -150,6 +150,34 @@ func TestMoreRowAlignsWithConversationText(t *testing.T) {
 	}
 }
 
+func TestSessionMenuStaysOpenWhenPointerLeavesRow(t *testing.T) {
+	a := New()
+	s := a.ensureSession(codex.SessionInfo{ID: "example", Name: "Conversation text"})
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { a.sessionRow(c, s.Info.ID, 20) })
+	}, 300, 300)
+	row, ok := tt.Find("Conversation text")
+	if !ok {
+		t.Fatal("conversation missing")
+	}
+	tt.Move(row.X+2, row.Y+row.H/2)
+	if err := tt.Click("任务操作"); err != nil {
+		t.Fatal(err)
+	}
+	rename, ok := tt.Find("重命名")
+	if !ok {
+		t.Fatal("menu did not open")
+	}
+	tt.Move(rename.X+rename.W/2, rename.Y+rename.H/2)
+	tt.Frame()
+	if err := tt.Click("重命名"); err != nil {
+		t.Fatal(err)
+	}
+	if a.renaming != s.Info.ID || tt.HasText("重命名") {
+		t.Fatal("selecting the menu item did not close the menu and start renaming")
+	}
+}
+
 func TestProjectCommitCompletionOnlyClearsItsOwnDraft(t *testing.T) {
 	a := New()
 	a.cwd = t.TempDir()

@@ -74,7 +74,7 @@ func (a *App) snapshotProjectView() *projectViewState {
 	}
 	return &projectViewState{SelectedThread: selectedThread,
 		SidebarSearch: a.search, SidebarSearching: a.searching,
-		Draft: a.draft, Attachments: slices.Clone(a.attachments), References: slices.Clone(a.dollars.chosen),
+		Draft: a.draft, Attachments: a.draftAttachments(), References: slices.Clone(a.dollars.chosen),
 		Panel: panelName(a.panel), LastPanel: panelName(a.lastPanel), PanelWidth: a.panelW, SidebarWidth: a.sideW,
 		SidebarOpen: !a.collapsed, TerminalOpen: a.termOpen, TerminalHeight: a.termHeight,
 		TreeOpen: a.treeOpen, ShowHidden: a.showHidden, SelectedPath: a.selPath,
@@ -87,6 +87,7 @@ func (a *App) snapshotProjectView() *projectViewState {
 }
 
 func (a *App) applyProjectView(view *projectViewState) {
+	a.composition = composerBuffer{}
 	if view == nil {
 		view = &projectViewState{Panel: "none", LastPanel: "explorer", PanelWidth: 306, SidebarWidth: defaultSidebarWidth,
 			SidebarOpen: true, TerminalHeight: termDefaultHeight, TreeOpen: true, ShowHidden: true, GitHistoryOpen: false}

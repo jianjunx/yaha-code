@@ -43,11 +43,14 @@ func (a *App) chat(c *ui.Context) {
 		ui.List(c, &s.list, len(groups), func(i int) {
 			ui.Column(c).Width(width).MaxWidthPercent(100).PaddingX(inset).AlignSelf(ui.Center).Children(func() {
 				group := groups[i]
-				if group.loading != "" {
+				switch {
+				case group.loading == waitingThinking || group.loading == waitingThinkingNext:
+					kit.ThinkingState(c, group.loading, s.started)
+				case group.loading != "":
 					kit.LoadingState(c, group.loading, s.started)
-				} else if group.fold {
+				case group.fold:
 					a.activityGroup(c, s, group)
-				} else {
+				default:
 					a.chatRow(c, s, group.items[0])
 				}
 			})
@@ -123,6 +126,11 @@ func runningActivity(s *Session, it *codex.Item) bool {
 	return s.Active && it.TurnID == s.TurnID && !activityDone(it)
 }
 
+const (
+	waitingThinking     = "正在思考…"
+	waitingThinkingNext = "正在思考下一步…"
+)
+
 func waitingLabel(s *Session) string {
 	if !s.Active || s.WriterBusy || s.Err != "" {
 		return ""
@@ -142,7 +150,7 @@ func waitingLabel(s *Session) string {
 	}
 	switch latest.Kind {
 	case codex.KindReasoning:
-		return "正在思考下一步…"
+		return waitingThinkingNext
 	case codex.KindCommand, codex.KindMCPTool, codex.KindDynamicTool, codex.KindCollabTool:
 		return "正在分析执行结果…"
 	case codex.KindWebSearch:
@@ -162,7 +170,7 @@ func waitingLabel(s *Session) string {
 	case codex.KindPlan:
 		return "正在规划执行步骤…"
 	}
-	return "正在思考…"
+	return waitingThinking
 }
 
 type finishedTurn struct {

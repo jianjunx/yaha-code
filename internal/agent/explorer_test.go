@@ -271,8 +271,7 @@ func TestMoveEntryFollowsOpenTabs(t *testing.T) {
 // picking a row: a click somewhere that does not take text.
 func awayFromTheTree(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	tt.Press(500, 400)
-	tt.Release(500, 400)
+	tt.ClickAt(500, 200)
 	tt.Frame()
 	tt.Frame()
 }

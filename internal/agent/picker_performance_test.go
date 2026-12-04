@@ -99,7 +99,7 @@ func TestLargeDollarPickerKeyboardAndCommands(t *testing.T) {
 		}
 	}
 	tt.Key(0, ui.KeyTab)
-	if a.draft != "$skill025 " || a.pickerOpen {
+	if prompt, _ := composerPrompt(a.draft); prompt != "$skill025" || a.pickerOpen {
 		t.Fatalf("selection failed: %q", a.draft)
 	}
 	tt.Key(ui.Cmd, ui.KeyA)

@@ -1145,17 +1145,7 @@ func (a *App) copyToClipboard(text, notice string) {
 
 // mention puts a path into the composer as a mention the agent resolves.
 func (a *App) mention(path string) {
-	rel := workspace.Rel(a.workdir(), path)
-	if rel == "." {
-		rel = filepath.Base(path)
-	}
-	if strings.Contains(rel, " ") {
-		rel = "\"" + rel + "\""
-	}
-	if a.draft != "" && !strings.HasSuffix(a.draft, " ") {
-		a.draft += " "
-	}
-	a.draft += "@" + rel + " "
+	a.addAttachment(path)
 	a.focusComposer = true
 }
 

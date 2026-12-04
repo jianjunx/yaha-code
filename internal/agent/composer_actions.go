@@ -22,6 +22,15 @@ var composerCommands = []struct{ name, title string }{
 	{"/hooks", "查看钩子信任设置"},
 }
 
+func composerCommandName(text string) string {
+	for _, command := range composerCommands {
+		if text == command.name || text == commandChipText(command.name) {
+			return command.name
+		}
+	}
+	return ""
+}
+
 func (a *App) runComposerCommand(name string) {
 	a.draft = ""
 	switch name {
@@ -44,6 +53,13 @@ func prefixedToken(draft, prefix string) (start int, query string, ok bool) {
 		start = space + width
 	}
 	token := draft[start:]
+	if i := strings.LastIndex(token, prefix); i > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(token[:i])
+		if unicode.Is(unicode.Han, prev) || strings.ContainsRune("（([，。！？：、", prev) {
+			start += i
+			token = token[i:]
+		}
+	}
 	if strings.HasPrefix(token, prefix) {
 		return start, token[1:], true
 	}
@@ -57,23 +73,26 @@ type composerOption struct {
 }
 
 func (a *App) composerOptions(draft string) []composerOption {
-	commandText := strings.TrimSpace(draft)
+	_, commandText, commandActive := prefixedToken(draft, "/")
 	var options []composerOption
-	if strings.HasPrefix(commandText, "/") && !strings.ContainsAny(commandText, " \t\n") {
+	if commandActive {
 		for _, command := range composerCommands {
-			if strings.HasPrefix(command.name, commandText) {
+			if strings.HasPrefix(command.name, "/"+commandText) {
 				options = append(options, composerOption{
 					label: command.name, detail: command.title, icon: kit.Terminal,
-					choose: func() { a.runComposerCommand(command.name) },
+					choose: func() {
+						a.selectComposerToken("/")
+						a.insertComposer(commandChipText(command.name))
+					},
 				})
 			}
 		}
 		return options
 	}
-	if start, query, ok := prefixedToken(draft, "$"); ok {
-		return a.dollarOptions(draft, start, query)
+	if _, query, ok := prefixedToken(draft, "$"); ok {
+		return a.dollarOptions(query)
 	}
-	start, query, ok := mentionToken(draft)
+	_, query, ok := mentionToken(draft)
 	if !ok {
 		return nil
 	}
@@ -85,13 +104,13 @@ func (a *App) composerOptions(draft string) []composerOption {
 				folder = ""
 			}
 			options = append(options, composerOption{
-				label: filepath.Base(file), detail: folder, icon: kit.FileText,
+				label: filepath.Base(file), detail: folder, icon: kit.FileGlyph(file),
 				choose: func() {
 					if !filepath.IsAbs(file) {
 						file = filepath.Join(root, file)
 					}
+					a.selectComposerToken("@")
 					a.addAttachment(file)
-					a.draft = draft[:start]
 				},
 			})
 		}
@@ -99,11 +118,7 @@ func (a *App) composerOptions(draft string) []composerOption {
 	return append(options, composerOption{
 		label: "选择文件…", icon: kit.Folder,
 		choose: func() {
-			before := len(a.attachments)
-			a.pickFiles()
-			if len(a.attachments) > before {
-				a.draft = draft[:start]
-			}
+			a.pickFiles(true)
 		},
 	})
 }
@@ -115,20 +130,20 @@ func (a *App) chooseComposerOption(option composerOption) {
 	option.choose()
 }
 
-func (a *App) composerPickerKey(k ui.TextKey) bool {
-	if !a.pickerOpen || k.Mods != 0 {
+func (a *App) composerPickerKey(key ui.Key, mods ui.Modifiers) bool {
+	if !a.pickerOpen || mods != 0 {
 		return false
 	}
-	if k.Key == ui.KeyEscape {
+	if key == ui.KeyEscape {
 		a.pickerOpen = false
 		return true
 	}
-	options := a.composerOptions(k.Text())
+	options := a.composerOptions(a.composerPrefix())
 	if len(options) == 0 {
-		_, _, dollar := prefixedToken(k.Text(), "$")
-		return dollar && a.dollars.loading > 0 && (k.Key == ui.KeyTab || k.Key == ui.KeyEnter)
+		_, _, dollar := prefixedToken(a.composerPrefix(), "$")
+		return dollar && a.dollars.loading > 0 && (key == ui.KeyTab || key == ui.KeyEnter)
 	}
-	switch k.Key {
+	switch key {
 	case ui.KeyUp:
 		a.pickerReveal = true
 		a.pickerIndex = (a.pickerIndex + len(options) - 1) % len(options)
@@ -140,7 +155,6 @@ func (a *App) composerPickerKey(k ui.TextKey) bool {
 			return true
 		}
 		a.chooseComposerOption(options[min(a.pickerIndex, len(options)-1)])
-		k.SetText(a.draft)
 	default:
 		return false
 	}
@@ -151,12 +165,13 @@ func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
 	if !a.pickerOpen {
 		return
 	}
-	options := a.composerOptions(a.draft)
-	_, _, dollar := prefixedToken(a.draft, "$")
+	prefix := a.composerPrefix()
+	options := a.composerOptions(prefix)
+	_, _, dollar := prefixedToken(prefix, "$")
 	if len(options) == 0 && !dollar {
 		return
 	}
-	_, _, filePicker := mentionToken(a.draft)
+	_, _, filePicker := mentionToken(prefix)
 	title := "指令"
 	if dollar {
 		title = "技能、插件和应用"
@@ -200,7 +215,11 @@ func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
 				hoverSurface(row, rest, design.Hover, design.Hover2)
 				row.Label(option.label).AccessSelected(selected).OnClick(func() { a.chooseComposerOption(option) })
 				row.Children(func() {
-					ui.Icon(c, option.icon).FontSize(13).TextColor(design.Ink3)
+					if filePicker && option.icon != kit.Folder {
+						ui.Image(c, option.icon).Size(14, 14)
+					} else {
+						ui.Icon(c, option.icon).FontSize(13).TextColor(design.Ink3)
+					}
 					title := ui.Text(c, option.label).FontSize(12.5).TextColor(design.Ink).SingleLine().Ellipsis("…").Shrink(1)
 					if option.detail != "" {
 						title.MaxWidthPercent(60)

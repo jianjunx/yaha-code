@@ -166,10 +166,16 @@ func TestOpenCodeFileDoesNotSoftWrap(t *testing.T) {
 }
 
 // TestSourceViewTakesEdits: a file tab is an editor of the file — typing
-// and pasting change its text, and the edit makes the tab dirty (⌘S
+// and pasting change its text, and the edit keeps the tab open and makes it dirty (⌘S
 // writes it back; filesave_test.go covers the write).
 func TestSourceViewTakesEdits(t *testing.T) {
-	a, tt, _ := editorApp(t)
+	a, tt, path := editorApp(t)
+	a.autoSave = "off"
+	a.tabs[0].Temp = true
+	tt.Frame()
+	if !a.tabs[0].Temp {
+		t.Fatal("opening a preview without edits kept its tab")
+	}
 	st := a.tabs[0].Ed
 	before := st.Buffer.String()
 	tt.Type("X")
@@ -180,11 +186,18 @@ func TestSourceViewTakesEdits(t *testing.T) {
 	if !a.tabs[0].dirty() {
 		t.Fatal("an edit did not make the tab dirty")
 	}
+	if a.tabs[0].Temp {
+		t.Fatal("the edited file still has a temporary tab")
+	}
 	tt.SetClipboard("pasted")
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyV)
 	tt.Frame()
 	if got := st.Buffer.String(); !strings.Contains(got, "pasted") {
 		t.Fatalf("⌘V did not paste into the file: %q", got)
+	}
+	a.previewFileTab(filepath.Join(filepath.Dir(path), "other.go"), 0)
+	if len(a.tabs) != 2 || a.tabs[0].Path != path || a.tabs[0].Ed != st || !a.tabs[0].dirty() || !a.tabs[1].Temp {
+		t.Fatalf("opening another preview did not preserve the edited tab: %+v", a.tabs)
 	}
 }

@@ -33,8 +33,7 @@ func (d *dollarPicker) status() string {
 
 func (a *App) updateDollarPicker() {
 	d := &a.dollars
-	_, _, active := prefixedToken(a.draft, "$")
-	d.chosen = d.references(a.draft, a.workdir())
+	_, _, active := prefixedToken(a.composerPrefix(), "$")
 	if !active {
 		d.open = false
 		return
@@ -184,7 +183,7 @@ func dollarCatalog(ctx context.Context, cli *codex.Client, method, root, thread 
 	return items, nil
 }
 
-func (a *App) dollarOptions(draft string, start int, query string) []composerOption {
+func (a *App) dollarOptions(query string) []composerOption {
 	d := &a.dollars
 	if d.root != a.workdir() {
 		return nil
@@ -203,28 +202,23 @@ func (a *App) dollarOptions(draft string, start int, query string) []composerOpt
 			detail = "应用"
 		}
 		options = append(options, composerOption{label: label, detail: detail, icon: kit.Wrench, choose: func() {
-			a.draft = draft[:start] + label + " "
+			a.selectComposerToken("$")
+			a.insertComposer(skillChipText(item))
 			d.open = false
-			for i, old := range d.chosen {
-				if old.Name == item.Name {
-					d.chosen[i] = item
-					return
-				}
-			}
-			d.chosen = append(d.chosen, item)
 		}})
 	}
 	return options
 }
 
-func (d *dollarPicker) references(text, root string) []codex.UserPart {
-	if d.root != root {
-		return nil
-	}
-	var refs []codex.UserPart
-	for _, ref := range d.chosen {
+// Older project drafts kept the chosen skill separately from its $name.
+func (a *App) restoreComposerSkills() {
+	for _, ref := range a.dollars.chosen {
 		token := "$" + ref.Name
-		rest := text
+		if ref.Name == "" || ref.Path == "" {
+			continue
+		}
+		var out strings.Builder
+		rest := a.draft
 		for {
 			before, after, found := strings.Cut(rest, token)
 			if !found {
@@ -232,12 +226,16 @@ func (d *dollarPicker) references(text, root string) []codex.UserPart {
 			}
 			prev, _ := utf8.DecodeLastRuneInString(before)
 			next, _ := utf8.DecodeRuneInString(after)
+			out.WriteString(before)
 			if (before == "" || unicode.IsSpace(prev)) && (after == "" || !(unicode.IsLetter(next) || unicode.IsDigit(next) || strings.ContainsRune("_-", next))) {
-				refs = append(refs, ref)
-				break
+				out.WriteString(skillChipText(ref))
+			} else {
+				out.WriteString(token)
 			}
 			rest = after
 		}
+		out.WriteString(rest)
+		a.draft = out.String()
 	}
-	return refs
+	a.dollars.chosen = nil
 }

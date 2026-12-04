@@ -393,10 +393,10 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		ui.Text(c, s.Info.DisplayName()).FontSize(13.5).FontWeight(weight).TextColor(color).
 			SingleLine().Ellipsis("…").Grow(1)
 		// The row's right end is the conversation's own: a pin, and the
-		// menu. A pinned one keeps its pin in sight; the rest show both
-		// only under the pointer, so the list stays a list of names.
+		// menu. Keep the menu anchor mounted while the pointer is over the menu.
 		pinned := a.pinned[id]
-		if b.Hovered() {
+		menuOpen := ui.Local(b, "task-menu-open", func() bool { return false })
+		if b.Hovered() || *menuOpen {
 			pinColor := design.Ink2
 			pinTip := "置顶聊天"
 			if pinned {
@@ -412,7 +412,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 			more := kit.IconButtonSized(c, kit.More, 24, 16, design.Ink2, "任务操作", a.guardClick)
 			more.Label("任务操作")
 			more.PopoverMenuButton(a.threadActions(id, s.Info.DisplayName(), s.Active, false),
-				ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
+				ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: menuOpen,
 					Item: func(it ui.Element) { it.FontSize(12.5) }})
 			return
 		}

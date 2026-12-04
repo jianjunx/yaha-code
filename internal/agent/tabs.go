@@ -43,7 +43,7 @@ type Tab struct {
 	Wrap    bool
 	Split   bool
 	// Temp marks the strip's one temporary tab: a file opened with a single
-	// click, which opening another file replaces and a double click keeps.
+	// click, which opening another file replaces and an edit or double click keeps.
 	Temp bool
 
 	// saved is the buffer version the file on disk holds: the one the tab
@@ -237,19 +237,15 @@ func (a *App) openFile(path string, line int, pin bool) {
 	}
 	if !pin {
 		if i := a.previewIndex(); i >= 0 {
-			// The temporary tab moves to the new file instead of adding a
-			// second one, and drops what the old file held. Edits on it
-			// are asked about first: the replacement would lose them.
 			old := a.tabs[i]
 			if old.dirty() {
-				key := old.key()
-				a.askSaveOne(key, func() { a.openFile(path, line, pin) })
+				a.pinTab(i)
+			} else {
+				delete(a.fileScroll, old.Path)
+				a.tabs[i] = Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Temp: true}
+				a.activateTab(i)
 				return
 			}
-			delete(a.fileScroll, old.Path)
-			a.tabs[i] = Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Temp: true}
-			a.activateTab(i)
-			return
 		}
 	}
 	a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: path, Line: line, Loading: true, Wrap: defaultWrap(path), Temp: !pin})

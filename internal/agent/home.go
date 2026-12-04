@@ -108,6 +108,7 @@ func (a *App) composer(c *ui.Context) {
 	}
 	outer := ui.Column(c).Key("composer:"+projectKey(a.cwd)).Radius(design.RadiusCard).
 		Border(1, design.LineStrong).Background(design.Surface).Clip()
+	a.prepareComposer()
 	if paths := outer.DroppedFiles(); len(paths) > 0 {
 		for _, path := range paths {
 			a.addAttachment(path)
@@ -117,70 +118,30 @@ func (a *App) composer(c *ui.Context) {
 		a.addAttachment(dragged.path)
 	}
 	outer.Children(func() {
-		if len(a.attachments) > 0 {
+		if hasDetachedAttachments(a.attachments) {
 			ui.Row(c).Gap(6).Padding(8, 12, 0, 12).Wrap().Children(func() {
 				for i, att := range a.attachments {
-					index := i
-					if att.Image && (att.Path != "" || att.Preview != nil) {
-						c.Key(index)
-						a.imageThumbnail(c, messageAttachment{path: att.Path, name: att.Name}, att.Preview, 52, 40, "粘贴的图片", func() {
-							a.removeAttachment(index)
-						})
+					if att.Inline {
 						continue
 					}
-					chip := ui.Row(c).Height(23).PaddingX(8).Gap(6).Radius(design.RadiusChip).
-						Background(design.Inset).AlignItems(ui.Center)
-					chip.Children(func() {
-						ic := kit.FileText
-						if att.Image {
-							ic = kit.Layers
-						}
-						ui.Icon(c, ic).FontSize(12).TextColor(design.Ink3)
-						ui.Text(c, att.Name).FontSize(11.5).TextColor(design.Text).SingleLine()
-						kit.IconButtonSized(c, kit.X, 16, 9, design.Ink3, "移除", func() {
-							a.removeAttachment(index)
-						})
+					index := i
+					c.Key(index)
+					a.imageThumbnail(c, messageAttachment{path: att.Path, name: att.Name}, att.Preview, 52, 40, "粘贴的图片", func() {
+						a.removeAttachment(index)
 					})
-					chip.Tooltip(att.Path)
 				}
 			})
 		}
 
 		ui.Box(c).Padding(14, 16, 4, 16).Children(func() {
-			ta := ui.TextAreaBase(c, &a.draft).Placeholder("描述任务，或输入 / 查看命令").
-				Lines(3, 8).FontSize(13.5).TextColor(design.Text).
-				PlaceholderColor(design.Faint).WidthPercent(100).MinHeight(26)
-			ta.Label("描述你要做的事")
+			ta := a.composerEditor(c)
 			if ta.Focused() {
 				outer.BorderColor(design.AccentInk)
 			}
-			ta.OnChange(func() {
-				a.pickerIndex = 0
-				a.pickerReveal = true
-				a.pickerOpen = len(a.composerOptions(a.draft)) > 0
-				a.searchMention()
-				a.updateDollarPicker()
-			})
-			services := c.Services()
-			ta.OnPaste(func(text string) bool {
-				return text == "" && a.pasteImage(services)
-			})
 			if a.focusComposer {
 				a.focusComposer = false
 				ta.Focus()
 			}
-			ta.OnTextKey(func(k ui.TextKey) bool {
-				if a.composerPickerKey(k) {
-					return true
-				}
-				if k.Key == ui.KeyEnter && k.Mods == 0 {
-					text := strings.TrimSpace(k.Text())
-					a.submit(text)
-					k.SetText(a.draft)
-					return true
-				}
-				return false
-			})
 			a.composerPicker(c, ta)
 		})
 
@@ -204,7 +165,7 @@ func (a *App) attachButton(c *ui.Context) {
 	services := c.Services()
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("选择文件或图片…").Chosen() {
-			a.pickFiles()
+			a.pickFiles(false)
 		}
 		if m.Item("粘贴剪贴板里的图片").Chosen() {
 			if !a.pasteImage(services) {
@@ -215,7 +176,7 @@ func (a *App) attachButton(c *ui.Context) {
 }
 
 // pickFiles opens the system's file dialog.
-func (a *App) pickFiles() {
+func (a *App) pickFiles(replaceMention bool) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:    "添加到这条消息",
 		Multiple: true,
@@ -227,6 +188,9 @@ func (a *App) pickFiles() {
 	if err != nil {
 		a.setNotice("打开文件对话框失败：" + err.Error())
 		return
+	}
+	if len(paths) > 0 && replaceMention {
+		a.selectComposerToken("@")
 	}
 	for _, path := range paths {
 		a.addAttachment(path)
@@ -274,12 +238,14 @@ func (a *App) addAttachment(path string) {
 	if path == "" {
 		return
 	}
-	image := isImagePath(path)
-	a.attachments = append(a.attachments, Attachment{
-		Path:  path,
-		Name:  filepath.Base(path),
-		Image: image,
-	})
+	a.insertComposer(fileChipText(path))
+	if isImagePath(path) && !slices.ContainsFunc(a.attachments, func(att Attachment) bool { return att.Inline && att.Path == path }) {
+		a.attachments = append(a.attachments, Attachment{Path: path, Name: filepath.Base(path), Image: true, Inline: true})
+	}
+}
+
+func hasDetachedAttachments(attachments []Attachment) bool {
+	return slices.ContainsFunc(attachments, func(att Attachment) bool { return !att.Inline })
 }
 
 func (a *App) removeAttachment(i int) {
@@ -300,11 +266,21 @@ func isImagePath(path string) bool {
 	return false
 }
 
-// attachmentImages and attachmentNotes split the pending attachments into
-// the ones the server takes as pictures and the ones it learns from text.
+// Keep image permission for in-editor undo, but only save or send images
+// still referenced by the draft.
+func (a *App) draftAttachments() []Attachment {
+	attachments := slices.Clone(a.attachments)
+	return slices.DeleteFunc(attachments, func(att Attachment) bool {
+		if !att.Inline {
+			return false
+		}
+		return !slices.ContainsFunc(a.composition.parse(a.draft), func(chip composerChip) bool { return chip.kind == "file" && chip.target == att.Path })
+	})
+}
+
 func (a *App) attachmentImages() []string {
 	var out []string
-	for _, att := range a.attachments {
+	for _, att := range a.draftAttachments() {
 		if att.Image {
 			out = append(out, att.Path)
 		}
@@ -452,10 +428,8 @@ func (a *App) effortSlider(c *ui.Context) {
 func (a *App) sendButton(c *ui.Context) {
 	active := a.current != nil && a.current.Active
 	unavailable := a.current != nil && (a.current.Loading || a.current.WriterBusy)
-	enabled := (strings.TrimSpace(a.draft) != "" || len(a.attachments) != 0) && a.cli != nil
-	for _, command := range composerCommands {
-		enabled = enabled || strings.TrimSpace(a.draft) == command.name
-	}
+	enabled := (strings.TrimSpace(a.draft) != "" || hasDetachedAttachments(a.attachments)) && a.cli != nil
+	enabled = enabled || composerCommandName(strings.TrimSpace(a.draft)) != ""
 	if active && !unavailable {
 		kit.SendButton(c, false, true, a.interrupt)
 		return
@@ -465,13 +439,11 @@ func (a *App) sendButton(c *ui.Context) {
 
 // submit sends text, keeping the composer in sync with keyboard submits.
 func (a *App) submit(text string) {
-	for _, command := range composerCommands {
-		if text == command.name {
-			a.runComposerCommand(command.name)
-			return
-		}
+	if command := composerCommandName(text); command != "" {
+		a.runComposerCommand(command)
+		return
 	}
-	if text == "" && len(a.attachments) == 0 {
+	if text == "" && !hasDetachedAttachments(a.attachments) {
 		return
 	}
 	a.draft = text

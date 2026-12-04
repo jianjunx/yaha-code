@@ -70,6 +70,7 @@ type Attachment struct {
 	Path    string
 	Name    string
 	Image   bool
+	Inline  bool       `json:"inline,omitempty"`
 	Preview *ui.Bitmap `json:"-"`
 }
 
@@ -141,9 +142,12 @@ type App struct {
 	autoSaveAt    time.Time
 	autoSaveFocus bool
 
-	// attachments are the pictures and files waiting to go with the draft.
-	attachments  []Attachment
-	imagePreview *imagePreview
+	// The composer keeps inline references in the draft and pasted images separately.
+	composition     composerBuffer
+	linkPreviews    map[string]*sitePreview
+	previewRequests int
+	attachments     []Attachment
+	imagePreview    *imagePreview
 
 	draft             string
 	pickerOpen        bool
@@ -466,7 +470,10 @@ func New() *App {
 		app.termOpen = true
 	}
 	if m := os.Getenv("MYCODEX_MENTION"); m != "" {
-		app.draft = "@" + m + " "
+		if !filepath.IsAbs(m) {
+			m = filepath.Join(app.workdir(), m)
+		}
+		app.draft = fileChipText(m)
 		app.focusComposer = true
 	}
 	// `my-codex "fix the tests"` starts a session right away, like codex's own
@@ -747,6 +754,7 @@ func (a *App) newThread() {
 }
 
 func (a *App) resetThread() {
+	a.composition = composerBuffer{}
 	a.taskProjectOpen = false
 	a.current = nil
 	a.lastThread = ""
@@ -1015,19 +1023,20 @@ func (a *App) recentDirs() []string {
 
 // send sends the composer's text: it starts a thread the first time.
 func (a *App) send() {
+	a.restoreComposerSkills()
 	text := strings.TrimSpace(a.draft)
 	s, cli := a.current, a.cli
-	if cli == nil || a.gitCheckoutBusy || text == "" && len(a.attachments) == 0 ||
+	if cli == nil || a.gitCheckoutBusy || text == "" && !hasDetachedAttachments(a.attachments) ||
 		s != nil && (s.Loading || s.WriterBusy || s.Active && s.TurnID == "") {
 		return
 	}
 	opts := a.turnOptions(a.attachmentImages())
-	opts.References = a.dollars.references(text, a.workdir())
-	a.dollars.chosen = nil
+	prompt, references := composerPrompt(text)
+	opts.References = references
 	a.dollars.open = false
 	// File references carry their path in the text the agent sees.
-	prompt := text + a.attachmentNotes()
-	attachments := a.attachments
+	prompt += a.attachmentNotes()
+	attachments := a.draftAttachments()
 	a.draft = ""
 	a.clearAttachments()
 	if s == nil {
@@ -1041,18 +1050,17 @@ func (a *App) send() {
 		go a.startAndSend(cli, s, s.Info.CWD, prompt, opts, func() {
 			if project != a.workdir() {
 				saved := a.projectTabs[projectKey(project)]
-				if saved.View != nil && saved.View.Draft == "" && len(saved.View.Attachments) == 0 {
+				if saved.View != nil && saved.View.Draft == "" && !hasDetachedAttachments(saved.View.Attachments) {
 					view := *saved.View
-					view.Draft, view.Attachments, view.References = text, attachments, opts.References
+					view.Draft, view.Attachments, view.References = text, attachments, nil
 					saved.View = &view
 					a.projectTabs[projectKey(project)] = saved
 					a.saveState()
 				}
 				return
 			}
-			if a.current == s && a.draft == "" && len(a.attachments) == 0 {
+			if a.current == s && a.draft == "" && !hasDetachedAttachments(a.attachments) {
 				a.draft, a.attachments = text, attachments
-				a.dollars.chosen = opts.References
 			}
 		})
 		return
@@ -1821,6 +1829,9 @@ func (a *App) view(c *ui.Context) {
 	c.SetTheme(design.Theme())
 	a.applyDrop()
 	a.applyTreeDrop()
+	if t := a.activeTab(); t != nil && t.Temp && t.dirty() {
+		a.pinTab(a.tabIndex)
+	}
 	a.autoSaveTick()
 	// The settings sheet owns the keyboard while it is up: Escape leaves
 	// it, ⌘, opens it from anywhere and closes it again. Everything else

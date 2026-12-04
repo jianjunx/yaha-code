@@ -181,7 +181,11 @@ func TestComposerPicker(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyTab)
-	if a.draft != "" || a.pickerOpen || a.notice != "还没有可复制的内容" {
+	if a.draft != commandChipText("/copy") || a.pickerOpen || a.notice != "" {
+		t.Fatalf("command selection: %q", a.draft)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if a.draft != "" || a.notice != "还没有可复制的内容" {
 		t.Fatalf("keyboard selection did not run /copy: draft=%q open=%v notice=%q", a.draft, a.pickerOpen, a.notice)
 	}
 
@@ -191,14 +195,15 @@ func TestComposerPicker(t *testing.T) {
 	if err := tt.Click("home.go"); err != nil {
 		t.Fatal(err)
 	}
-	if a.draft != "查看 " || a.pickerOpen || len(a.attachments) != 1 || a.attachments[0].Name != "home.go" {
+	fileDraft := "查看 " + fileChipText(filepath.Join(a.workdir(), "internal/agent/home.go"))
+	if a.draft != fileDraft || a.pickerOpen || len(a.attachments) != 0 {
 		t.Fatalf("file selection: draft=%q open=%v attachments=%+v", a.draft, a.pickerOpen, a.attachments)
 	}
 
 	tt.Type("@")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.pickerOpen || a.draft != "查看 @" {
+	if a.pickerOpen || a.draft != fileDraft+"@" {
 		t.Fatalf("escape changed draft or kept picker open: draft=%q open=%v", a.draft, a.pickerOpen)
 	}
 }
@@ -540,10 +545,11 @@ func TestDollarPickerTab(t *testing.T) {
 		t.Fatal("matching skill missing")
 	}
 	tt.Key(0, ui.KeyTab)
-	if a.draft != "使用 $review " || a.pickerOpen || !reflect.DeepEqual(a.dollars.references(a.draft, a.workdir()), []codex.UserPart{skill}) {
+	prompt, refs := composerPrompt(a.draft)
+	if prompt != "使用 $review" || a.pickerOpen || !reflect.DeepEqual(refs, []codex.UserPart{skill}) {
 		t.Fatalf("selection lost: %q %+v", a.draft, a.dollars.chosen)
 	}
-	if len(a.dollars.references("使用 $review-other", a.workdir())) != 0 {
+	if _, refs := composerPrompt("使用 $review-other"); len(refs) != 0 {
 		t.Fatal("edited mention still bound")
 	}
 }
