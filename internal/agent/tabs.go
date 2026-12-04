@@ -24,11 +24,13 @@ const (
 	TabFile
 	TabDiff
 	TabCommit
+	TabTurnDiff
 )
 
 // Tab is one open tab.
 type Tab struct {
-	Kind TabKind
+	Kind    TabKind
+	TurnKey string
 	// S is the conversation of a thread tab; every other kind is keyed by a
 	// path or a commit.
 	S      *Session
@@ -76,6 +78,8 @@ func (t Tab) key() string {
 		return fmt.Sprintf("thread:%p", t.S)
 	case TabFile:
 		return "file:" + t.Path
+	case TabTurnDiff:
+		return fmt.Sprintf("turn:%q:%q", t.TurnKey, t.Path)
 	case TabDiff:
 		return fmt.Sprintf("diff:%s:%v", t.Path, t.Staged)
 	default:
@@ -97,7 +101,7 @@ func (t Tab) tabTitle() string {
 		return name
 	case TabFile:
 		return filepath.Base(t.Path)
-	case TabDiff:
+	case TabDiff, TabTurnDiff:
 		return filepath.Base(t.Path)
 	default:
 		if t.Title != "" {
@@ -113,7 +117,7 @@ func (t Tab) icon() *ui.SVG {
 		return kit.Chat
 	case TabFile:
 		return kit.FileText
-	case TabDiff:
+	case TabDiff, TabTurnDiff:
 		return kit.GitCompare
 	default:
 		return kit.GitCommit
@@ -331,6 +335,8 @@ func (a *App) activateTab(i int) {
 		if t.Loading {
 			a.loadFile(t)
 		}
+	case TabTurnDiff:
+		a.page = PageChat
 	case TabDiff:
 		a.page = PageChat
 		if t.Loading {
@@ -830,6 +836,8 @@ func (a *App) tabTip(t Tab) string {
 			return a.fileRel(t.Path) + " · 有未保存的修改"
 		}
 		return a.fileRel(t.Path)
+	case TabTurnDiff:
+		return t.Path + " · 本轮修改"
 	case TabDiff:
 		if t.Staged {
 			return t.Path + " · 已暂存"
@@ -853,7 +861,7 @@ func (a *App) tabContent(c *ui.Context) {
 		a.chat(c)
 	case TabFile:
 		a.fileView(c, t)
-	case TabDiff:
+	case TabDiff, TabTurnDiff:
 		a.diffTab(c, t)
 	case TabCommit:
 		a.commitTab(c, t)

@@ -57,8 +57,28 @@ func TestTurnChangesFollowReplyAndHover(t *testing.T) {
 	if err := tt.Click("src/ChurnSchedule.tsx"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("const windows = slots;") {
-		t.Fatal("full diff missing")
+	if tab := a.activeTab(); tab == nil || tab.Kind != TabTurnDiff || len(tab.Diffs) != 1 || len(tab.Files[0].Hunks[0].Lines) != 5 || tab.Path != "/project/src/ChurnSchedule.tsx" {
+		t.Fatalf("file chip did not open its session-relative path: %+v", tab)
+	}
+	if err := tt.Click("收起"); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetSize(1000, 520)
+	tt.Frame()
+	if !tt.HasText("five.go") || tt.HasText("收起") {
+		t.Fatalf("wide row did not show all files: %v", tt.Texts())
+	}
+	first, _ := tt.Find("flavors.css")
+	last, _ := tt.Find("five.go")
+	if last.Y != first.Y {
+		t.Fatal("collapsed files wrapped to another line")
+	}
+	tt.SetSize(360, 520)
+	tt.Frame()
+	first, _ = tt.Find("flavors.css")
+	more, ok := tt.Find("+4 更多")
+	if !ok || more.Y != first.Y || tt.HasText("ChurnSchedule.tsx") {
+		t.Fatalf("narrow row did not reserve room for overflow: %v", tt.Texts())
 	}
 }
 

@@ -239,6 +239,20 @@ func (a *App) loadCommit(t *Tab) {
 	}()
 }
 
+func newDiffState() *editor.DiffState {
+	return &editor.DiffState{
+		Layout:     editor.DiffUnified,
+		Font:       codeFont(),
+		LineHeight: codeLineHeight,
+		Wrap:       true,
+		// Unchanged runs collapse into a bar that shows how many lines
+		// they hide and opens on a click, so a one-line change in a
+		// 2000-line file still reads as one line.
+		RenderSeparator: diffSeparator,
+		RenderFindBar:   styledFindBar,
+	}
+}
+
 // diffStates turns a patch into one viewer per file. The sides, when the
 // patch is of one file and both of them are known, give the file whole;
 // otherwise each viewer shows the hunks themselves.
@@ -249,17 +263,7 @@ func diffStates(patch, old, nw string) ([]*editor.DiffState, []editor.FilePatch)
 	}
 	diffs := make([]*editor.DiffState, 0, len(files))
 	for _, p := range files {
-		d := &editor.DiffState{
-			Layout:     editor.DiffUnified,
-			Font:       codeFont(),
-			LineHeight: codeLineHeight,
-			Wrap:       true,
-			// Unchanged runs collapse into a bar that shows how many lines
-			// they hide and opens on a click, so a one-line change in a
-			// 2000-line file still reads as one line.
-			RenderSeparator: diffSeparator,
-			RenderFindBar:   styledFindBar,
-		}
+		d := newDiffState()
 		whole := len(files) == 1 && !p.Binary
 		if whole {
 			if err := d.SetPatchFiles(p, old, nw); err != nil {
@@ -480,7 +484,9 @@ func (a *App) diffBar(c *ui.Context, t *Tab) {
 		}
 		ui.Text(c, name).Font(design.Mono).FontSize(11.8).FontWeight(500).
 			TextColor(design.Ink).SingleLine()
-		if t.Staged {
+		if t.Kind == TabTurnDiff {
+			kit.StatusTag(c, "本轮修改", "")
+		} else if t.Staged {
 			kit.StatusTag(c, "已暂存", "green")
 		} else {
 			kit.StatusTag(c, "未暂存", "")
@@ -497,6 +503,9 @@ func (a *App) diffBar(c *ui.Context, t *Tab) {
 		})
 		if t.Split {
 			s.Background(design.Field)
+		}
+		if t.Kind == TabTurnDiff {
+			return
 		}
 		label := "暂存"
 		if t.Staged {

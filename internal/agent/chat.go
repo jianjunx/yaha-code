@@ -49,7 +49,7 @@ func (a *App) chat(c *ui.Context) {
 				case group.loading != "":
 					kit.LoadingState(c, group.loading, s.started)
 				case len(group.files) > 0:
-					turnChangeSummary(c, s, group)
+					a.turnChangeSummary(c, s, group, width-2*inset)
 				case group.fold:
 					a.activityGroup(c, s, group)
 				default:
