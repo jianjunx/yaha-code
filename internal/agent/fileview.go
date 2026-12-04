@@ -401,7 +401,7 @@ func (a *App) fileBar(c *ui.Context, t *Tab) {
 		}
 		ui.Spacer(c).Grow(1)
 		if t.dirty() {
-			kit.IconButtonSized(c, kit.Save, 24, 12, design.Ink3, "保存  ⌘S", func() {
+			kit.IconButtonSized(c, kit.Save, 24, 12, design.Ink3, shortcutLabel("保存  ⌘S"), func() {
 				a.saveFile(t.key(), nil)
 			})
 		}
@@ -426,8 +426,8 @@ func (a *App) fileBar(c *ui.Context, t *Tab) {
 				a.setNotice("已复制路径")
 			}
 		})
-		kit.IconButtonSized(c, kit.FolderOpen, 24, 12, design.Ink3, "在 Finder 中显示", func() {
-			a.revealInFinder(t.Path)
+		kit.IconButtonSized(c, kit.FolderOpen, 24, 12, design.Ink3, revealFileLabel(), func() {
+			a.revealFile(t.Path)
 		})
 		kit.IconButtonSized(c, kit.ArrowUpRight, 24, 12, design.Ink3, "在默认程序中打开", func() {
 			a.openPath(t.Path)

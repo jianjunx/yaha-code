@@ -115,14 +115,14 @@ func (a *App) railCard(c *ui.Context) {
 	card := ui.Column(c).Width(railWidth).MinWidth(railWidth).MaxWidth(railWidth).Shrink(0).FillHeight().
 		Background(design.Page).PaddingY(8).AlignItems(ui.Center).Gap(6)
 	card.Children(func() {
-		a.railView(c, kit.Files, "资源管理器  ⌘B", PanelExplorer)
-		a.railView(c, kit.Search, "搜索  ⇧⌘F", PanelSearch)
+		a.railView(c, kit.Files, shortcutLabel("资源管理器  ⌘B"), PanelExplorer)
+		a.railView(c, kit.Search, shortcutLabel("搜索  ⇧⌘F"), PanelSearch)
 		a.railView(c, kit.GitBranch, "源代码管理", PanelGit)
 		ui.Spacer(c).Grow(1)
 		ui.Box(c).Width(18).Height(1).Background(design.Line).Margin(0, 0, 7, 0)
 		a.railAction(c, kit.Terminal, "终端  ⌃`", a.termOpen, a.toggleTerminal)
 		a.usageButton(c)
-		a.railAction(c, kit.Settings, "设置  ⌘,", a.settingsOpen, a.toggleSettings)
+		a.railAction(c, kit.Settings, shortcutLabel("设置  ⌘,"), a.settingsOpen, a.toggleSettings)
 	})
 }
 
@@ -238,8 +238,8 @@ func (a *App) panelHeader(c *ui.Context) {
 				if m.Item("刷新").Chosen() {
 					a.refreshTree(a.workdir())
 				}
-				if m.Item("在 Finder 中显示").Chosen() {
-					a.revealInFinder(a.workdir())
+				if m.Item(revealFileLabel()).Chosen() {
+					a.revealFile(a.workdir())
 				}
 				m.Separator()
 				if m.Item("显示隐藏文件").Checked(a.showHidden).Chosen() {

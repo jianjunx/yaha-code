@@ -42,7 +42,7 @@ func (a *App) homeHints(c *ui.Context) {
 		hint("@", "引用文件")
 		hint("$", "引用技能")
 		hint("/", "命令")
-		hint("⌘K", "搜索任务")
+		hint(shortcutLabel("⌘K"), "搜索任务")
 	})
 }
 

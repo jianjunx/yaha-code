@@ -24,6 +24,47 @@ func (a *App) openConversationLink(services ui.Services, cwd, destination string
 	}
 }
 
+func (a *App) conversationLinkMenu(m *ui.Menu, services ui.Services, cwd, destination string) {
+	switch messageLinkKind(destination) {
+	case "link":
+		if m.Item("复制链接地址").Chosen() {
+			services.WriteClipboard(destination)
+		}
+		if u, err := url.Parse(destination); err == nil && webAddress(u) && a.linkPreviews[destination] == nil {
+			if m.Item("获取网页标题和图标").Chosen() {
+				a.sitePreview(destination)
+			}
+		}
+		m.Separator()
+	case "file", "skill":
+		if path, _ := conversationFile(cwd, destination); path != "" {
+			if m.Item(revealFileLabel()).Chosen() {
+				a.revealFile(path)
+			}
+			m.Separator()
+		}
+	}
+	m.EditItems()
+}
+
+// fileURLPath converts a file URL's slash path to the native path.
+func fileURLPath(link *url.URL) string {
+	name := link.Path
+	if filepath.Separator == '\\' {
+		if link.Host != "" && !strings.EqualFold(link.Host, "localhost") {
+			name = "//" + link.Host + name
+		}
+		if len(name) > 3 && name[0] == '/' && hasDrivePath(name[1:]) {
+			name = name[1:]
+		}
+	}
+	return filepath.FromSlash(name)
+}
+
+func hasDrivePath(path string) bool {
+	return len(path) >= 3 && ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) && path[1] == ':' && (path[2] == '/' || path[2] == '\\')
+}
+
 func conversationFile(cwd, destination string) (string, int) {
 	target, fragment, _ := strings.Cut(strings.TrimSpace(destination), "#")
 	if target == "" {
@@ -44,13 +85,16 @@ func conversationFile(cwd, destination string) (string, int) {
 			line = n
 		}
 	}
+	if filepath.Separator == '\\' && (hasDrivePath(target) || strings.HasPrefix(target, `\\`)) {
+		return filepath.Clean(target), line
+	}
 	link, err := url.Parse(target)
 	if err != nil || link.Path == "" || link.User != nil ||
 		link.Scheme != "" && link.Scheme != "file" ||
-		link.Host != "" && (link.Scheme != "file" || link.Host != "localhost") {
+		link.Host != "" && (link.Scheme != "file" || filepath.Separator != '\\' && !strings.EqualFold(link.Host, "localhost")) {
 		return "", 0
 	}
-	path := filepath.FromSlash(link.Path)
+	path := fileURLPath(link)
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(cwd, path)
 	}

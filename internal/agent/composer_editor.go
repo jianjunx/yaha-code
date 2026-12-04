@@ -36,7 +36,15 @@ var chipPattern = regexp.MustCompile(`(?:\[([$/][^\[\]\n]*)\]\()?<([^<>\s]+)>`)
 var pastedURL = regexp.MustCompile(`(?i)(?:https?://|\bwww\.)[^\s<>"，。！？、；《》【】（）]+`)
 
 func fileChipText(path string) string {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	name := filepath.ToSlash(path)
+	u := url.URL{Scheme: "file", Path: name}
+	if hasDrivePath(name) {
+		u.Path = "/" + name
+	}
+	if filepath.Separator == '\\' && strings.HasPrefix(name, "//") {
+		u.Host, u.Path, _ = strings.Cut(name[2:], "/")
+		u.Path = "/" + u.Path
+	}
 	return "<" + u.String() + ">"
 }
 
@@ -74,12 +82,12 @@ func composerChips(text string) []composerChip {
 				continue
 			}
 			if u.Scheme == "file" {
-				chip.target = filepath.FromSlash(u.Path)
+				chip.target = fileURLPath(u)
 			}
 		case strings.HasPrefix(label, "/") && label == target && composerCommandName(label) != "":
 			chip.kind, chip.label = "command", label
-		case u.Scheme == "file" && u.Host == "" && filepath.IsAbs(u.Path):
-			chip.kind, chip.target, chip.label = "file", filepath.FromSlash(u.Path), filepath.Base(u.Path)
+		case u.Scheme == "file" && filepath.IsAbs(fileURLPath(u)) && (u.Host == "" || filepath.Separator == '\\'):
+			chip.kind, chip.target, chip.label = "file", fileURLPath(u), filepath.Base(fileURLPath(u))
 		case webAddress(u):
 			chip.kind, chip.label = "link", u.Hostname()
 		default:

@@ -64,8 +64,8 @@ func (a *App) gitMenu(m *ui.Menu) {
 	if m.Item("在终端中打开").Chosen() {
 		a.openInTerminal(st.Root)
 	}
-	if m.Item("在 Finder 中显示").Chosen() {
-		a.revealInFinder(st.Root)
+	if m.Item(revealFileLabel()).Chosen() {
+		a.revealFile(st.Root)
 	}
 }
 

@@ -119,7 +119,7 @@ func TestSidebarProjectHoverActions(t *testing.T) {
 	if err := tt.Click("项目操作"); err != nil {
 		t.Fatal(err)
 	}
-	item, ok := tt.Find("在 Finder 中打开")
+	item, ok := tt.Find(revealFileLabel())
 	if !ok {
 		t.Fatal("project menu did not open")
 	}

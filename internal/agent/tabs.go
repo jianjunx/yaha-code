@@ -721,7 +721,7 @@ func (a *App) tabItem(c *ui.Context, i int) {
 			Justify(ui.Center).AlignItems(ui.Center)
 		mark.Children(func() {
 			if btn.Hovered() {
-				kit.IconButtonSized(c, kit.X, tabMark, 9, design.Ink3, "关闭  ⌘W", func() {
+				kit.IconButtonSized(c, kit.X, tabMark, 9, design.Ink3, shortcutLabel("关闭  ⌘W"), func() {
 					a.closeTab(i)
 				})
 				return
@@ -777,7 +777,7 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		btn.Opacity(.55)
 	}
 	btn.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("关闭标签").Shortcut(ui.Cmd, ui.KeyW).Chosen() {
+		if m.Item("关闭标签").Shortcut(primaryModifier(), ui.KeyW).Chosen() {
 			a.closeTab(i)
 		}
 		if m.Item("关闭其他标签").Chosen() {
@@ -815,8 +815,8 @@ func (a *App) tabItem(c *ui.Context, i int) {
 			if m.Item("复制路径").Chosen() {
 				a.copyToClipboard(t.Path, "已复制路径")
 			}
-			if m.Item("在 Finder 中显示").Chosen() {
-				a.revealInFinder(a.absPath(t.Path))
+			if m.Item(revealFileLabel()).Chosen() {
+				a.revealFile(a.absPath(t.Path))
 			}
 		}
 	})

@@ -356,6 +356,9 @@ func findBinary(explicit string) (string, string, error) {
 }
 
 func findBinaryWithBundles(explicit string, bundles []string) (string, string, error) {
+	if runtime.GOOS == "windows" {
+		return findWindowsBinary(explicit)
+	}
 	if explicit != "" {
 		if isExecutable(explicit) {
 			return explicit, "", nil
@@ -434,10 +437,54 @@ func loginShellCodex() (string, string) {
 	return path, searchPath
 }
 
+func findWindowsBinary(explicit string) (string, string, error) {
+	candidates := []string{explicit}
+	if explicit == "" {
+		candidates = []string{os.Getenv("CODEX_PATH"), "codex.exe"}
+		if shim, err := exec.LookPath("codex"); err == nil {
+			candidates = append(candidates, shim)
+		}
+	}
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		path, err := exec.LookPath(candidate)
+		if err != nil {
+			continue
+		}
+		if strings.EqualFold(filepath.Ext(path), ".exe") && isExecutable(path) {
+			return path, "", nil
+		}
+		// The npm launchers sit beside node_modules. Start the native binary
+		// directly so arguments are never interpreted by cmd.exe.
+		pkg := "codex-win32-" + runtime.GOARCH
+		if runtime.GOARCH == "amd64" {
+			pkg = "codex-win32-x64"
+		}
+		for _, modules := range []string{filepath.Join(filepath.Dir(path), "node_modules"), filepath.Join(filepath.Dir(path), "node_modules", "@openai", "codex", "node_modules")} {
+			matches, _ := filepath.Glob(filepath.Join(modules, "@openai", pkg, "vendor", "*", "bin", "codex.exe"))
+			legacy, _ := filepath.Glob(filepath.Join(modules, "@openai", pkg, "vendor", "*", "codex", "codex.exe"))
+			for _, binary := range append(matches, legacy...) {
+				if isExecutable(binary) {
+					return binary, "", nil
+				}
+			}
+		}
+	}
+	if explicit != "" {
+		return "", "", fmt.Errorf("codex not executable: %s", explicit)
+	}
+	return "", "", ErrBinaryNotFound
+}
+
 func isExecutable(path string) bool {
 	st, err := os.Stat(path)
 	if err != nil || st.IsDir() {
 		return false
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Ext(path), ".exe")
 	}
 	return st.Mode()&0o111 != 0
 }

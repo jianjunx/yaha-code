@@ -44,7 +44,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 		} else {
 			ui.Row(c).Padding(6, 8, 6, 14).AlignItems(ui.Center).Children(func() {
 				kit.SectionLabel(c, "项目").Grow(1)
-				kit.IconButtonSized(c, kit.Search, 24, 13, design.Ink3, "搜索任务  ⌘K", func() {
+				kit.IconButtonSized(c, kit.Search, 24, 13, design.Ink3, shortcutLabel("搜索任务  ⌘K"), func() {
 					a.searching = true
 				})
 			})
@@ -80,7 +80,7 @@ func (a *App) sideActions(c *ui.Context) {
 		newBtn.Children(func() {
 			ui.Icon(c, kit.Plus).FontSize(13.5).TextColor(design.Accent)
 			ui.Text(c, "新建任务").FontSize(12.5).FontWeight(500).TextColor(design.Ink).Grow(1)
-			kit.Key(c, "⌘N")
+			kit.Key(c, shortcutLabel("⌘N"))
 		})
 		newBtn.Label("新建任务")
 		newBtn.OnClick(a.newThread)
@@ -236,8 +236,8 @@ func (a *App) projectActions(g projectGroup, pinned bool) func(*ui.Menu) {
 			}
 			a.saveState()
 		}
-		if m.Item("在 Finder 中打开").Chosen() {
-			a.revealInFinder(g.path)
+		if m.Item(revealFileLabel()).Chosen() {
+			a.revealFile(g.path)
 		}
 		m.Separator()
 		if m.Item("归档聊天").Chosen() {

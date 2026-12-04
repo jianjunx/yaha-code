@@ -1872,26 +1872,26 @@ func (a *App) view(c *ui.Context) {
 				a.treeFocus.Focus(c)
 			}
 		})
-		c.OnShortcut(ui.Cmd, ui.KeyComma, a.toggleSettings)
+		c.OnShortcut(primaryModifier(), ui.KeyComma, a.toggleSettings)
 	}
 	if a.imagePreview == nil && !a.settingsOpen && a.gitQuick == nil {
-		c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
-		c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
-		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
+		c.OnShortcut(primaryModifier(), ui.KeyN, a.newThread)
+		c.OnShortcut(primaryModifier(), ui.KeyB, func() { a.togglePanel(PanelExplorer) })
+		c.OnShortcut(primaryModifier()|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
 		c.OnShortcut(ui.Ctrl, ui.KeyBackquote, a.toggleTerminal)
 		c.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
-		c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.closeTab(a.tabIndex) })
+		c.OnShortcut(primaryModifier(), ui.KeyW, func() { a.closeTab(a.tabIndex) })
 		// ⌘S writes the file of the tab on screen. The editor has no save
 		// binding, so the key is the window's wherever a file is open, and
 		// does nothing anywhere else.
-		c.OnShortcut(ui.Cmd, ui.KeyS, a.saveActiveFile)
+		c.OnShortcut(primaryModifier(), ui.KeyS, a.saveActiveFile)
 		// VSCode owns these two while the source editor has the keyboard:
 		// ⌘K opens a chord (⌘K ⌘0 folds all), ⌘⇧L selects every match. A
 		// window shortcut would claim the key before the editor saw it.
 		// Everywhere else they stay the app's search and appearance toggle.
 		if !a.codeEditorFocused() {
-			c.OnShortcut(ui.Cmd, ui.KeyK, func() { a.searching = true })
-			c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyL, a.toggleAppearance)
+			c.OnShortcut(primaryModifier(), ui.KeyK, func() { a.searching = true })
+			c.OnShortcut(primaryModifier()|ui.Shift, ui.KeyL, a.toggleAppearance)
 		}
 		// The explorer's file shortcuts are the window's while its panel is
 		// up and nothing else wants the key: a panel opened with ⌘B answers
@@ -1909,8 +1909,8 @@ func (a *App) view(c *ui.Context) {
 			})
 		}
 		// The bar has no arrows any more; the two brackets still walk history.
-		c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
-		c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.forward)
+		c.OnShortcut(primaryModifier(), ui.KeyBracketLeft, a.back)
+		c.OnShortcut(primaryModifier(), ui.KeyBracketRight, a.forward)
 	}
 	if c.Vibrancy() {
 		c.Root().Background(design.Surface)

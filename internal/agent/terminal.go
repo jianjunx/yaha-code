@@ -2,7 +2,9 @@ package agent
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"my-codex/internal/design"
@@ -114,8 +116,18 @@ func (a *App) startTerm(tab *termTab, root string) {
 		tab.Term = nil
 	}
 	tab.themeReady = false
+	var command []string
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{"pwsh.exe", "powershell.exe", os.Getenv("COMSPEC"), "cmd.exe"} {
+			if path, err := exec.LookPath(name); name != "" && err == nil {
+				command = []string{path}
+				break
+			}
+		}
+	}
 	term, err := terminal.New(terminal.Options{
-		Dir: root, ShellIntegration: true,
+		Command: command,
+		Dir:     root, ShellIntegration: true,
 		Font:    terminal.Font{Family: design.Mono, Size: 13},
 		Padding: terminal.Padding{X: 10, Y: 4},
 		Cursor:  terminal.CursorBar,
@@ -127,6 +139,9 @@ func (a *App) startTerm(tab *termTab, root string) {
 	}
 	tab.Term, tab.Dir = term, root
 	tab.Name = filepath.Base(os.Getenv("SHELL"))
+	if len(command) > 0 {
+		tab.Name = filepath.Base(command[0])
+	}
 	if tab.Name == "." || tab.Name == "" {
 		tab.Name = "shell"
 	}

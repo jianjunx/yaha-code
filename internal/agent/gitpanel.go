@@ -444,8 +444,8 @@ func (a *App) gitRow(c *ui.Context, ch workspace.Change, group gitGroup) {
 			a.openFileTab(filepath.Join(a.git.Root, ch.Path), 0)
 		}
 		m.Separator()
-		if m.Item("在 Finder 中显示").Chosen() {
-			a.revealInFinder(filepath.Join(a.git.Root, ch.Path))
+		if m.Item(revealFileLabel()).Chosen() {
+			a.revealFile(filepath.Join(a.git.Root, ch.Path))
 		}
 		if m.Item("复制路径").Chosen() {
 			a.copyToClipboard(ch.Path, "已复制路径")

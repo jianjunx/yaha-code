@@ -83,6 +83,9 @@ func messageChips(text string, refs []codex.UserPart) []composerChip {
 }
 
 func messageLinkKind(dest string) string {
+	if filepath.Separator == '\\' && hasDrivePath(dest) {
+		return "file"
+	}
 	u, err := url.Parse(dest)
 	if err != nil {
 		return ""
@@ -187,13 +190,9 @@ func (a *App) drawMessageRuns(c *ui.Context, cwd string, runs []messageRun) {
 			clickable := ch.kind == "file" || ch.kind == "link" || ch.kind == "skill" && (filepath.IsAbs(ch.target) || strings.HasPrefix(ch.target, "file:"))
 			if clickable {
 				el.Role(ui.RoleLink).Focusable().Cursor(ui.CursorPointer).Tooltip(ch.target).OnClick(func() { a.openConversationLink(services, cwd, ch.target) })
-				if u, err := url.Parse(ch.target); ch.kind == "link" && err == nil && webAddress(u) && a.linkPreviews[ch.target] == nil {
-					el.PopoverMenu(func(m *ui.Menu) {
-						if m.Item("获取网页标题和图标").Chosen() {
-							a.sitePreview(ch.target)
-						}
-					})
-				}
+				el.ContextMenu(func(m *ui.Menu) {
+					a.conversationLinkMenu(m, services, cwd, ch.target)
+				})
 			}
 			textSpan := run.span
 			textSpan.Text = "\u2060" + label

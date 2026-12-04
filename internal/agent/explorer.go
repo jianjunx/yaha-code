@@ -3,7 +3,6 @@ package agent
 import (
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -258,19 +257,22 @@ func (a *App) treeKeys(reg func(mods ui.Modifiers, key ui.Key, fn func())) {
 			a.beginRename(e)
 		}
 	}
-	reg(ui.Cmd, ui.KeyC, keep)
-	reg(ui.Cmd, ui.KeyX, cut)
-	reg(ui.Cmd, ui.KeyV, paste)
-	reg(ui.Cmd, ui.KeyBackspace, del)
-	reg(ui.Cmd|ui.Alt, ui.KeyC, abs)
-	reg(ui.Cmd|ui.Alt|ui.Shift, ui.KeyC, rel)
+	reg(primaryModifier(), ui.KeyC, keep)
+	reg(primaryModifier(), ui.KeyX, cut)
+	reg(primaryModifier(), ui.KeyV, paste)
+	reg(primaryModifier(), ui.KeyBackspace, del)
+	if filepath.Separator == '\\' {
+		reg(0, ui.KeyDelete, del)
+	}
+	reg(primaryModifier()|ui.Alt, ui.KeyC, abs)
+	reg(primaryModifier()|ui.Alt|ui.Shift, ui.KeyC, rel)
 	reg(0, ui.KeyF2, rename)
 	reg(0, ui.KeyEnter, rename)
 	reg(0, ui.KeyUp, func() { a.moveTreeSelection(-1) })
 	reg(0, ui.KeyDown, func() { a.moveTreeSelection(1) })
 	reg(0, ui.KeyLeft, func() { a.treeHorizontal(false) })
 	reg(0, ui.KeyRight, func() { a.treeHorizontal(true) })
-	reg(ui.Cmd, ui.KeyEnter, func() {
+	reg(primaryModifier(), ui.KeyEnter, func() {
 		if e, ok := sel(); ok && a.treeEdit == nil {
 			if e.Dir {
 				a.toggleDir(e.Path)
@@ -635,15 +637,15 @@ func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 				m.Separator()
 			}
 		}
-		if m.Item("在 Finder 中显示").Shortcut(ui.Cmd|ui.Alt, ui.KeyR).Chosen() {
-			a.revealInFinder(e.Path)
+		if m.Item(revealFileLabel()).Shortcut(primaryModifier()|ui.Alt, ui.KeyR).Chosen() {
+			a.revealFile(e.Path)
 		}
 		if e.Dir && m.Item("在终端中打开").Chosen() {
 			a.openInTerminal(e.Path)
 		}
 		m.Separator()
 		if e.Dir {
-			if m.Item("在文件夹中查找…").Shortcut(ui.Cmd|ui.Alt, ui.KeyF).Chosen() {
+			if m.Item("在文件夹中查找…").Shortcut(primaryModifier()|ui.Alt, ui.KeyF).Chosen() {
 				a.findIn(e.Path)
 			}
 		}
@@ -655,23 +657,23 @@ func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 			a.mention(e.Path)
 		}
 		m.Separator()
-		if m.Item("剪切").Shortcut(ui.Cmd, ui.KeyX).Chosen() {
+		if m.Item("剪切").Shortcut(primaryModifier(), ui.KeyX).Chosen() {
 			a.copyFiles(e, true)
 		}
-		if m.Item("复制").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		if m.Item("复制").Shortcut(primaryModifier(), ui.KeyC).Chosen() {
 			a.copyFiles(e, false)
 		}
-		paste := m.Item("粘贴").Shortcut(ui.Cmd, ui.KeyV)
+		paste := m.Item("粘贴").Shortcut(primaryModifier(), ui.KeyV)
 		if a.fileClip == nil {
 			paste.Disabled(true)
 		} else if paste.Chosen() {
 			a.pasteFiles(e)
 		}
 		m.Separator()
-		if m.Item("复制路径").Shortcut(ui.Cmd|ui.Alt, ui.KeyC).Chosen() {
+		if m.Item("复制路径").Shortcut(primaryModifier()|ui.Alt, ui.KeyC).Chosen() {
 			a.copyToClipboard(e.Path, "已复制路径")
 		}
-		if m.Item("复制相对路径").Shortcut(ui.Cmd|ui.Alt|ui.Shift, ui.KeyC).Chosen() {
+		if m.Item("复制相对路径").Shortcut(primaryModifier()|ui.Alt|ui.Shift, ui.KeyC).Chosen() {
 			rel := workspace.Rel(a.workdir(), e.Path)
 			if rel == "." {
 				rel = filepath.Base(e.Path)
@@ -683,7 +685,7 @@ func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 			if m.Item("重命名…").Shortcut(0, ui.KeyF2).Chosen() {
 				a.beginRename(e)
 			}
-			if m.Item("删除").Shortcut(ui.Cmd, ui.KeyBackspace).Danger().Chosen() {
+			if m.Item("删除").Shortcut(primaryModifier(), ui.KeyBackspace).Danger().Chosen() {
 				a.deleteEntry(e)
 			}
 		}
@@ -1151,18 +1153,18 @@ func (a *App) mention(path string) {
 
 // openPath hands a file to the system's default program.
 func (a *App) openPath(path string) {
-	if err := exec.Command("open", path).Start(); err != nil {
+	if err := launchFile(path, false); err != nil {
 		a.setNotice("打不开：" + err.Error())
 	}
 }
 
-// revealInFinder shows a path in Finder.
-func (a *App) revealInFinder(path string) {
+// revealFile shows a path in the system file manager.
+func (a *App) revealFile(path string) {
 	if path == "" {
 		return
 	}
-	if err := exec.Command("open", "-R", path).Start(); err != nil {
-		a.setNotice("打不开 Finder：" + err.Error())
+	if err := launchFile(path, true); err != nil {
+		a.setNotice("无法在文件管理器中查看：" + err.Error())
 	}
 }
 

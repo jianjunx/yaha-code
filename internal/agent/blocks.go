@@ -144,6 +144,9 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 		cwd = a.workdir()
 	}
 	options.LinkIcon = a.messageLinkIcon
+	options.LinkMenu = func(m *ui.Menu, destination string) {
+		a.conversationLinkMenu(m, services, cwd, destination)
+	}
 	options.OnLink = func(destination string) {
 		if slug, ok := strings.CutPrefix(destination, "#"); ok {
 			anchor.slug = slug

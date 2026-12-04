@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"my-codex/internal/codex"
@@ -109,5 +110,39 @@ func TestFileReferenceSurvivesConversationReload(t *testing.T) {
 	}
 	if tab := a.activeTab(); tab == nil || tab.Path != path || !tab.Preview {
 		t.Fatalf("restored link opened %+v", tab)
+	}
+}
+
+func TestConversationLinkContextMenus(t *testing.T) {
+	a := New()
+	s := a.ensureSession(codex.SessionInfo{ID: "menu-chat", CWD: t.TempDir()})
+	const address = "https://example.com/docs?q=1#part"
+	for i, body := range []string{
+		"[文件](notes.md#L4) 和 [网页](" + address + ")",
+		"# [文件](notes.md#L4) 和 [网页](" + address + ")",
+	} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			a.agentRow(c, s, &codex.Item{Text: body, Complete: true})
+		}, 600, 300)
+		fileLabel, webLabel := "文件", "网页"
+		if i == 1 {
+			fileLabel, webLabel = "\uFFFC\u2060文件", "\uFFFC\u2060网页"
+		}
+		if err := tt.RightClick(fileLabel); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(tt.Menu(), revealFileLabel()) {
+			t.Fatalf("file menu = %v", tt.Menu())
+		}
+		tt.CloseMenu()
+		if err := tt.RightClick(webLabel); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("复制链接地址"); err != nil {
+			t.Fatal(err)
+		}
+		if got := tt.Clipboard(); got != address {
+			t.Fatalf("copied %q, want %q", got, address)
+		}
 	}
 }

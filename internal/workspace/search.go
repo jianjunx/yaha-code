@@ -7,6 +7,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +45,7 @@ type Result struct {
 var skipDirs = []string{".git", "node_modules", "dist", "build", "target", "vendor", ".next", ".venv"}
 
 // Search looks for query under root, one line of context per match, using
-// ripgrep when it is installed and grep otherwise.
+// ripgrep when it is installed, with a native fallback on Windows.
 func Search(ctx context.Context, root, query string, opts SearchOptions, limit int) Result {
 	started := time.Now()
 	res := Result{Query: query}
@@ -90,6 +92,8 @@ func Search(ctx context.Context, root, query string, opts SearchOptions, limit i
 		cmd := exec.CommandContext(ctx, rg, args...)
 		cmd.Dir = root
 		out, err = cmd.Output()
+	} else if runtime.GOOS == "windows" {
+		return searchFiles(ctx, root, res, opts, filter, limit, started)
 	} else {
 		args := []string{"-rnI", "--binary-files=without-match"}
 		if !opts.CaseSensitive {
@@ -135,6 +139,80 @@ func Search(ctx context.Context, root, query string, opts SearchOptions, limit i
 		keep = filter.match
 	}
 	res.Hits, res.Files, res.Truncated = parseHits(string(out), limit, keep)
+	res.Took = time.Since(started)
+	return res
+}
+
+func searchFiles(ctx context.Context, root string, res Result, opts SearchOptions, filter fileFilter, limit int, started time.Time) Result {
+	re, err := searchPattern(res.Query, opts)
+	if err != nil {
+		res.Err = err.Error()
+		return res
+	}
+	err = filepath.WalkDir(root, func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			if name == root {
+				return err
+			}
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if name == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, name)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if entry.IsDir() {
+			if slices.Contains(skipDirs, entry.Name()) || filter.excludedDir(rel) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() || !filter.match(rel) {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || info.Size() > 2<<20 {
+			return nil
+		}
+		data, err := os.ReadFile(name)
+		if err != nil || isBinary(data) {
+			return nil
+		}
+		matches := 0
+		if len(data) == 0 {
+			return nil
+		}
+		for n, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+			line = strings.TrimSuffix(line, "\r")
+			if !re.MatchString(line) {
+				continue
+			}
+			if len(res.Hits) >= limit {
+				res.Truncated = true
+				return filepath.SkipAll
+			}
+			res.Hits = append(res.Hits, Hit{Path: rel, Line: n + 1, Text: clip(line)})
+			matches++
+			if matches == 1 {
+				res.Files++
+			}
+			if matches >= 40 {
+				break
+			}
+		}
+		return nil
+	})
+	if ctx.Err() != nil {
+		res.Err = "搜索已取消"
+	} else if err != nil {
+		res.Err = err.Error()
+	}
 	res.Took = time.Since(started)
 	return res
 }
@@ -194,11 +272,30 @@ func clip(s string) string {
 // letter, which is what ripgrep and grep both print.
 func cutPath(s string) (string, string, bool) {
 	i := strings.IndexByte(s, ':')
+	if i == 1 && len(s) > 2 && (s[2] == '/' || s[2] == '\\') {
+		if next := strings.IndexByte(s[2:], ':'); next >= 0 {
+			i = next + 2
+		}
+	}
 	if i <= 0 {
 		return "", "", false
 	}
-	path := strings.TrimPrefix(s[:i], "./")
+	path := strings.TrimPrefix(filepath.ToSlash(s[:i]), "./")
 	return path, s[i+1:], true
+}
+
+func searchPattern(query string, opts SearchOptions) (*regexp.Regexp, error) {
+	pattern := regexp.QuoteMeta(query)
+	if opts.Regex {
+		pattern = query
+	}
+	if opts.WholeWord {
+		pattern = `\b(?:` + pattern + `)\b`
+	}
+	if !opts.CaseSensitive {
+		pattern = "(?i)" + pattern
+	}
+	return regexp.Compile(pattern)
 }
 
 // ReplaceResult says what a replace did.
@@ -217,17 +314,7 @@ func Replace(ctx context.Context, root, query, replacement string, opts SearchOp
 	if strings.TrimSpace(query) == "" {
 		return res
 	}
-	pattern := regexp.QuoteMeta(query)
-	if opts.Regex {
-		pattern = query
-	}
-	if opts.WholeWord {
-		pattern = `\b(?:` + pattern + `)\b`
-	}
-	if !opts.CaseSensitive {
-		pattern = "(?i)" + pattern
-	}
-	re, err := regexp.Compile(pattern)
+	re, err := searchPattern(query, opts)
 	if err != nil {
 		res.Err = err.Error()
 		return res

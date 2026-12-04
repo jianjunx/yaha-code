@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"os/exec"
 	"path/filepath"
 	"runtime"
 
@@ -36,7 +35,7 @@ var settingsCats = []settingsCat{
 // autoSaveModes are the choices of the editor's auto-save, in the order
 // the sheet shows them.
 var autoSaveModes = []struct{ value, label, hint string }{
-	{"off", "关闭", "只按 ⌘S 保存"},
+	{"off", "关闭", shortcutLabel("只按 ⌘S 保存")},
 	{"focus", "失焦时", "编辑器失去键盘时写回"},
 	{"delay", "定时", "停止打字一段时间后写回"},
 }
@@ -362,7 +361,7 @@ func delayIndex(ms int) int {
 func autoSaveHint(v string) string {
 	for _, m := range autoSaveModes {
 		if m.value == v {
-			return m.hint + "。⌘S 随时手动保存。"
+			return m.hint + shortcutLabel("。⌘S 随时手动保存。")
 		}
 	}
 	return ""
@@ -489,5 +488,5 @@ func (a *App) aboutSettings(c *ui.Context) {
 // openBrowser hands a URL to the desktop. A failure is silent: the sheet
 // is not the place to complain about the browser.
 func openBrowser(url string) {
-	_ = exec.Command("open", url).Start()
+	_ = launchFile(url, false)
 }
