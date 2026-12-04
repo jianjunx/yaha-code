@@ -16,6 +16,8 @@ var (
 	Minus             = icon(`<path d="M5 12h14"/>`)
 	ArrowUp           = icon(`<path d="M12 19V5M6 11l6-6 6 6"/>`)
 	ArrowDown         = icon(`<path d="M12 5v14M6 13l6 6 6-6"/>`)
+	Upload            = icon(`<path d="M12 15V3m-4 4 4-4 4 4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>`)
+	Download          = icon(`<path d="M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>`)
 	ArrowLeft         = icon(`<path d="M19 12H5M11 18l-6-6 6-6"/>`)
 	ArrowRight        = icon(`<path d="M5 12h14M13 6l6 6-6 6"/>`)
 	ArrowUpRight      = icon(`<path d="M7 17L17 7M9 7h8v8"/>`)

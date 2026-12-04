@@ -120,7 +120,9 @@ func (a *App) taskProjectPicker(c *ui.Context, anchor ui.Element) {
 			Background(design.Surface).Border(1, design.LineStrong)
 		design.Shadow(panel, 3)
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.TextInput(c, &a.taskProjectQuery).Placeholder("搜索项目").Label("搜索项目").AutoFocus().FillWidth()
+			filledInput(ui.TextInputBase(c, &a.taskProjectQuery)).Placeholder("搜索项目").Label("搜索项目").
+				FontSize(13).Height(32).PaddingX(9).TextColor(design.Text).PlaceholderColor(design.Ink3).
+				AutoFocus().FillWidth()
 			ui.Scroll(c).MaxHeight(230).Children(func() {
 				ui.Column(c).FillWidth().Children(func() {
 					query := strings.ToLower(strings.TrimSpace(a.taskProjectQuery))

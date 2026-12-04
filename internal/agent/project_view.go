@@ -114,11 +114,15 @@ func (a *App) stashProjectRuntime() {
 	if a.projectRuntime == nil {
 		a.projectRuntime = make(map[string]projectRuntime)
 	}
+	edit := a.treeEdit
+	if edit != nil && edit.kind == "rename" {
+		edit = nil
+	}
 	a.projectRuntime[projectKey(a.cwd)] = projectRuntime{
 		tabs: slices.Clone(a.tabs), tabIndex: a.tabIndex, page: a.page, current: a.current, lastThread: a.lastThread,
 		tree: a.tree, treeErr: a.treeErr, findResult: a.findRes, git: a.git, gitWorkdir: a.gitWorkdir,
 		gitLog: a.gitLog, branches: a.branches, remotes: a.remotes, history: a.hist, historyIndex: a.hi,
-		treeEdit: a.treeEdit, gitQuick: a.gitQuick, pickerOpen: a.pickerOpen, pickerIndex: a.pickerIndex, pickerList: a.pickerList,
+		treeEdit: edit, gitQuick: a.gitQuick, pickerOpen: a.pickerOpen, pickerIndex: a.pickerIndex, pickerList: a.pickerList,
 		dollar: a.dollars, hookReview: a.hookReview, hookEditor: a.hookEditor, hookPanelOpen: a.hookPanelOpen, extensions: a.extensionSettings,
 	}
 }

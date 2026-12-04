@@ -107,21 +107,37 @@ func TestBranchPickerClosesWhenBranchRowDisappears(t *testing.T) {
 	}
 }
 
-// TestBranchChevronOpensTheMenu: the chevron beside the name is still the
-// way to the operations that are not switching.
-func TestBranchChevronOpensTheMenu(t *testing.T) {
-	dir := gitRepoWithBranch(t)
-	a, tt := gitPanelApp(t, dir)
-
-	if err := tt.Click("分支操作"); err != nil {
-		t.Fatalf("clicking the chevron: %v", err)
-	}
-	tt.Frame()
-	if menu := tt.Menu(); len(menu) == 0 {
-		t.Fatal("the chevron opened no menu")
-	}
-	if a.gitQuick != nil {
-		t.Fatal("the chevron opened the picker instead of the menu")
+func TestGitBranchRowShowsActionsForDivergence(t *testing.T) {
+	a, tt := gitPanelApp(t, gitRepoWithBranch(t))
+	a.git.Upstream = "origin/main"
+	for _, state := range []struct {
+		name          string
+		ahead, behind int
+	}{
+		{name: "up to date"},
+		{name: "ahead", ahead: 2},
+		{name: "behind", behind: 3},
+		{name: "diverged", ahead: 2, behind: 3},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			a.git.Ahead, a.git.Behind = state.ahead, state.behind
+			tt.Frame()
+			for _, check := range []struct {
+				label string
+				want  bool
+			}{
+				{"2 个未推送的提交", state.ahead > 0},
+				{"3 个可拉取的提交", state.behind > 0},
+				{"推送", state.ahead > 0},
+				{"拉取", state.behind > 0},
+				{"同步", state.ahead > 0 && state.behind > 0},
+				{"分支操作", false},
+			} {
+				if _, got := tt.Find(check.label); got != check.want {
+					t.Errorf("%q visible = %t, want %t", check.label, got, check.want)
+				}
+			}
+		})
 	}
 }
 

@@ -113,11 +113,12 @@ func (a *App) findReplaceToggle(c *ui.Context) {
 	})
 }
 
-// findBox is the look both fields share: a filled, hairline-edged box a
-// little shorter than the panel's header, so the results keep the room.
+func filledInput(e ui.Element) ui.Element {
+	return e.Radius(design.RadiusControl).Background(design.Field)
+}
+
 func findBox(c *ui.Context) ui.Element {
-	return ui.Row(c).Height(26).PaddingX(6).Gap(1).Radius(design.RadiusControl).
-		AlignItems(ui.Center).Background(design.Field).Border(1, design.Line)
+	return filledInput(ui.Row(c).Height(26).PaddingX(6).Gap(1).AlignItems(ui.Center)).Border(1, design.Line)
 }
 
 // findSearchField is the query: the input, the toggles that say how it

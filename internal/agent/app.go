@@ -1916,6 +1916,9 @@ func (a *App) view(c *ui.Context) {
 		a.dividers(c, bar)
 	})
 	a.overlays(c)
+	if edit := a.treeEdit; edit != nil && edit.kind == "rename" && !c.Resolve(edit.field).Valid() {
+		a.treeEdit = nil
+	}
 }
 
 // dividers are the handles that size the sidebar and the tool panel. They

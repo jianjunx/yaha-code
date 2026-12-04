@@ -26,8 +26,8 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 		// The window controls float above the sidebar; leave room for them.
 		ui.Row(c).Height(maxf(bar.Bottom+13, 34)).FillWidth().PaddingX(8).
 			AlignItems(ui.Center).Justify(ui.End).Children(func() {
-				kit.IconButtonSized(c, kit.PanelLeft, 26, 16, design.Ink2, "收起侧栏", a.toggleSidebar).Label("收起侧栏")
-			})
+			kit.IconButtonSized(c, kit.PanelLeft, 26, 16, design.Ink2, "收起侧栏", a.toggleSidebar).Label("收起侧栏")
+		})
 		ui.Row(c).Height(36).PaddingX(14).Margin(0, 0, 6, 0).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "Yaha！").FontSize(17).FontWeight(600).TextColor(design.Ink)
 		})
@@ -36,7 +36,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 		// Sessions header. Searching takes the row over instead of adding a
 		// field under it, so the list below stays where it is.
 		if a.searching {
-			ui.Row(c).Padding(5, 8, 5, 8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(2, 8, 2, 8).AlignItems(ui.Center).Children(func() {
 				a.searchField(c)
 			})
 		} else {
@@ -56,23 +56,15 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	})
 }
 
-// searchField is the sidebar's search, in the header row's place: a field
-// that fills the row, with the × that puts 项目 back riding inside its right
-// end. The field keeps no vertical padding of its own — a box barely taller
-// than its line leaves the input no room to center in, and the text would
-// sit on the floor.
+// searchField replaces the sidebar header and keeps the close button inside the field.
 func (a *App) searchField(c *ui.Context) {
-	ui.Row(c).Grow(1).Height(26).Children(func() {
-		field := ui.TextInput(c, &a.search).Placeholder("搜索任务…").FontSize(12).
-			Grow(1).Height(26).Padding(0, 26, 0, 8).
-			Radius(design.RadiusControl).Background(design.Inset).Border(1, design.Line)
-		field.AutoFocus()
-		// Over the field's right end, in the room its padding keeps free.
-		x := kit.IconButtonSized(c, kit.X, 20, 10, design.Muted, "关闭搜索", func() {
+	filledInput(ui.Row(c).Grow(1).Height(32).PaddingX(9).AlignItems(ui.Center)).Children(func() {
+		ui.TextInputBase(c, &a.search).Placeholder("搜索任务…").FontSize(13).
+			Grow(1).Height(26).TextColor(design.Text).PlaceholderColor(design.Ink3).AutoFocus()
+		kit.IconButtonSized(c, kit.X, 22, 12, design.Muted, "关闭搜索", func() {
 			a.searching = false
 			a.search = ""
 		})
-		x.Absolute().Right(5).Top(3)
 	})
 }
 

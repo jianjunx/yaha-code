@@ -23,6 +23,12 @@ const (
 // it is as wide as the divider was last left.
 const railWidth float32 = 42
 
+const (
+	panelActionIconSize float32 = 16
+	panelFileIconSize   float32 = 18
+	panelChevronSize    float32 = 12
+)
+
 // panelMin is the narrowest the panel goes when the window runs out of room,
 // and chatMin the room the conversation keeps before the panel gives way.
 const (
@@ -227,9 +233,9 @@ func (a *App) panelHeader(c *ui.Context) {
 		// The status panel reads the repository again from here, as an
 		// editor's source control toolbar does.
 		if a.panel == PanelGit {
-			kit.IconButtonSized(c, kit.Refresh, 22, 13, design.Ink3, "刷新", a.refreshGit)
+			kit.IconButtonSized(c, kit.Refresh, 24, 14, design.Ink3, "刷新", a.refreshGit)
 		}
-		menu := kit.IconButtonSized(c, kit.More, 22, 13, design.Ink3, "面板操作", nil)
+		menu := kit.IconButtonSized(c, kit.More, 24, panelActionIconSize, design.Ink3, "面板操作", nil)
 		menu.Label("面板操作")
 		menu.PopoverMenuButton(func(m *ui.Menu) {
 			switch a.panel {

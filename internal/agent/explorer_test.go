@@ -366,10 +366,10 @@ func TestNewFileFieldLinesUpWithTheNames(t *testing.T) {
 	if !ok {
 		t.Fatal("no inline field")
 	}
-	// A row's inset (10), the chevron's column (12), the icon (16) and the
+	// A row's inset (10), the chevron's column (12), the icon (18) and the
 	// gap after it (6). The field carries the same skeleton, so it starts
 	// where the text of the row beside it does.
-	const nameColumn float32 = 10 + 12 + 16 + 6
+	const nameColumn float32 = 10 + 12 + 18 + 6
 	if got := field.X - name.X; got != nameColumn {
 		t.Fatalf("the field starts %.0f DIP into the row, want %.0f", got, nameColumn)
 	}
@@ -396,7 +396,7 @@ func TestNewFolderFieldLinesUpAtItsDepth(t *testing.T) {
 	if !ok {
 		t.Fatal("no alpha.go row")
 	}
-	const deepColumn float32 = 10 + 11 + 12 + 16 + 6
+	const deepColumn float32 = 10 + 11 + 12 + 18 + 6
 	if got := field.X - top.X; got != deepColumn {
 		t.Fatalf("the field starts %.0f DIP into the row, want %.0f", got, deepColumn)
 	}
@@ -451,5 +451,48 @@ func TestExplorerKeyboardWalkExpandCollapseAndRename(t *testing.T) {
 	tt.Frame()
 	if a.selPath != filepath.Join(root, "sub") {
 		t.Fatalf("navigation did not resume: sel=%s edit=%+v texts=%v", a.selPath, a.treeEdit, tt.Texts())
+	}
+}
+
+func TestExplorerRenameCancelsWhenFocusLeaves(t *testing.T) {
+	for _, scenario := range []struct {
+		name string
+		blur func(*testing.T, *App, *ui.Tester)
+	}{
+		{"another input", func(t *testing.T, _ *App, tt *ui.Tester) {
+			pick(t, tt, "描述你要做的事")
+		}},
+		{"window loses focus", func(_ *testing.T, _ *App, tt *ui.Tester) {
+			tt.SetFocused(false)
+		}},
+		{"explorer closes", func(_ *testing.T, a *App, _ *ui.Tester) {
+			a.panel = PanelNone
+		}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			a, tt, root := treeApp(t)
+			path := filepath.Join(root, "alpha.go")
+			a.beginRename(workspace.Entry{Path: path, Name: "alpha.go"})
+			tt.Frame()
+			if !tt.Focused("重命名") {
+				t.Fatal("rename input did not take focus")
+			}
+			tt.Type("draft")
+			if a.treeEdit == nil || a.treeEdit.name == "alpha.go" {
+				t.Fatal("rename input did not retain the draft while focused")
+			}
+			scenario.blur(t, a, tt)
+			tt.Frame()
+			tt.Frame()
+			if a.treeEdit != nil {
+				t.Fatal("renaming continued after focus left")
+			}
+			if _, ok := tt.Find("重命名"); ok {
+				t.Fatal("rename input is still visible")
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("blur changed the file name: %v", err)
+			}
+		})
 	}
 }

@@ -156,36 +156,30 @@ func (a *App) gitBody(c *ui.Context) {
 	})
 }
 
-// gitBranchRow is the current branch, its divergence, and the way to
-// another one: the name itself opens the picker of every branch local and
-// remote, the chevron beside it the menu of operations on them.
+// gitBranchRow shows the current branch, its divergence, and the applicable remote actions.
 func (a *App) gitBranchRow(c *ui.Context) {
+	st := a.git
 	row := ui.Row(c).Height(34).Padding(0, 9, 0, 5).Gap(2).AlignItems(ui.Center)
 	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
 	row.Children(func() {
-		pick := ui.ButtonBase(c).Grow(1).Height(28).Gap(7).
+		pick := ui.ButtonBase(c).Grow(1).Height(28).Gap(7).Justify(ui.Start).
 			Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 		pick.Children(func() {
-			ui.Icon(c, kit.GitBranch).FontSize(13).TextColor(design.AccentInk)
-			ui.Text(c, a.git.Branch).Font(design.Mono).FontSize(11.5).FontWeight(500).
-				TextColor(design.Text).SingleLine().Ellipsis("…").Grow(1)
-			if a.gitBusy || a.gitRemoteBusy {
-				ui.Spinner(c).FontSize(10).TextColor(design.Faint)
+			ui.Icon(c, kit.GitBranch).FontSize(panelActionIconSize).TextColor(design.AccentInk).Shrink(0)
+			ui.Text(c, st.Branch).Font(design.Mono).FontSize(11.5).FontWeight(500).
+				TextColor(design.Text).SingleLine().Ellipsis("…").Shrink(1)
+			if st.Ahead > 0 {
+				gitBranchCount(c, kit.ArrowUp, design.RedInk, st.Ahead, "未推送")
 			}
-			if a.git.Ahead > 0 {
-				kit.StatusTag(c, fmt.Sprintf("↑%d", a.git.Ahead), "blue")
-			}
-			if a.git.Behind > 0 {
-				kit.StatusTag(c, fmt.Sprintf("↓%d", a.git.Behind), "orange")
-			}
-			if a.git.Dirty() {
-				kit.StatusDot(c, design.Orange, false)
+			if st.Behind > 0 {
+				gitBranchCount(c, kit.ArrowDown, design.GreenInk, st.Behind, "可拉取")
 			}
 		})
-		pick.Label("切换分支").Bind(&a.branchAnchor)
-		pick.Tooltip("当前分支 · 点击选择本地或远程分支")
-		// The dropdown hangs off this row, and a second click on the name
-		// puts it away, as a repeated click on a dropdown's button does.
+		tip := "当前分支 · 点击选择本地或远程分支"
+		if st.Upstream != "" {
+			tip += " · 上游 " + st.Upstream
+		}
+		pick.Label("切换分支").Bind(&a.branchAnchor).Tooltip(tip)
 		pick.OnClick(func() {
 			if a.gitQuick != nil && a.gitQuick.verb == "checkout" {
 				a.closeGitQuick()
@@ -194,36 +188,34 @@ func (a *App) gitBranchRow(c *ui.Context) {
 			a.openGitQuick("checkout")
 		})
 
-		more := ui.ButtonBase(c).Size(20, 20).Radius(design.RadiusChip).
-			Cursor(ui.CursorPointer).AlignItems(ui.Center).Justify(ui.Center)
-		hoverSurface(more, ui.Transparent, design.Hover2, design.Hover2)
-		more.Children(func() {
-			ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
-		})
-		more.Label("分支操作")
-		more.Tooltip("分支操作 · 新建、重命名、合并、删除")
-		more.PopoverMenuButton(func(m *ui.Menu) {
-			a.gitBranchMenu(m)
-			m.Separator()
-			a.gitSyncMenu(m)
-			if a.git.Upstream != "" {
-				m.Separator()
-				m.Item("上游 " + a.git.Upstream).Disabled(true)
-			}
-			m.Separator()
-			if m.Item("刷新").Chosen() {
-				a.refreshGit()
-			}
-			if m.Item("在 Finder 中显示").Chosen() {
-				a.revealInFinder(a.git.Root)
-			}
-		}, ui.PopoverMenuButtonOptions{
-			At:   ui.AnchorBottomEnd,
-			Self: ui.AnchorTopEnd,
-			// The panel's text is 11.5: a menu a size and a half larger
-			// than what it drops from reads as another app's.
-			Item: func(item ui.Element) { item.FontSize(12.5) },
-		})
+		if a.gitBusy || a.gitRemoteBusy {
+			ui.Spinner(c).FontSize(10).TextColor(design.Faint).Shrink(0)
+		}
+		busy := a.gitBusy || a.gitRemoteBusy || a.gitCheckoutBusy
+		if st.Ahead > 0 {
+			c.Key("git-push")
+			kit.IconButtonSized(c, kit.Upload, 24, panelActionIconSize, design.Ink2, "推送", func() {
+				a.gitRemote("推送", workspace.Push)
+			}).Label("推送").Disabled(busy).Shrink(0)
+		}
+		if st.Behind > 0 {
+			c.Key("git-pull")
+			kit.IconButtonSized(c, kit.Download, 24, panelActionIconSize, design.Ink2, "拉取", a.gitPull).
+				Label("拉取").Disabled(busy).Shrink(0)
+		}
+		if st.Ahead > 0 && st.Behind > 0 {
+			c.Key("git-sync")
+			kit.IconButtonSized(c, kit.Refresh, 24, 14, design.Ink2, "同步", func() {
+				a.gitRemote("同步", workspace.Sync)
+			}).Label("同步").Disabled(busy).Shrink(0)
+		}
+	})
+}
+
+func gitBranchCount(c *ui.Context, icon *ui.SVG, color ui.Color, count int, label string) {
+	ui.Row(c).Gap(1).AlignItems(ui.Center).Shrink(0).Label(fmt.Sprintf("%d 个%s的提交", count, label)).Children(func() {
+		ui.Icon(c, icon).FontSize(12).TextColor(color)
+		ui.Text(c, fmt.Sprint(count)).Font(design.Mono).FontSize(11).TextColor(color).SingleLine()
 	})
 }
 
@@ -311,7 +303,7 @@ func (a *App) gitSection(c *ui.Context, title string, items []workspace.Change, 
 		Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 	hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
 	head.Children(func() {
-		chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
+		chev := ui.Icon(c, kit.ChevronRight).FontSize(panelChevronSize).TextColor(design.Faint)
 		if !folded {
 			chev.Rotate(90)
 		}
@@ -364,7 +356,7 @@ func (a *App) gitSectionActions(c *ui.Context, items []workspace.Change, group g
 // gitBulk is one bulk action on a section's header: quiet until the header
 // is under the pointer, so the list stays calm.
 func (a *App) gitBulk(c *ui.Context, ic *ui.SVG, tip string, onClick func()) {
-	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).
+	b := ui.ButtonBase(c).Size(22, 22).Radius(design.RadiusChip).
 		Cursor(ui.CursorPointer).KeepFocus()
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
@@ -372,7 +364,7 @@ func (a *App) gitBulk(c *ui.Context, ic *ui.SVG, tip string, onClick func()) {
 		if b.Hovered() {
 			color = design.Ink
 		}
-		ui.Icon(c, ic).FontSize(10.5).TextColor(color)
+		ui.Icon(c, ic).FontSize(panelActionIconSize).TextColor(color)
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
@@ -394,7 +386,7 @@ func (a *App) gitRow(c *ui.Context, ch workspace.Change, group gitGroup) {
 	// pushing the folder and the letter out of it.
 	nameW := a.panelWidth(c) * .58
 	row.Children(func() {
-		ui.Image(c, kit.FileGlyph(name)).Size(14, 14).Shrink(0)
+		ui.Image(c, kit.FileGlyph(name)).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
 		ui.Text(c, name).Font(design.Mono).FontSize(11).TextColor(design.Text).
 			SingleLine().Ellipsis("…").MaxWidth(nameW)
 		if dir != "" {
@@ -409,12 +401,12 @@ func (a *App) gitRow(c *ui.Context, ch workspace.Change, group gitGroup) {
 			if staged {
 				tip, ic = "取消暂存", kit.Minus
 			}
-			kit.IconButtonSized(c, ic, 18, 10, design.Ink3, tip, func() {
+			kit.IconButtonSized(c, ic, 22, panelActionIconSize, design.Ink3, tip, func() {
 				a.guardClick()
 				a.stage(ch, !staged)
 			})
 			if !staged {
-				kit.IconButtonSized(c, kit.Undo, 18, 10, design.Ink3, "丢弃改动", func() {
+				kit.IconButtonSized(c, kit.Undo, 22, panelActionIconSize, design.Ink3, "丢弃改动", func() {
 					a.guardClick()
 					a.discard(ch)
 				}).Label("丢弃改动")
@@ -469,7 +461,7 @@ func (a *App) gitHistory(c *ui.Context) {
 			Cursor(ui.CursorPointer).Radius(design.RadiusChip)
 		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
 		head.Children(func() {
-			chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
+			chev := ui.Icon(c, kit.ChevronRight).FontSize(panelChevronSize).TextColor(design.Faint)
 			if a.gitHistoryOpen {
 				chev.Rotate(90)
 			}
@@ -664,7 +656,7 @@ func (a *App) commitButton(c *ui.Context) {
 		if !can {
 			fg = design.Faint
 		}
-		ui.Icon(c, kit.Check).FontSize(11).TextColor(fg)
+		ui.Icon(c, kit.Check).FontSize(panelActionIconSize).TextColor(fg)
 		label := "提交"
 		if n := len(a.git.Staged); n > 0 {
 			label = fmt.Sprintf("提交（%d）", n)

@@ -17,10 +17,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
-// The tree's metrics: a row of text with room for a 16-point mark, and one
-// indent step per folder level.
 const (
-	treeRowH   float32 = 27
+	treeRowH   float32 = 23
 	treeIndent float32 = 11
 )
 
@@ -31,6 +29,7 @@ type treeEdit struct {
 	parent string // the folder a new entry goes in
 	target string // the path being renamed
 	name   string
+	field  ui.Handle
 }
 
 // label names the inline field for assistive technology.
@@ -391,7 +390,7 @@ func (a *App) explorerHead(c *ui.Context, root string) {
 		chev := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
 		hoverSurface(chev, ui.Transparent, design.Hover, design.Hover2)
 		chev.Children(func() {
-			ic := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Ink3)
+			ic := ui.Icon(c, kit.ChevronRight).FontSize(panelChevronSize).TextColor(design.Ink3)
 			if a.treeOpen {
 				ic.Rotate(90)
 			}
@@ -403,16 +402,16 @@ func (a *App) explorerHead(c *ui.Context, root string) {
 
 		ui.Text(c, filepath.Base(root)).FontSize(12.4).FontWeight(600).TextColor(design.Ink).
 			PaddingX(3).SingleLine().Ellipsis("…").Grow(1)
-		kit.IconButtonSized(c, kit.FilePlus, 22, 12.5, design.Ink2, "新建文件", func() {
+		kit.IconButtonSized(c, kit.FilePlus, 24, panelActionIconSize, design.Ink2, "新建文件", func() {
 			a.beginCreate(root, "file")
 		})
-		kit.IconButtonSized(c, kit.FolderPlus, 22, 12.5, design.Ink2, "新建文件夹", func() {
+		kit.IconButtonSized(c, kit.FolderPlus, 24, panelActionIconSize, design.Ink2, "新建文件夹", func() {
 			a.beginCreate(root, "dir")
 		})
-		kit.IconButtonSized(c, kit.Refresh, 22, 12.5, design.Ink2, "刷新", func() {
+		kit.IconButtonSized(c, kit.Refresh, 24, 14, design.Ink2, "刷新", func() {
 			a.refreshTree(root)
 		})
-		kit.IconButtonSized(c, kit.CollapseAll, 22, 12.5, design.Ink2, "折叠全部", a.collapseAll)
+		kit.IconButtonSized(c, kit.CollapseAll, 24, panelActionIconSize, design.Ink2, "折叠全部", a.collapseAll)
 	})
 	row.Tooltip(root)
 	a.rowMenu(row, workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}, true)
@@ -449,7 +448,7 @@ func (a *App) chevron(c *ui.Context, open, show bool) {
 		if !show {
 			return
 		}
-		ic := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Ink3)
+		ic := ui.Icon(c, kit.ChevronRight).FontSize(panelChevronSize).TextColor(design.Ink3)
 		if open {
 			ic.Rotate(90)
 		}
@@ -473,7 +472,7 @@ func (a *App) treeRows(c *ui.Context, dir string, depth int) {
 		return
 	}
 	if a.treeEdit != nil && a.treeEdit.parent == dir && a.treeEdit.kind != "rename" {
-		a.editRow(c, depth)
+		a.editRow(c, depth, nil)
 	}
 	shown := 0
 	for _, e := range entries {
@@ -498,7 +497,7 @@ func (a *App) treeRows(c *ui.Context, dir string, depth int) {
 
 func (a *App) dirRow(c *ui.Context, e workspace.Entry, depth int) {
 	if a.treeEdit != nil && a.treeEdit.kind == "rename" && a.treeEdit.target == e.Path {
-		a.editRow(c, depth)
+		a.editRow(c, depth, kit.FolderGlyph(e.Name, a.expanded[e.Path]))
 		return
 	}
 	open := a.expanded[e.Path]
@@ -506,7 +505,7 @@ func (a *App) dirRow(c *ui.Context, e workspace.Entry, depth int) {
 	row.Children(func() {
 		a.guides(c, depth)
 		a.chevron(c, open, true)
-		ui.Image(c, kit.FolderGlyph(e.Name, open)).Size(16, 16).Shrink(0)
+		ui.Image(c, kit.FolderGlyph(e.Name, open)).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
 		ui.Box(c).Width(6)
 		nameColor := design.Text
 		if e.Hidden {
@@ -535,7 +534,7 @@ func (a *App) dirRow(c *ui.Context, e workspace.Entry, depth int) {
 
 func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 	if a.treeEdit != nil && a.treeEdit.kind == "rename" && a.treeEdit.target == e.Path {
-		a.editRow(c, depth)
+		a.editRow(c, depth, kit.FileGlyph(e.Name))
 		return
 	}
 	mark, changed := a.gitMarks[e.Path]
@@ -543,7 +542,7 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 	row.Children(func() {
 		a.guides(c, depth)
 		a.chevron(c, false, false)
-		ui.Image(c, kit.FileGlyph(e.Name)).Size(16, 16).Shrink(0)
+		ui.Image(c, kit.FileGlyph(e.Name)).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
 		ui.Box(c).Width(6)
 		nameColor := design.Text
 		if changed {
@@ -723,47 +722,58 @@ func (a *App) beginRename(e workspace.Entry) {
 	a.treeEdit = &treeEdit{kind: "rename", parent: filepath.Dir(e.Path), target: e.Path, name: e.Name}
 }
 
-// editRow is the inline name field. It carries the same skeleton a row
-// does — the guides, the chevron's column, the icon's place — so the
-// field's left edge lands exactly where the sibling names start, whatever
-// the tree's spacing turns into later. Padding it by a formula instead put
-// the field 26 DIP to the right of the names.
-func (a *App) editRow(c *ui.Context, depth int) {
+// editRow keeps the icon and indentation in place while the name is edited.
+func (a *App) editRow(c *ui.Context, depth int, glyph *ui.SVG) {
 	edit := a.treeEdit
 	if edit == nil {
 		return
 	}
-	ui.Row(c).Key("tree-edit:"+edit.kind).Height(treeRowH).FillWidth().
-		Padding(0, 6, 0, 10).Gap(0).AlignItems(ui.Center).Justify(ui.Start).
-		Children(func() {
-			a.guides(c, depth)
-			a.chevron(c, false, false)
-			ui.Box(c).Size(16, 16).Shrink(0)
-			ui.Box(c).Width(6)
-			field := ui.TextInput(c, &a.treeEdit.name).FontSize(12).Height(22).
-				Grow(1).Padding(0, 6, 0, 6).
-				Radius(design.RadiusChip).Background(design.Surface).
-				Border(1, design.Accent).TextColor(design.Text)
-			// Named for assistive technology, and for the tests that read the
-			// frame's labels to check the field lands where a name does.
-			field.Label(edit.label())
-			field.AutoFocus()
-			field.OnTextKey(func(k ui.TextKey) bool {
-				switch k.Key {
-				case ui.KeyEnter:
-					a.commitEdit(k.Text())
-					if a.treeEdit == nil {
-						a.treeFocus.Focus(c)
-					}
-					return true
-				case ui.KeyEscape:
-					a.treeEdit = nil
+	row := ui.Row(c).Key("tree-edit:"+edit.kind+":"+edit.target).Height(treeRowH).
+		FillWidth().Padding(0, 6, 0, 10).AlignItems(ui.Center).Justify(ui.Start)
+	if edit.kind == "rename" {
+		filledInput(row)
+	}
+	row.Children(func() {
+		a.guides(c, depth)
+		a.chevron(c, false, false)
+		if glyph != nil {
+			ui.Image(c, glyph).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
+		} else {
+			ui.Box(c).Width(panelFileIconSize).Shrink(0)
+		}
+		ui.Box(c).Width(6)
+		var field ui.Element
+		if edit.kind == "rename" {
+			field = ui.TextInputBase(c, &edit.name).Bind(&edit.field)
+		} else {
+			field = ui.TextInput(c, &edit.name).Radius(design.RadiusChip).
+				Background(design.Surface).Border(1, design.Accent).PaddingX(6)
+		}
+		field.FontSize(12.3).Height(22).Grow(1).TextColor(design.Text)
+		// Named for assistive technology, and for the tests that read the
+		// frame's labels to check the field lands where a name does.
+		field.Label(edit.label())
+		field.AutoFocus()
+		if edit.kind == "rename" && field.FocusLeft() {
+			a.treeEdit = nil
+			return
+		}
+		field.OnTextKey(func(k ui.TextKey) bool {
+			switch k.Key {
+			case ui.KeyEnter:
+				a.commitEdit(k.Text())
+				if a.treeEdit == nil {
 					a.treeFocus.Focus(c)
-					return true
 				}
-				return false
-			})
+				return true
+			case ui.KeyEscape:
+				a.treeEdit = nil
+				a.treeFocus.Focus(c)
+				return true
+			}
+			return false
 		})
+	})
 }
 
 // treeDrag is what a row drags: the path it moves.

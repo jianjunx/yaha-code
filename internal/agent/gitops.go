@@ -81,9 +81,7 @@ func (a *App) gitSyncMenu(m *ui.Menu) {
 
 	pull := m.Item("拉取").Disabled(busy || st.Upstream == "")
 	if pull.Chosen() {
-		a.gitRemote("拉取", func(ctx context.Context, st workspace.Status) (string, error) {
-			return workspace.Pull(ctx, st.Root)
-		})
+		a.gitPull()
 	}
 
 	push := m.Item("推送").Disabled(busy || st.Branch == "")
@@ -106,6 +104,12 @@ func (a *App) gitSyncMenu(m *ui.Menu) {
 			return workspace.Fetch(ctx, st.Root)
 		})
 	}
+}
+
+func (a *App) gitPull() {
+	a.gitRemote("拉取", func(ctx context.Context, st workspace.Status) (string, error) {
+		return workspace.Pull(ctx, st.Root)
+	})
 }
 
 // upstreamTrailing is the divergence an editor writes beside pull and
