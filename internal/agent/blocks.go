@@ -72,7 +72,7 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 			files = append(files, attachment)
 		}
 	}
-	ui.Column(c).FillWidth().AlignItems(ui.End).Gap(6).Margin(8, 0, 4, 0).Children(func() {
+	ui.Column(c).FillWidth().AlignItems(ui.End).Gap(6).Margin(8, 0, 12, 0).Children(func() {
 		if len(images) > 0 {
 			ui.Row(c).Key("message-images").FillWidth().Gap(6).Wrap().Justify(ui.End).Children(func() {
 				for index, image := range images {

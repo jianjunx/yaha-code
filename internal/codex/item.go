@@ -49,6 +49,36 @@ type Change struct {
 	Diff string `json:"diff"`
 }
 
+// The app server sends a tagged kind object. Older histories used a string.
+func (c *Change) UnmarshalJSON(data []byte) error {
+	var v struct {
+		Path, Diff string
+		Kind       json.RawMessage
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*c = Change{Path: v.Path, Diff: v.Diff}
+	if len(v.Kind) == 0 {
+		return nil
+	}
+	if v.Kind[0] != '{' {
+		return json.Unmarshal(v.Kind, &c.Kind)
+	}
+	var kind struct {
+		Type     string
+		MovePath string `json:"move_path"`
+	}
+	if err := json.Unmarshal(v.Kind, &kind); err != nil {
+		return err
+	}
+	c.Kind = kind.Type
+	if kind.MovePath != "" {
+		c.Path = kind.MovePath
+	}
+	return nil
+}
+
 // Additions and Deletions count the diff lines.
 func (c Change) Additions() int {
 	n := 0

@@ -48,6 +48,8 @@ func (a *App) chat(c *ui.Context) {
 					kit.ThinkingState(c, group.loading, s.started)
 				case group.loading != "":
 					kit.LoadingState(c, group.loading, s.started)
+				case len(group.files) > 0:
+					turnChangeSummary(c, s, group)
 				case group.fold:
 					a.activityGroup(c, s, group)
 				default:
@@ -174,8 +176,10 @@ func waitingLabel(s *Session) string {
 }
 
 type finishedTurn struct {
-	status   string
-	duration time.Duration
+	files       []turnFileChange
+	hasTurnDiff bool
+	status      string
+	duration    time.Duration
 }
 
 func (s *Session) finishTurn(id, status string, duration time.Duration) {
@@ -185,13 +189,27 @@ func (s *Session) finishTurn(id, status string, duration time.Duration) {
 	if s.finishedTurns == nil {
 		s.finishedTurns = make(map[string]finishedTurn)
 	}
-	if duration == 0 {
-		duration = s.finishedTurns[id].duration
+	turn := s.finishedTurns[id]
+	turn.status = status
+	if duration != 0 {
+		turn.duration = duration
 	}
-	s.finishedTurns[id] = finishedTurn{status: status, duration: duration}
+	if !turn.hasTurnDiff {
+		end := len(s.Items)
+		for end > 0 && s.Items[end-1].TurnID != id {
+			end--
+		}
+		start := end
+		for start > 0 && s.Items[start-1].TurnID == id {
+			start--
+		}
+		turn.files = itemFileChanges(s.Items[start:end], s.Info.CWD)
+	}
+	s.finishedTurns[id] = turn
 }
 
 type chatGroup struct {
+	files    []turnFileChange
 	key      string
 	items    []*codex.Item
 	fold     bool
@@ -224,7 +242,7 @@ func chatGroups(s *Session) []chatGroup {
 	for i := 0; i < len(visible); {
 		first := visible[i]
 		end := i + 1
-		if turn, done := s.finishedTurns[first.TurnID]; done {
+		if turn := s.finishedTurns[first.TurnID]; turn.status != "" {
 			for end < len(visible) && visible[end].TurnID == first.TurnID {
 				end++
 			}
@@ -263,7 +281,7 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 	for _, it := range items {
 		if it.Kind == codex.KindUserMessage {
 			rows = append(rows, chatGroup{key: it.ID, items: []*codex.Item{it}})
-		} else if !slices.Contains(result, it) {
+		} else if !appliedFileChange(it) && !slices.Contains(result, it) {
 			process = append(process, it)
 		}
 	}
@@ -274,6 +292,9 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 	}
 	for _, it := range result {
 		rows = append(rows, chatGroup{key: it.ID, items: []*codex.Item{it}})
+	}
+	if len(turn.files) > 0 {
+		rows = append(rows, chatGroup{key: "changes:" + items[0].TurnID, files: turn.files})
 	}
 	return rows
 }

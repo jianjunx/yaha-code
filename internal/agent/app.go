@@ -1365,6 +1365,11 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			s.TurnID = p.Turn.ID
 		}
 		s.started = time.Now()
+	case "turn/diff/updated":
+		var p struct{ Diff *string }
+		if s != nil && turnID != "" && json.Unmarshal(params, &p) == nil && p.Diff != nil {
+			s.setTurnDiff(turnID, *p.Diff)
+		}
 	case "turn/completed":
 		if s == nil {
 			return
@@ -1395,6 +1400,12 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			} else {
 				if current.Phase == "" {
 					current.Phase = item.Phase
+				}
+				if item.Kind == codex.KindFileChange && len(item.Changes) > 0 {
+					current.Changes = item.Changes
+					if item.Status != "" {
+						current.Status = item.Status
+					}
 				}
 				if len(item.AsyncQuestions) != 0 {
 					current.AsyncQuestions = item.AsyncQuestions

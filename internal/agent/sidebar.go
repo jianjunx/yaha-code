@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const defaultSidebarWidth float32 = 264
+const defaultSidebarWidth float32 = 284
 
 func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	col := ui.Column(c).Width(a.sideW).MinWidth(a.sideW).MaxWidth(a.sideW).Shrink(0).
