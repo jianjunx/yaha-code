@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -102,18 +103,7 @@ func migrateState() {
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(newPath), 0o755); err != nil {
-		return
-	}
-	// The file is written to a temporary name and renamed into place, so
-	// a crash halfway leaves nothing half-written.
-	tmp := newPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return
-	}
-	if err := os.Rename(tmp, newPath); err != nil {
-		_ = os.Remove(tmp)
-	}
+	writeStateFile(newPath, data)
 }
 
 func loadState() state {
@@ -132,7 +122,16 @@ func loadState() state {
 		return st
 	}
 	migrateState()
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		return st
+	}
+	defer file.Close()
+	// Tighten older state files as soon as their drafts are loaded.
+	if info, err := file.Stat(); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
+		_ = file.Chmod(0o600)
+	}
+	data, err := io.ReadAll(file)
 	if err != nil {
 		return st
 	}
@@ -274,13 +273,25 @@ func writeState(st *state, path string) {
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	// A rename is atomic: a reader never sees half a file.
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	writeStateFile(path, data)
+}
+
+func writeStateFile(path string, data []byte) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	_ = os.Rename(tmp, path)
+	// CreateTemp opens a fresh 0600 file, even when an older state file was shared.
+	file, err := os.CreateTemp(dir, ".state-*.tmp")
+	if err != nil {
+		return
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+	if writeErr == nil && closeErr == nil {
+		_ = os.Rename(file.Name(), path)
+	}
 }
 
 // keysWhere lists a set's members.

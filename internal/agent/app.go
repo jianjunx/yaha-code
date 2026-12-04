@@ -360,6 +360,7 @@ func New() *App {
 		sideW:          defaultSidebarWidth,
 		panelW:         306,
 	}
+	app.projectDefaults = *app.currentProjectOptions()
 	st := loadState()
 	if st.Workspace != "" {
 		// A folder that went away since the last launch falls back to the
@@ -423,25 +424,28 @@ func New() *App {
 		app.cwdChosen = true
 		app.lastThread = ""
 	}
-	if st.Model != "" {
-		app.model = st.Model
-	}
-	if st.Effort != "" {
-		app.effort = st.Effort
-	}
-	if st.Approval != "" {
-		app.approvalPolicy = st.Approval
-	}
-	app.approvalReviewer = st.ApprovalReviewer
-	if st.Sandbox != "" {
-		app.sandbox = st.Sandbox
-	}
-	if view := app.projectTabs[projectKey(app.cwd)].View; view != nil {
+	saved := app.projectTabs[projectKey(app.cwd)]
+	if view := saved.View; view != nil {
 		app.applyProjectView(view)
 	}
-	app.projectDefaults = *app.currentProjectOptions()
-	if saved, ok := app.projectTabs[projectKey(app.cwd)]; ok && saved.Options != nil {
+	switch {
+	case saved.Options != nil:
 		app.restoreProjectOptions(app.cwd)
+	case st.Workspace != "" && projectKey(st.Workspace) == projectKey(app.cwd):
+		// Older state files only recorded options for the last active project.
+		if st.Model != "" {
+			app.model = st.Model
+		}
+		if st.Effort != "" {
+			app.effort = st.Effort
+		}
+		if st.Approval != "" {
+			app.approvalPolicy = st.Approval
+		}
+		app.approvalReviewer = st.ApprovalReviewer
+		if st.Sandbox != "" {
+			app.sandbox = st.Sandbox
+		}
 	}
 	if id := os.Getenv("MYCODEX_OPEN"); id != "" {
 		app.lastThread = id

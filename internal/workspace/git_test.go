@@ -418,3 +418,34 @@ func TestDiscardUntrackedMovesFilesToTrash(t *testing.T) {
 		t.Fatal("outside file was removed")
 	}
 }
+
+func TestDiscardAbortsBeforeChangingFilesWhenTrackingChanges(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := gitRepo(t)
+	ctx := context.Background()
+	paths := writeFiles(t, dir, 2)
+	commitAll(t, dir, "base")
+	for _, path := range paths {
+		if err := os.WriteFile(filepath.Join(dir, path), []byte("keep my changes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitRun(t, dir, "rm", "--cached", "--", paths[1])
+	confirmed := ReadStatus(ctx, dir)
+	if len(confirmed.Untracked) != 1 || confirmed.Untracked[0].Path != paths[1] {
+		t.Fatalf("test did not capture an untracked file: %+v", confirmed.Untracked)
+	}
+	gitRun(t, dir, "add", "--", paths[1])
+	if err := DiscardMany(ctx, confirmed, paths); err == nil || !strings.Contains(err.Error(), "跟踪状态已变化") {
+		t.Fatalf("expected discard to request confirmation again, got %v", err)
+	}
+	for _, path := range paths {
+		data, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil || string(data) != "keep my changes" {
+			t.Fatalf("discard changed %s before confirmation: %q, %v", path, data, err)
+		}
+	}
+	if st := ReadStatus(ctx, dir); len(st.Staged) != 1 || st.Staged[0].Path != paths[1] {
+		t.Fatal("discard modified the index before confirmation")
+	}
+}

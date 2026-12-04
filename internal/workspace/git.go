@@ -647,10 +647,14 @@ func DiscardMany(ctx context.Context, st Status, paths []string) error {
 			return fmt.Errorf("无法丢弃项目外的路径：%s", path)
 		}
 	}
+	expectedUntracked := make(map[string]bool, len(st.Untracked))
+	for _, change := range st.Untracked {
+		expectedUntracked[change.Path] = true
+	}
 	var tracked, untracked []string
-	// Recheck after confirmation so newly staged files are restored through Git.
+	// Validate the entire selection before applying either kind of discard.
 	for _, batch := range batches(paths) {
-		output, err := gitOutput(ctx, st.Root, append([]string{"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"}, batch...)...)
+		output, err := gitOutput(ctx, st.Root, append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, batch...)...)
 		if err != nil {
 			return err
 		}
@@ -661,6 +665,9 @@ func DiscardMany(ctx context.Context, st Status, paths []string) error {
 			}
 		}
 		for _, path := range batch {
+			if current[path] != expectedUntracked[path] {
+				return fmt.Errorf("文件跟踪状态已变化，请重新确认后再丢弃：%s", path)
+			}
 			if current[path] {
 				untracked = append(untracked, path)
 			} else {

@@ -10,6 +10,57 @@ import (
 	"my-codex/internal/workspace"
 )
 
+func TestNewProjectUsesSafePermissionsAfterRestart(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Setenv("MYCODEX_CWD", "")
+	rootA, rootB := t.TempDir(), t.TempDir()
+	t.Cleanup(flushState)
+	a := New()
+	a.cwd = rootA
+	a.sandbox, a.approvalPolicy = "danger-full-access", "never"
+	a.saveState()
+	flushState()
+
+	restarted := New()
+	if restarted.sandbox != "danger-full-access" || restarted.approvalPolicy != "never" {
+		t.Fatal("the original project's choices were not restored")
+	}
+	restarted.changeProject(rootB, nil)
+	opts := restarted.turnOptions(nil)
+	if opts.Sandbox != "workspace-write" || opts.Approval != "on-request" {
+		t.Fatalf("new project inherited permissions: sandbox=%q approval=%q", opts.Sandbox, opts.Approval)
+	}
+}
+
+func TestStateKeepsDraftsPrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	t.Setenv("YAHA_CODE_STATE", path)
+	legacy := []byte(`{"workspace":"/example","projects":{"/example":{"view":{"Draft":"unsent draft"}}}}`)
+	if err := os.WriteFile(path, legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkMode := func() {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Fatalf("state file permissions = %o, want 600", mode)
+		}
+	}
+	st := loadState()
+	checkMode()
+	writeState(&st, path)
+	checkMode()
+	if view := loadState().Projects["/example"].View; view == nil || view.Draft != "unsent draft" {
+		t.Fatalf("state replacement lost the draft: %+v", view)
+	}
+}
+
 func TestProjectsRestoreDraftAndPanelState(t *testing.T) {
 	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
 	rootA, rootB := t.TempDir(), t.TempDir()
