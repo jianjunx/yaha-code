@@ -131,11 +131,6 @@ func (a *App) messageText(c *ui.Context, cwd, text string, refs []codex.UserPart
 		ui.Text(c, text).FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable()
 		return
 	}
-	for _, ch := range chips {
-		if ch.kind == "link" && (strings.HasPrefix(ch.target, "https://") || strings.HasPrefix(ch.target, "http://")) {
-			a.sitePreview(ch.target)
-		}
-	}
 	a.drawMessageChips(c, cwd, text, chips)
 }
 
@@ -192,6 +187,13 @@ func (a *App) drawMessageRuns(c *ui.Context, cwd string, runs []messageRun) {
 			clickable := ch.kind == "file" || ch.kind == "link" || ch.kind == "skill" && (filepath.IsAbs(ch.target) || strings.HasPrefix(ch.target, "file:"))
 			if clickable {
 				el.Role(ui.RoleLink).Focusable().Cursor(ui.CursorPointer).Tooltip(ch.target).OnClick(func() { a.openConversationLink(services, cwd, ch.target) })
+				if u, err := url.Parse(ch.target); ch.kind == "link" && err == nil && webAddress(u) && a.linkPreviews[ch.target] == nil {
+					el.PopoverMenu(func(m *ui.Menu) {
+						if m.Item("获取网页标题和图标").Chosen() {
+							a.sitePreview(ch.target)
+						}
+					})
+				}
 			}
 			textSpan := run.span
 			textSpan.Text = "\u2060" + label

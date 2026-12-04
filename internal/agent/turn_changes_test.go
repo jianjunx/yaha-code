@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,13 +21,13 @@ func TestTurnChangesFollowReplyAndHover(t *testing.T) {
 		{ID: "edit", TurnID: "one", Kind: codex.KindFileChange, Status: "completed", Changes: []codex.Change{
 			{Path: "flavors.css", Kind: "add", Diff: "body {}\n"},
 			{Path: "src/ChurnSchedule.tsx", Kind: "update", Diff: "@@\n const slots = coldSlots(week);\n-const windows = slots;\n+const windows = slots.filter(\n+  s => s.temp <= -12,\n+);\n"},
-			{Path: "menu.ts", Kind: "delete", Diff: "old\n"}, {Path: "four.go", Kind: "add", Diff: "four\n"}, {Path: "five.go", Kind: "add", Diff: "five\n"}, {Path: "/project/flavors.css", Kind: "update", Diff: "@@\n+main {}\n"},
+			{Path: "menu.ts", Kind: "delete", Diff: "old\n"}, {Path: "four.go", Kind: "add", Diff: "four\n"}, {Path: "five.go", Kind: "add", Diff: "five\n"},
 		}},
 		{ID: "answer", TurnID: "one", Kind: codex.KindAgentMessage, Phase: "final_answer", Text: "文件已更新。"},
 	}
 	s.finishTurn("one", "completed", time.Second)
 	rows := chatGroups(s)
-	if len(rows) != 3 || rows[1].key != "answer" || len(rows[2].files) != 5 || rows[2].files[0].added != 2 {
+	if len(rows) != 3 || rows[1].key != "answer" || len(rows[2].files) != 5 || rows[2].files[0].added != 1 {
 		t.Fatalf("turn rows: %+v", rows)
 	}
 	tt := ui.NewTester(a.chat, 620, 520)
@@ -112,5 +114,34 @@ func TestHistoryChangeKindsAndFailedEdits(t *testing.T) {
 	if len(rows) != 3 || !rows[0].fold || len(rows[0].items) != 1 || rows[0].items[0].ID != "failed" ||
 		len(rows[2].files) != 1 || rows[2].files[0].added != 2 || rows[2].files[0].path != "src/a.go" {
 		t.Fatalf("restored rows: %+v", rows)
+	}
+}
+
+func TestRestoredTurnDiffsKeepSeparateFileOperations(t *testing.T) {
+	a := New()
+	a.collapsed = true
+	s := a.ensureSession(codex.SessionInfo{ID: "chat", CWD: t.TempDir()})
+	a.current = s
+	s.Items = []*codex.Item{
+		{ID: "change", TurnID: "turn", Kind: codex.KindFileChange, Status: "completed", Changes: []codex.Change{
+			{Path: "a.go", Kind: "update", Diff: "@@ -1 +1 @@\n-A\n+B\n"},
+			{Path: "a.go", Kind: "update", Diff: "@@ -1 +1 @@\n-B\n+C\n"},
+		}},
+		{ID: "reply", TurnID: "turn", Kind: codex.KindAgentMessage, Complete: true, Text: "完成"},
+	}
+	s.finishTurn("turn", "completed", time.Second)
+	tt := ui.NewTester(a.chat, 700, 500)
+	for i, want := range [][]string{{"-A", "+B"}, {"-B", "+C"}} {
+		if err := tt.Click(fmt.Sprintf("a.go · 第 %d 次", i+1)); err != nil {
+			t.Fatal(err)
+		}
+		tab := a.activeTab()
+		if tab == nil || len(tab.Files) != 1 || len(tab.Files[0].Hunks) != 1 ||
+			!slices.Equal(tab.Files[0].Hunks[0].Lines, want) {
+			t.Fatalf("operation %d opened %+v", i+1, tab)
+		}
+	}
+	if len(a.tabs) != 2 {
+		t.Fatalf("expected one tab per operation, got %d", len(a.tabs))
 	}
 }

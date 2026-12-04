@@ -112,7 +112,7 @@ func composerPrompt(text string) (string, []codex.UserPart) {
 			}
 			b.WriteString(chip.label)
 		case "file":
-			b.WriteString("@" + chip.target)
+			b.WriteString(text[chip.start:chip.end])
 		default:
 			b.WriteString(chip.target)
 		}

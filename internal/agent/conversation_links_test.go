@@ -98,3 +98,16 @@ func TestConversationMarkdownLinkOpensPreview(t *testing.T) {
 		t.Fatal("opening the link again should restore preview on the existing tab")
 	}
 }
+
+func TestFileReferenceSurvivesConversationReload(t *testing.T) {
+	a := New()
+	path := filepath.Join(t.TempDir(), "设计 notes #100%.md")
+	prompt, _ := composerPrompt("检查" + fileChipText(path) + "并回复")
+	tt := ui.NewTester(func(c *ui.Context) { a.messageText(c, "", prompt, nil) }, 540, 120)
+	if err := tt.Click(filepath.Base(path)); err != nil {
+		t.Fatal(err)
+	}
+	if tab := a.activeTab(); tab == nil || tab.Path != path || !tab.Preview {
+		t.Fatalf("restored link opened %+v", tab)
+	}
+}

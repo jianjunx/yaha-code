@@ -40,7 +40,7 @@ func TestInlineComposerCaretLinksAndFiles(t *testing.T) {
 	if tab := a.activeTab(); tab == nil || tab.Path != path || tab.Kind != TabFile {
 		t.Fatal("file chip did not open its editor")
 	}
-	if prompt, _ := composerPrompt(a.draft); prompt != "前@"+path+"后" {
+	if prompt, _ := composerPrompt(a.draft); prompt != "前"+fileChipText(path)+"后" {
 		t.Fatalf("file was inserted away from the caret: %s", prompt)
 	}
 	tt.Key(0, ui.KeyBackspace)
@@ -142,7 +142,7 @@ func TestComposerRestoresLegacyFileAndSkill(t *testing.T) {
 	tt := ui.NewTester(a.composer, 640, 280)
 	tt.Frame()
 	prompt, refs := composerPrompt(a.draft)
-	if len(a.attachments) != 0 || len(a.composition.editor.Replacements()) != 2 || !slices.Equal(refs, []codex.UserPart{skill}) || prompt != "用 $review 检查 $review-other @"+file {
+	if len(a.attachments) != 0 || len(a.composition.editor.Replacements()) != 2 || !slices.Equal(refs, []codex.UserPart{skill}) || prompt != "用 $review 检查 $review-other "+fileChipText(file) {
 		t.Fatalf("legacy draft: %q %+v", prompt, refs)
 	}
 }
@@ -204,7 +204,7 @@ func TestPickerReplacesOnlyQueryBeforeCaret(t *testing.T) {
 	tt.Frame()
 	tt.Type("@main")
 	tt.Key(0, ui.KeyTab)
-	if prompt, _ := composerPrompt(a.draft); prompt != "请检查@"+filepath.Join(a.cwd, "main.go")+"后文" || a.pickerOpen {
+	if prompt, _ := composerPrompt(a.draft); prompt != "请检查"+fileChipText(filepath.Join(a.cwd, "main.go"))+"后文" || a.pickerOpen {
 		t.Fatalf("selection lost its position: %q", a.draft)
 	}
 }

@@ -17,6 +17,7 @@ import (
 type turnFileChange struct {
 	patch          editor.FilePatch
 	path           string
+	operation      int
 	added, removed int
 	lines          []string
 }
@@ -73,7 +74,7 @@ func appliedFileChange(it *codex.Item) bool {
 // Restored turns carry per-operation file changes instead of the live snapshot.
 func itemFileChanges(items []*codex.Item, cwd string) []turnFileChange {
 	var files []turnFileChange
-	indices := make(map[string]int)
+	counts := make(map[string]int)
 	for _, it := range items {
 		if !appliedFileChange(it) {
 			continue
@@ -88,25 +89,17 @@ func itemFileChanges(items []*codex.Item, cwd string) []turnFileChange {
 					path = rel
 				}
 			}
-			i, ok := indices[path]
-			if !ok {
-				i = len(files)
-				indices[path] = i
-				files = append(files, turnFileChange{path: path})
-			}
-			f := &files[i]
+			counts[path]++
+			files = append(files, turnFileChange{path: path, operation: counts[path]})
+			f := &files[len(files)-1]
 			if ch.Diff == "" {
 				continue
-			}
-			if len(f.lines) > 0 {
-				f.appendLine("…")
 			}
 			raw := (ch.Kind == "add" || ch.Kind == "delete") && !strings.HasPrefix(ch.Diff, "diff --git ") && !strings.HasPrefix(ch.Diff, "@@") && !strings.HasPrefix(ch.Diff, "--- ")
 			patchText := ch.Diff
 			if strings.HasPrefix(patchText, "@@") {
 				patchText = "--- a/file\n+++ b/file\n" + patchText
 			}
-			start := len(f.lines)
 			inHunk := false
 			for line := range strings.SplitSeq(strings.TrimSuffix(ch.Diff, "\n"), "\n") {
 				switch {
@@ -131,7 +124,7 @@ func itemFileChanges(items []*codex.Item, cwd string) []turnFileChange {
 			} else {
 				// Some restored operations only contain marked lines, without hunk coordinates.
 				h := editor.PatchHunk{OldStart: 1, NewStart: 1}
-				for _, line := range f.lines[start:] {
+				for _, line := range f.lines {
 					if line == "…" {
 						if len(h.Lines) > 0 {
 							f.patch.Hunks = append(f.patch.Hunks, h)
@@ -162,7 +155,19 @@ func itemFileChanges(items []*codex.Item, cwd string) []turnFileChange {
 			}
 		}
 	}
+	for i := range files {
+		if counts[files[i].path] == 1 {
+			files[i].operation = 0
+		}
+	}
 	return files
+}
+
+func (f turnFileChange) label(path string) string {
+	if f.operation > 0 {
+		return fmt.Sprintf("%s · 第 %d 次", path, f.operation)
+	}
+	return path
 }
 
 func changeCounts(c *ui.Context, f turnFileChange) {
@@ -188,7 +193,7 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 	moreWidth := func(n int) float32 { return 10 + measure(more(n), design.Sans, 11) }
 	for i, f := range files {
 		// Include both borders and insets, the file icon and each inter-item gap.
-		w := 2 + 16 + 14 + 6 + measure(filepath.Base(f.path), design.Mono, 11)
+		w := 2 + 16 + 14 + 6 + measure(f.label(filepath.Base(f.path)), design.Mono, 11)
 		if f.added > 0 {
 			w += 6 + measure(fmt.Sprintf("+%d", f.added), design.Mono, 10.5)
 		}
@@ -226,12 +231,12 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 	}
 	row.Children(func() {
 		for i, f := range files {
-			c.Key(f.path)
-			b := ui.ButtonBase(c).Height(27).Width(widths[i]).Clip().PaddingX(8).Gap(6).AlignItems(ui.Center).Radius(6).Border(1, design.Line).Cursor(ui.CursorPointer).Label(f.path)
+			c.Key(i)
+			b := ui.ButtonBase(c).Height(27).Width(widths[i]).Clip().PaddingX(8).Gap(6).AlignItems(ui.Center).Radius(6).Border(1, design.Line).Cursor(ui.CursorPointer).Label(f.label(f.path))
 			hoverSurface(b, design.Surface, design.Inset, design.Hover)
 			b.Children(func() {
 				ui.Image(c, kit.FileGlyph(f.path)).Size(14, 14).Shrink(0)
-				ui.Text(c, filepath.Base(f.path)).Font(design.Mono).FontSize(11).TextColor(design.AccentInk).SingleLine().Ellipsis("…").Shrink(1)
+				ui.Text(c, f.label(filepath.Base(f.path))).Font(design.Mono).FontSize(11).TextColor(design.AccentInk).SingleLine().Ellipsis("…").Shrink(1)
 				changeCounts(c, f)
 			})
 			b.OnClick(func() {
@@ -243,7 +248,7 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 					}
 					path = filepath.Join(root, path)
 				}
-				t := Tab{Kind: TabTurnDiff, Path: path, TurnKey: s.Info.ID + "/" + g.key, Wrap: true}
+				t := Tab{Kind: TabTurnDiff, Path: path, Title: f.label(filepath.Base(path)), TurnKey: fmt.Sprintf("%s/%s/%d", s.Info.ID, g.key, f.operation), Wrap: true}
 				if i := a.tabAt(t.key()); i >= 0 {
 					a.activateTab(i)
 					return
@@ -280,7 +285,7 @@ func fileChangePanel(c *ui.Context, anchor, panel ui.Element, f turnFileChange) 
 	panel.Children(func() {
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Row(c).FillWidth().Padding(7, 10).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(design.Line).Children(func() {
-				ui.Text(c, f.path).Font(design.Mono).FontSize(10.5).TextColor(design.Ink2).Grow(1).SingleLine().Ellipsis("…")
+				ui.Text(c, f.label(f.path)).Font(design.Mono).FontSize(10.5).TextColor(design.Ink2).Grow(1).SingleLine().Ellipsis("…")
 				changeCounts(c, f)
 			})
 			drawLine := func(i int) {

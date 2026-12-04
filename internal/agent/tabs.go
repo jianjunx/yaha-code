@@ -101,7 +101,9 @@ func (t Tab) tabTitle() string {
 		return name
 	case TabFile:
 		return filepath.Base(t.Path)
-	case TabDiff, TabTurnDiff:
+	case TabTurnDiff:
+		return t.Title
+	case TabDiff:
 		return filepath.Base(t.Path)
 	default:
 		if t.Title != "" {

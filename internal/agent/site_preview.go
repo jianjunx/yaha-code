@@ -141,7 +141,7 @@ func siteHead(r io.Reader) (string, []string) {
 						href = attr.Val
 					}
 				}
-				if len(icons) < 4 && href != "" && (slices.Contains(strings.Fields(rel), "icon") || rel == "apple-touch-icon") && !slices.Contains(icons, href) {
+				if len(icons) == 0 && href != "" && (slices.Contains(strings.Fields(rel), "icon") || rel == "apple-touch-icon") && !slices.Contains(icons, href) {
 					icons = append(icons, href)
 				}
 			}
