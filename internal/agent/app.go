@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -177,7 +178,8 @@ type App struct {
 	notice    string
 	noticeAt  time.Time
 
-	errText string
+	errText       string
+	engineMissing bool
 
 	// tabs are the open conversations and files, sharing one strip above
 	// the page; tabIndex is the one on screen, or -1 for a page.
@@ -571,6 +573,7 @@ func (a *App) connect() {
 			a.update(func() {
 				a.conn = ConnFailed
 				a.errText = err.Error()
+				a.engineMissing = errors.Is(err, codex.ErrBinaryNotFound)
 			})
 			return
 		}
@@ -591,6 +594,7 @@ func (a *App) connect() {
 			a.update(func() {
 				a.conn = ConnFailed
 				a.errText = err.Error()
+				a.engineMissing = false
 			})
 			return
 		}

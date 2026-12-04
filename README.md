@@ -220,8 +220,11 @@ go tool mygo dev     # 开发：改 .go 文件会重新构建并重启
 go tool mygo build   # 打包：build/darwin-arm64/Yaha Code.app 与 dmg
 ```
 
-需要本机已经安装并登录 Codex CLI（`codex --version`）。找不到时应用会在首页给出错误横幅和重试；
-也可以用 `CODEX_PATH` 指定可执行文件。
+需要本机已登录的 Codex 引擎。macOS 自动优先使用 `/Applications/ChatGPT.app` 或
+`~/Applications/ChatGPT.app` 自带的引擎，无需另外安装终端命令；没有时再查找 PATH、
+登录 shell 和编辑器缓存的 Codex CLI。都找不到时，首页会显示 CLI 安装命令、
+ChatGPT 账号登录步骤、官方安装指南和「已安装，重新检测」按钮，无需重启应用。
+显式传入的路径及环境变量 `CODEX_PATH` 优先于自动查找。
 
 ## 测试
 

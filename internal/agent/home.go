@@ -48,20 +48,40 @@ func (a *App) homeHints(c *ui.Context) {
 
 // errorBanner explains a failed connection and offers a retry.
 func (a *App) errorBanner(c *ui.Context) {
+	services := c.Services()
+	title, retry := "无法连接 Codex", "重试"
+	if a.engineMissing {
+		title, retry = "安装 Codex 后即可开始", "已安装，重新检测"
+	}
 	card := ui.Column(c).Padding(12, 14).Radius(design.RadiusCard).Background(design.RedTint).
 		Border(1, design.RedLine).FillWidth().Margin(0, 0, 18, 0).Gap(5)
 	card = design.Shadow(card, 2)
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, kit.Alert).FontSize(13).TextColor(design.Red)
-			ui.Text(c, "没能启动 Codex app-server").FontSize(12.5).FontWeight(600).TextColor(design.Text).Grow(1)
-			kit.SecondaryButton(c, "重试", func() {
+			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(design.Text).Grow(1)
+			kit.SecondaryButton(c, retry, func() {
 				a.errText = ""
+				a.engineMissing = false
 				a.conn = ConnConnecting
 				a.connect()
 			})
 		})
-		ui.Text(c, a.errText).FontSize(11.5).TextColor(design.Muted).MaxLines(3).Selectable()
+		if !a.engineMissing {
+			ui.Text(c, a.errText).FontSize(11.5).TextColor(design.Muted).MaxLines(3).Selectable()
+			return
+		}
+		ui.Text(c, "未找到 ChatGPT 内置引擎或 Codex CLI。请在终端完成以下步骤：").FontSize(11.5).TextColor(design.Muted)
+		ui.Text(c, "1. 安装 Codex CLI（需要先安装 Node.js / npm）").FontSize(11.5).TextColor(design.Text)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "npm install -g @openai/codex").Font(design.Mono).FontSize(11.5).TextColor(design.Text).Selectable().Grow(1)
+			kit.QuietButton(c, "复制安装命令", func() { services.WriteClipboard("npm install -g @openai/codex") })
+		})
+		ui.Text(c, "2. 运行 codex，选择 Sign in with ChatGPT 登录。").FontSize(11.5).TextColor(design.Text).Selectable()
+		ui.Text(c, "3. 回到这里，点击「已安装，重新检测」。").FontSize(11.5).TextColor(design.Text)
+		kit.QuietButton(c, "打开官方安装指南（含其他安装方式）", func() {
+			services.OpenURL("https://developers.openai.com/codex/cli")
+		})
 	})
 }
 
