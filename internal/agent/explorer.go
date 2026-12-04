@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	treeRowH   float32 = 23
+	treeRowH   float32 = 25
 	treeIndent float32 = 11
 )
 
