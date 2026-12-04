@@ -82,7 +82,7 @@ func (a *App) installMenu() {
 				Click: a.menuAction(func() { a.togglePanel(PanelSearch) })},
 			{ID: "view.git", Label: "版本", Accelerator: "CmdOrCtrl+Shift+G",
 				Click: a.menuAction(func() { a.togglePanel(PanelGit) })},
-			{ID: "view.terminal", Label: "终端", Accelerator: "CmdOrCtrl+`",
+			{ID: "view.terminal", Label: "终端", Accelerator: "Ctrl+`",
 				Click: a.menuAction(a.toggleTerminal)},
 			sep,
 			{ID: "view.appearance", Label: "切换外观", Accelerator: "Shift+CmdOrCtrl+L",

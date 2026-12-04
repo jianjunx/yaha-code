@@ -96,7 +96,7 @@ func TestComposerBranchAndRailUsage(t *testing.T) {
 		t.Fatal("branch menu is missing local or remote branches")
 	}
 	tt.Key(0, ui.KeyEscape)
-	terminal, _ := tt.Find("终端  ⌘`")
+	terminal, _ := tt.Find("终端  ⌃`")
 	usage, ok := tt.Find("Codex 用量")
 	settings, found := tt.Find("设置  ⌘,")
 	if !ok || !found || terminal.Y+terminal.H > usage.Y || usage.Y+usage.H > settings.Y {

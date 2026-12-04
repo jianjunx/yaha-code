@@ -143,13 +143,13 @@ func TestProjectSwitchPreservesTerminalScreen(t *testing.T) {
 
 func TestTerminalShortcutUsesTilde(t *testing.T) {
 	a, tt := termApp(t)
-	tt.Key(ui.Cmd, ui.KeyBackquote)
+	tt.Key(ui.Ctrl, ui.KeyBackquote)
 	if a.termOpen {
-		t.Fatal("Command+backquote did not hide terminal")
+		t.Fatal("Control+backquote did not hide terminal")
 	}
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyBackquote)
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyBackquote)
 	if !a.termOpen {
-		t.Fatal("Command+tilde did not show terminal")
+		t.Fatal("Control+tilde did not show terminal")
 	}
 	if active, _ := tt.TextInputActive(); !active {
 		t.Fatal("terminal shortcut did not focus terminal")
@@ -162,7 +162,7 @@ func TestNativeTerminalMenuShortcut(t *testing.T) {
 	t.Cleanup(func() { mygo.App.SetMenu(previous) })
 	a.installMenu()
 	item := mygo.App.Menu().ItemByID("view.terminal")
-	if item == nil || item.Accelerator != "CmdOrCtrl+`" {
+	if item == nil || item.Accelerator != "Ctrl+`" {
 		t.Fatal("native terminal shortcut must bind the backquote key, not the shifted tilde character")
 	}
 	item.Click(item, nil)

@@ -1878,8 +1878,8 @@ func (a *App) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.KeyN, a.newThread)
 		c.OnShortcut(ui.Cmd, ui.KeyB, func() { a.togglePanel(PanelExplorer) })
 		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
-		c.OnShortcut(ui.Cmd, ui.KeyBackquote, a.toggleTerminal)
-		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
+		c.OnShortcut(ui.Ctrl, ui.KeyBackquote, a.toggleTerminal)
+		c.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
 		c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.closeTab(a.tabIndex) })
 		// ⌘S writes the file of the tab on screen. The editor has no save
 		// binding, so the key is the window's wherever a file is open, and

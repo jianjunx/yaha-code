@@ -120,7 +120,7 @@ func (a *App) railCard(c *ui.Context) {
 		a.railView(c, kit.GitBranch, "源代码管理", PanelGit)
 		ui.Spacer(c).Grow(1)
 		ui.Box(c).Width(18).Height(1).Background(design.Line).Margin(0, 0, 7, 0)
-		a.railAction(c, kit.Terminal, "终端  ⌘`", a.termOpen, a.toggleTerminal)
+		a.railAction(c, kit.Terminal, "终端  ⌃`", a.termOpen, a.toggleTerminal)
 		a.usageButton(c)
 		a.railAction(c, kit.Settings, "设置  ⌘,", a.settingsOpen, a.toggleSettings)
 	})
