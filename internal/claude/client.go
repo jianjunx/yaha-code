@@ -53,6 +53,11 @@ type Client struct {
 	state     localState
 	stateOnce sync.Once
 
+	// catalog is what the last starting session said it carries, and
+	// stderr is the tail of the last process that died.
+	catalog Catalog
+	stderr  string
+
 	done chan struct{}
 }
 
@@ -101,7 +106,13 @@ func (c *Client) Initialize(ctx context.Context, info codex.ClientInfo) error {
 
 func (c *Client) BinaryPath() string { return c.path }
 
-func (c *Client) Stderr() string { return "" }
+// Stderr is the tail of the last CLI process's error output. A process that
+// exits cleanly leaves it alone, so the last real complaint survives.
+func (c *Client) Stderr() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stderr
+}
 
 func (c *Client) Done() <-chan struct{} { return c.done }
 
@@ -410,7 +421,68 @@ func (c *Client) InterruptTurn(ctx context.Context, threadID, turnID string) err
 	if p == nil {
 		return nil
 	}
-	return p.writeControl("interrupt", nil)
+	if turnID == "" {
+		p.mu.Lock()
+		turnID = p.turn
+		p.mu.Unlock()
+	}
+	if err := p.writeControl("interrupt", nil); err != nil {
+		return err
+	}
+	go c.expectTurnEnd(p, turnID)
+	return nil
+}
+
+// interruptGrace is how long a turn may stay open after an interrupt before
+// the page is told it ended anyway.
+var interruptGrace = 20 * time.Second
+
+// expectTurnEnd closes a turn the CLI never reported the end of. An
+// interrupted turn whose result never arrives would leave the page waiting
+// with a stop button that does nothing, and approvals no one can answer.
+func (c *Client) expectTurnEnd(p *sessionProc, turn string) {
+	if turn == "" {
+		return
+	}
+	exit := p.exit
+	if exit == nil {
+		return
+	}
+	select {
+	case <-time.After(interruptGrace):
+	case <-exit:
+		return
+	}
+	p.mu.Lock()
+	if p.turn != turn {
+		p.mu.Unlock() // the result arrived, or a queued turn took over
+		return
+	}
+	p.turn = ""
+	var unfinished []*codex.Item
+	for _, item := range p.items {
+		if item != nil && !item.Complete {
+			unfinished = append(unfinished, item)
+		}
+	}
+	p.msgs = map[string]*msgState{}
+	p.tools = map[string]*toolState{}
+	p.items = map[string]*codex.Item{}
+	p.mu.Unlock()
+
+	for _, item := range unfinished {
+		item.Status = "failed"
+		item.Complete = true
+		if item.Output == "" {
+			item.Output = "（已中断，这一项没有完成）"
+		}
+		c.notifyf("item/completed", map[string]any{"threadId": p.threadID, "turnId": turn, "item": itemJSON(item)})
+	}
+	c.notifyf("turn/completed", map[string]any{"threadId": p.threadID, "turn": map[string]any{
+		"id": turn, "status": "failed",
+		"error": map[string]any{"message": "已请求中断，但 Claude Code 没有返回结束事件；这一轮已按中断收尾"},
+	}})
+	c.dropControls(p.threadID)
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +501,11 @@ func (c *Client) ListModels(ctx context.Context) ([]codex.Model, error) {
 		{ID: "sonnet", Model: "sonnet", DisplayName: "Sonnet", Description: "Claude Sonnet", DefaultEffort: "medium", Efforts: efforts},
 		{ID: "opus", Model: "opus", DisplayName: "Opus", Description: "Claude Opus", DefaultEffort: "medium", Efforts: efforts},
 		{ID: "haiku", Model: "haiku", DisplayName: "Haiku", Description: "Claude Haiku", DefaultEffort: "medium", Efforts: efforts},
+	}
+	if m := c.Catalog().Model; m != "" && m != "sonnet" && m != "opus" && m != "haiku" && m != configuredModel() {
+		models = append(models, codex.Model{
+			ID: m, Model: m, DisplayName: m, Description: "本会话报告使用的模型", DefaultEffort: "medium", Efforts: efforts,
+		})
 	}
 	if m := configuredModel(); m != "" && m != "sonnet" && m != "opus" && m != "haiku" {
 		models = append(models, codex.Model{
@@ -543,6 +620,15 @@ func (c *Client) Respond(id int64, result any) error {
 	if !ok || p == nil {
 		return nil
 	}
+	// A question's tool is waiting inside the CLI for the answers, so they go
+	// back on this request instead of as a decision word.
+	if answers, ok := answersOf(result); ok && pc.toolName == "AskUserQuestion" {
+		updated, err := withAnswers(pc.input, answers)
+		if err != nil {
+			return err
+		}
+		return p.writeJSON(controlResponse(pc.requestID, controlReply{behavior: "allow"}, updated))
+	}
 	allow, forSession := decisionOf(result)
 	reply := controlReply{behavior: "deny", message: "用户拒绝了这次操作"}
 	if allow {
@@ -590,6 +676,12 @@ func (c *Client) cancelControl(requestID string) {
 // askPermission turns a can_use_tool control request into the approval the
 // page already knows how to answer for Codex.
 func (c *Client) askPermission(p *sessionProc, requestID string, request canUseTool) {
+	// The question tool waits inside the CLI for the answers themselves; a
+	// plain allow would hand the model an empty form.
+	if request.ToolName == "AskUserQuestion" {
+		c.askQuestions(p, requestID, request)
+		return
+	}
 	rule := ruleFor(request.ToolName, request.Input)
 	c.mu.Lock()
 	known := c.allowedForSession(p.threadID, rule)
@@ -608,6 +700,94 @@ func (c *Client) askPermission(p *sessionProc, requestID string, request canUseT
 		return
 	}
 	request_fn(codex.ServerRequest{ID: id, Method: approvalMethod(request.ToolName), Params: approvalParams(p.threadID, request)})
+}
+
+// askQuestions puts the CLI's questions to the page the way Codex's own
+// question request does. The tool blocks until the answers come back on the
+// control request, so nothing is answered here.
+func (c *Client) askQuestions(p *sessionProc, requestID string, request canUseTool) {
+	var input struct {
+		Questions []struct {
+			Question string `json:"question"`
+			Header   string `json:"header"`
+			Options  []struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(request.Input, &input); err != nil || len(input.Questions) == 0 {
+		_ = p.writeJSON(controlResponse(requestID, controlReply{behavior: "deny", message: "问题内容无法识别"}, request.Input))
+		return
+	}
+	id := c.nextReq.Add(1)
+	c.mu.Lock()
+	c.controls[id] = pendingControl{requestID: requestID, threadID: p.threadID, toolName: request.ToolName, input: request.Input}
+	request_fn := c.request
+	c.mu.Unlock()
+	if request_fn == nil {
+		_ = p.writeJSON(controlResponse(requestID, controlReply{behavior: "deny", message: "应用未就绪"}, request.Input))
+		return
+	}
+	questions := make([]map[string]any, 0, len(input.Questions))
+	for _, q := range input.Questions {
+		options := make([]map[string]any, 0, len(q.Options))
+		for _, o := range q.Options {
+			options = append(options, map[string]any{"label": o.Label, "description": o.Description})
+		}
+		// The CLI matches an answer by the question's own words, so that is
+		// the id the page answers with.
+		questions = append(questions, map[string]any{
+			"id": q.Question, "question": q.Question, "header": q.Header, "options": options,
+		})
+	}
+	params, err := json.Marshal(map[string]any{"threadId": p.threadID, "questions": questions})
+	if err != nil {
+		_ = p.writeJSON(controlResponse(requestID, controlReply{behavior: "deny", message: "问题内容无法识别"}, request.Input))
+		return
+	}
+	request_fn(codex.ServerRequest{ID: id, Method: "item/tool/requestUserInput", Params: params})
+}
+
+// answersOf reads an answered form as question -> answer. Anything without
+// one is not an answer, and must not be mistaken for one.
+func answersOf(result any) (map[string]string, bool) {
+	data, err := json.Marshal(result)
+	if err != nil {
+		return nil, false
+	}
+	var payload struct {
+		Answers map[string]struct {
+			Answers []string `json:"answers"`
+		} `json:"answers"`
+	}
+	if json.Unmarshal(data, &payload) != nil || len(payload.Answers) == 0 {
+		return nil, false
+	}
+	out := make(map[string]string, len(payload.Answers))
+	for question, given := range payload.Answers {
+		if len(given.Answers) == 0 {
+			continue
+		}
+		if answer := strings.TrimSpace(given.Answers[0]); answer != "" {
+			out[question] = answer
+		}
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, true
+}
+
+// withAnswers puts the answers where the CLI reads them: the tool's input
+// keeps everything it was asked with and gains the answers.
+func withAnswers(input json.RawMessage, answers map[string]string) (json.RawMessage, error) {
+	var fields map[string]any
+	if err := json.Unmarshal(input, &fields); err != nil {
+		return nil, err
+	}
+	fields["answers"] = answers
+	return json.Marshal(fields)
 }
 
 // ---------------------------------------------------------------------------

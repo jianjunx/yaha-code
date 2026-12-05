@@ -138,15 +138,26 @@ func transcripts() []transcriptFile {
 
 // entry is one line of a transcript.
 type entry struct {
-	Type        string          `json:"type"`
-	Subtype     string          `json:"subtype"`
-	UUID        string          `json:"uuid"`
-	SessionID   string          `json:"sessionId"`
-	CWD         string          `json:"cwd"`
-	IsSidechain bool            `json:"isSidechain"`
-	Timestamp   string          `json:"timestamp"`
-	Message     json.RawMessage `json:"message"`
-	Summary     string          `json:"summary"`
+	Type        string `json:"type"`
+	Subtype     string `json:"subtype"`
+	UUID        string `json:"uuid"`
+	SessionID   string `json:"sessionId"`
+	CWD         string `json:"cwd"`
+	IsSidechain bool   `json:"isSidechain"`
+	// IsMeta marks a message the CLI wrote into the turn itself rather than
+	// one a person typed; SourceToolUseID names the tool call that produced it.
+	IsMeta          bool            `json:"isMeta"`
+	SourceToolUseID string          `json:"sourceToolUseID"`
+	Timestamp       string          `json:"timestamp"`
+	Message         json.RawMessage `json:"message"`
+	Summary         string          `json:"summary"`
+}
+
+// injected reports whether a user entry was written by the CLI for the model
+// rather than typed by a person: it is flagged isMeta, or names the tool call
+// whose output it carries.
+func injected(e entry) bool {
+	return e.IsMeta || e.SourceToolUseID != ""
 }
 
 // readTranscriptInfo reads only what the sidebar needs: who, where and when.
@@ -185,7 +196,9 @@ func readTranscriptInfo(path string) (codex.SessionInfo, error) {
 				info.Name = e.Summary
 			}
 		case "user":
-			if info.Preview == "" {
+			// Same rule as the history: an injected message must not become
+			// the preview the sidebar shows.
+			if info.Preview == "" && !injected(e) {
 				if msg, ok := decodeMessage(e.Message); ok {
 					if text := firstText(msg.Content); text != "" {
 						info.Preview = text
@@ -266,33 +279,41 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 				continue
 			}
 			blocks := decodeBlocks(msg.Content)
-			hasText := false
-			for _, b := range blocks {
-				if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-					hasText = true
-				}
-			}
-			if hasText {
-				// A new user message opens the next turn.
-				flush(at)
-				cur = &codex.Turn{ID: firstNonEmpty(e.UUID, e.SessionID), Status: "completed", StartedAt: at}
-				turnID := cur.ID
-				item := &codex.Item{ID: firstNonEmpty(e.UUID, "user"), TurnID: turnID,
-					Kind: codex.KindUserMessage, Status: "completed", Complete: true}
+			// isMeta (or a source tool call) marks a message the CLI injected
+			// into the turn — a skill's body, a hook's answer, a context note —
+			// which the model reads as a user message but nobody typed. Such a
+			// body can be tens of thousands of characters, so showing it as a
+			// bubble buries the real conversation. It is not a turn of its own,
+			// but its blocks still carry tool results.
+			if !injected(e) {
+				hasText := false
 				for _, b := range blocks {
-					if b.Type == "text" {
-						if item.Text != "" {
-							item.Text += "\n\n"
-						}
-						item.Text += b.Text
+					if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
+						hasText = true
 					}
 				}
-				item.Inputs = userParts(blocks)
-				cur.Items = append(cur.Items, item)
-				if info.Preview == "" {
-					info.Preview = item.Text
+				if hasText {
+					// A message a person typed opens the next turn.
+					flush(at)
+					cur = &codex.Turn{ID: firstNonEmpty(e.UUID, e.SessionID), Status: "completed", StartedAt: at}
+					turnID := cur.ID
+					item := &codex.Item{ID: firstNonEmpty(e.UUID, "user"), TurnID: turnID,
+						Kind: codex.KindUserMessage, Status: "completed", Complete: true}
+					for _, b := range blocks {
+						if b.Type == "text" {
+							if item.Text != "" {
+								item.Text += "\n\n"
+							}
+							item.Text += b.Text
+						}
+					}
+					item.Inputs = userParts(blocks)
+					cur.Items = append(cur.Items, item)
+					if info.Preview == "" {
+						info.Preview = item.Text
+					}
+					continue
 				}
-				continue
 			}
 			for _, b := range blocks {
 				if b.Type != "tool_result" {
@@ -362,7 +383,7 @@ func finishStoredTool(tools map[string]*codex.Item, b block) {
 		return
 	}
 	delete(tools, b.ToolUseID)
-	item.Output = contentString(b.Content)
+	item.Output = toolOutput(b.Content)
 	if item.Kind == codex.KindCommand {
 		exit := 0
 		if b.IsError {

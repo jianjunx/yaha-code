@@ -390,3 +390,46 @@ func TestClaudeApprovalsAnswerWithADecision(t *testing.T) {
 		}
 	}
 }
+
+// A question is not an approval: its tool is waiting for the answers, so the
+// answers themselves have to reach the engine, and an unanswered form is a
+// refusal rather than an empty one.
+func TestClaudeQuestionsAnswerWithTheAnswers(t *testing.T) {
+	rec := &recordingEngine{stubEngine{agentapi.KindClaude}, make(chan any, 4)}
+	a := New()
+	answered := &Approval{ReqID: 7, Kind: "userInput", cli: rec, Questions: []InputQuestion{
+		{ID: "用哪个库？", Question: "用哪个库？", Answer: "fmt"},
+	}}
+	a.answer(answered, "submit")
+	select {
+	case got := <-rec.answers:
+		m, ok := got.(map[string]any)
+		if !ok {
+			t.Fatalf("answer = %#v", got)
+		}
+		if _, isDecision := m["decision"]; isDecision {
+			t.Fatalf("a question went across as a decision: %#v", got)
+		}
+		answers, _ := m["answers"].(map[string]map[string][]string)
+		if len(answers["用哪个库？"]["answers"]) != 1 || answers["用哪个库？"]["answers"][0] != "fmt" {
+			t.Fatalf("answers = %#v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no answer reached the engine")
+	}
+
+	skipped := &Approval{ReqID: 8, Kind: "userInput", cli: rec, Questions: []InputQuestion{{ID: "哪个？", Question: "哪个？"}}}
+	a.answer(skipped, "submit")
+	select {
+	case got := <-rec.answers:
+		m, ok := got.(map[string]any)
+		if !ok {
+			t.Fatalf("answer = %#v", got)
+		}
+		if _, isDecision := m["decision"]; !isDecision {
+			t.Fatalf("an unanswered form must be a refusal: %#v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no answer reached the engine")
+	}
+}

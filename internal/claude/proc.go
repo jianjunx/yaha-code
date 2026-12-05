@@ -186,6 +186,9 @@ func (p *sessionProc) args() []string {
 		"--permission-prompts", "host",
 		"--permission-prompt-tool=stdio",
 		"--permission-mode", claudePermissionMode(p.opts),
+		// A subagent's own words are worth showing: they explain what the
+		// tool that spawned it is doing, and nothing else reports them.
+		"--forward-subagent-text",
 	}
 	if p.resume {
 		args = append(args, "--resume", p.threadID)
@@ -279,6 +282,7 @@ func (p *sessionProc) read(c *Client) {
 		})
 	}
 	c.mu.Lock()
+	c.stderr = strings.TrimSpace(p.stderr.String())
 	if c.procs[p.threadID] == p {
 		delete(c.procs, p.threadID)
 	}
@@ -317,10 +321,19 @@ func (p *sessionProc) writeUser(text string, opts codex.TurnOptions) error {
 	if text != "" {
 		content = append(content, map[string]any{"type": "text", "text": text})
 	}
+	// "@path" is a Codex convention: this CLI's stream input has no file
+	// mention expansion at all, so a path on its own wouldn't be read. Ask
+	// for the files outright instead — the model has a Read tool.
+	var files []string
 	for _, part := range opts.References {
 		if part.Path != "" && part.Type == "file" {
-			content = append(content, map[string]any{"type": "text", "text": "@" + part.Path})
+			files = append(files, part.Path)
 		}
+	}
+	if len(files) > 0 {
+		content = append(content, map[string]any{
+			"type": "text", "text": "请先用 Read 读取这些文件：" + strings.Join(files, "、"),
+		})
 	}
 	for _, path := range opts.Images {
 		data, err := os.ReadFile(path)

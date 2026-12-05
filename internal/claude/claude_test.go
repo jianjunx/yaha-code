@@ -410,6 +410,59 @@ func TestReadTranscript(t *testing.T) {
 	}
 }
 
+// A skill's body is stored as a user entry (isMeta, with the tool call that
+// produced it), because the model reads it as a user message. Nobody typed
+// it, so it must not open a turn, become a bubble, or fill the preview.
+func TestReadTranscriptSkipsInjectedMessages(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "22222222-3333-4444-5555-666666666666.jsonl")
+	lines := []string{
+		`{"type":"user","uuid":"u1","sessionId":"s","cwd":"/repo","timestamp":"2026-12-05T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"git status"}]}}`,
+		`{"type":"assistant","uuid":"a1","sessionId":"s","timestamp":"2026-12-05T10:00:01Z","message":{"role":"assistant","model":"claude-sonnet","content":[{"type":"text","text":"看看仓库"},{"type":"tool_use","id":"toolu_skill","name":"Skill","input":{"skill":"claude-api"}}]}}`,
+		`{"type":"user","uuid":"m1","isMeta":true,"sourceToolUseID":"toolu_skill","sessionId":"s","timestamp":"2026-12-05T10:00:02Z","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: /tmp/skills\n\n## User Request\n\ntool search tool: which models support it"}]}}`,
+		`{"type":"assistant","uuid":"a2","sessionId":"s","timestamp":"2026-12-05T10:00:03Z","message":{"role":"assistant","model":"claude-sonnet","content":[{"type":"text","text":"需要，而且取决于两方"}]}}`,
+		`{"type":"user","uuid":"m2","sourceToolUseID":"toolu_1","sessionId":"s","timestamp":"2026-12-05T10:00:03Z","message":{"role":"user","content":[{"type":"text","text":"ok"}]}}`,
+		`{"type":"user","uuid":"u2","sessionId":"s","timestamp":"2026-12-05T10:00:04Z","message":{"role":"user","content":[{"type":"text","text":"那网关呢"}]}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	info, turns, err := readTranscript(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 2 {
+		t.Fatalf("turns = %d, want 2: %+v", len(turns), turns)
+	}
+	var users []string
+	for _, turn := range turns {
+		for _, it := range turn.Items {
+			if it.Kind == codex.KindUserMessage {
+				users = append(users, it.Text)
+			}
+		}
+	}
+	if len(users) != 2 || users[0] != "git status" || users[1] != "那网关呢" {
+		t.Fatalf("user bubbles = %q", users)
+	}
+	// The answer after the injection belongs to the turn that asked for the
+	// skill, not to a turn of its own, and no item carries the injected body.
+	if turns[0].ID != "u1" || len(turns[0].Items) != 4 {
+		t.Fatalf("first turn = %+v", turns[0])
+	}
+	for _, turn := range turns {
+		for _, it := range turn.Items {
+			if strings.Contains(it.Text, "Base directory for this skill") || strings.Contains(it.Text, "## User Request") {
+				t.Fatalf("injected body leaked into %q: %q", it.Kind, it.Text)
+			}
+		}
+	}
+	if info.Preview != "git status" {
+		t.Fatalf("preview = %q", info.Preview)
+	}
+}
+
 func TestStreamDeltaHandling(t *testing.T) {
 	var got []string
 	c := &Client{notify: func(method string, params json.RawMessage) {
@@ -535,5 +588,313 @@ func TestSaveStateSerialisesWriters(t *testing.T) {
 	}
 	if !st.Archived[ids[0]] {
 		t.Fatalf("archive lost: %+v", st)
+	}
+}
+
+// A message the composer queued while a turn was running begins after that
+// turn's result, when the turn id is already cleared. It must open a turn of
+// its own, or its items land under an empty id the page cannot close.
+func TestTurnOpensForAMessageNobodyStarted(t *testing.T) {
+	var methods []string
+	var opened []string
+	c := &Client{notify: func(method string, params json.RawMessage) {
+		methods = append(methods, method)
+		if method != "turn/started" {
+			return
+		}
+		var p struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		}
+		_ = json.Unmarshal(params, &p)
+		opened = append(opened, p.Turn.ID)
+	}}
+	p := &sessionProc{threadID: "t", tools: map[string]*toolState{}, msgs: map[string]*msgState{}, items: map[string]*codex.Item{}}
+	ev := event{Type: "assistant", UUID: "a1", Message: json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"hi"}]}`)}
+	c.handleAssistant(p, ev)
+	if len(opened) != 1 || p.turn == "" {
+		t.Fatalf("opened = %v, turn = %q", opened, p.turn)
+	}
+	// A second message of the same turn does not open another one.
+	c.handleAssistant(p, event{Type: "assistant", UUID: "a2", Message: json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"again"}]}`)})
+	if len(opened) != 1 {
+		t.Fatalf("turns opened = %v", opened)
+	}
+}
+
+// An image in a tool result has nowhere to be drawn, so it is written to disk
+// and named in the text instead of vanishing.
+func TestToolOutputSavesImages(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	raw := json.RawMessage(`[{"type":"text","text":"截图："},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}]`)
+	out := toolOutput(raw)
+	if !strings.Contains(out, "图片已保存") {
+		t.Fatalf("output = %q", out)
+	}
+	marker := "（图片已保存："
+	start := strings.Index(out, marker) + len(marker)
+	if start < len(marker) {
+		t.Fatalf("no marker in %q", out)
+	}
+	path := strings.TrimSuffix(out[start:], "）")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("image not written: %v (%q)", err, path)
+	}
+	// The same picture twice does not write twice.
+	out2 := toolOutput(raw)
+	if out2 != out {
+		t.Fatalf("second save = %q", out2)
+	}
+	// An unknown type is reported, not swallowed.
+	bad := json.RawMessage(`[{"type":"image","source":{"type":"base64","media_type":"image/tiff","data":"AA=="}}]`)
+	if got := toolOutput(bad); !strings.Contains(got, "未能保存") {
+		t.Fatalf("unsupported image = %q", got)
+	}
+}
+
+// An interrupted turn whose result never arrives must still end, or the page
+// waits forever on a stop button that already did its work.
+func TestInterruptClosesATurnTheCLIDidNot(t *testing.T) {
+	grace := interruptGrace
+	interruptGrace = 30 * time.Millisecond
+	defer func() { interruptGrace = grace }()
+
+	var completed map[string]any
+	c := &Client{notify: func(method string, params json.RawMessage) {
+		if method == "turn/completed" {
+			_ = json.Unmarshal(params, &completed)
+		}
+	}}
+	p := &sessionProc{
+		threadID: "t", turn: "turn-1", exit: make(chan struct{}),
+		tools: map[string]*toolState{"toolu_1": {itemID: "cmd"}},
+		msgs:  map[string]*msgState{},
+		items: map[string]*codex.Item{"cmd": {ID: "cmd", Kind: codex.KindCommand, Status: "inProgress"}},
+	}
+	c.expectTurnEnd(p, "turn-1")
+
+	if p.turn != "" {
+		t.Fatalf("turn still open: %q", p.turn)
+	}
+	turn, _ := completed["turn"].(map[string]any)
+	if turn == nil || turn["status"] != "failed" {
+		t.Fatalf("turn/completed = %+v", completed)
+	}
+	if p.items["cmd"] != nil || p.tools["toolu_1"] != nil {
+		t.Fatal("the interrupted turn's items were kept")
+	}
+}
+
+// The CLI's question tool blocks until it gets the answers, so allowing it
+// with an untouched input would hand the model an empty form. The answers
+// travel back on the control request instead.
+func TestAskUserQuestionCarriesTheAnswers(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	p := &sessionProc{threadID: thread, stdin: write}
+	c := &Client{procs: map[string]*sessionProc{thread: p}, controls: map[int64]pendingControl{}}
+	var got codex.ServerRequest
+	c.request = func(req codex.ServerRequest) { got = req }
+
+	c.askPermission(p, "req_q", canUseTool{ToolName: "AskUserQuestion", Input: json.RawMessage(
+		`{"questions":[{"question":"用哪个库？","header":"库","multiSelect":false,"options":[{"label":"fmt","description":"标准库"},{"label":"x","description":"y"}]}]}`)})
+	if got.Method != "item/tool/requestUserInput" {
+		t.Fatalf("method = %q", got.Method)
+	}
+	var params struct {
+		ThreadID  string `json:"threadId"`
+		Questions []struct {
+			ID       string `json:"id"`
+			Question string `json:"question"`
+			Header   string `json:"header"`
+			Options  []struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(got.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if params.ThreadID != thread || len(params.Questions) != 1 {
+		t.Fatalf("params = %+v", params)
+	}
+	q := params.Questions[0]
+	// The CLI matches answers by the question words, so that is the id.
+	if q.ID != "用哪个库？" || q.Header != "库" || len(q.Options) != 2 || q.Options[0].Description != "标准库" {
+		t.Fatalf("question = %+v", q)
+	}
+
+	if err := c.Respond(got.ID, map[string]any{"answers": map[string]map[string][]string{
+		"用哪个库？": {"answers": {"fmt"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 8192)
+	n, _ := read.Read(buf)
+	body := string(buf[:n])
+	for _, want := range []string{`"behavior":"allow"`, `"answers"`, `"fmt"`, `"用哪个库？"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("response missing %q: %s", want, body)
+		}
+	}
+	// The tool's own input is kept, answers included.
+	if !strings.Contains(body, `"questions"`) {
+		t.Fatalf("the input was dropped: %s", body)
+	}
+}
+
+// A form nobody filled in is a refusal, not an empty answer.
+func TestSkippedQuestionIsARefusal(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	p := &sessionProc{threadID: thread, stdin: write}
+	c := &Client{procs: map[string]*sessionProc{thread: p}, controls: map[int64]pendingControl{}}
+	c.request = func(codex.ServerRequest) {}
+	c.askPermission(p, "req_q", canUseTool{ToolName: "AskUserQuestion",
+		Input: json.RawMessage(`{"questions":[{"question":"哪个？","header":"h","options":[{"label":"a","description":"A"}]}]}`)})
+	if err := c.Respond(1, map[string]any{"answers": map[string]map[string][]string{}}); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4096)
+	n, _ := read.Read(buf)
+	if !strings.Contains(string(buf[:n]), `"behavior":"deny"`) {
+		t.Fatalf("empty form = %s", buf[:n])
+	}
+}
+
+// A starting session says what it carries; the page needs that to fill the
+// extension card and the $ picker.
+func TestInitAnnouncesItsCatalog(t *testing.T) {
+	var methods []string
+	var payload json.RawMessage
+	c := &Client{notify: func(method string, params json.RawMessage) {
+		methods = append(methods, method)
+		if method == "agent/catalog" {
+			payload = params
+		}
+	}}
+	p := &sessionProc{threadID: "t", tools: map[string]*toolState{}, items: map[string]*codex.Item{}}
+	c.handleEvent(p, event{
+		Type: "system", Subtype: "init", Model: "deepseek-flash", PermissionMode: "default",
+		SlashCommands:         []string{"deep-research", "ponytail:ponytail"},
+		Skills:                []string{"ponytail:ponytail"},
+		Agents:                []string{"Explore", "Plan"},
+		MCPServers:            []mcpInit{{Name: "context7", Status: "needs-auth", Source: "plugin"}},
+		Plugins:               []pluginInit{{Name: "ponytail", Version: "1.2.3", Source: "ponytail@local"}},
+		AdditionalDirectories: []string{"/tmp"},
+	})
+	if len(methods) != 1 || methods[0] != "agent/catalog" {
+		t.Fatalf("notifications = %v", methods)
+	}
+	catalog := c.Catalog()
+	if len(catalog.Commands) != 2 || catalog.Model != "deepseek-flash" || len(catalog.Agents) != 2 {
+		t.Fatalf("catalog = %+v", catalog)
+	}
+	if len(catalog.MCPServers) != 1 || catalog.MCPServers[0].Status != "needs-auth" {
+		t.Fatalf("mcp = %+v", catalog.MCPServers)
+	}
+	if len(catalog.Plugins) != 1 || catalog.Plugins[0].Version != "1.2.3" {
+		t.Fatalf("plugins = %+v", catalog.Plugins)
+	}
+	var announced struct {
+		ThreadID string  `json:"threadId"`
+		Catalog  Catalog `json:"catalog"`
+	}
+	if err := json.Unmarshal(payload, &announced); err != nil {
+		t.Fatal(err)
+	}
+	if announced.ThreadID != "t" || len(announced.Catalog.Skills) != 1 {
+		t.Fatalf("announced = %+v", announced)
+	}
+}
+
+// TodoWrite is the CLI's plan; it belongs in the plan card, not in a generic
+// tool card, and one turn keeps one card.
+func TestTodoWriteBecomesThePlan(t *testing.T) {
+	it := toolItem(block{ID: "toolu_plan", Name: "TodoWrite", Input: json.RawMessage(
+		`{"todos":[{"content":"读代码","status":"completed"},{"content":"跑测试","status":"in_progress","activeForm":"正在跑测试"}]}`)})
+	if it == nil || it.Kind != codex.KindPlan || it.ID != "claude-plan" {
+		t.Fatalf("item = %+v", it)
+	}
+	for _, want := range []string{"[x] 读代码", "[>] 跑测试（正在跑测试）"} {
+		if !strings.Contains(it.Text, want) {
+			t.Fatalf("plan missing %q: %q", want, it.Text)
+		}
+	}
+	if empty := toolItem(block{ID: "toolu_plan2", Name: "TodoWrite", Input: json.RawMessage(`{"todos":[]}`)}); empty != nil {
+		t.Fatalf("an empty plan made an item: %+v", empty)
+	}
+}
+
+// A hook the CLI runs mid-turn is shown as it runs; the session-start ones
+// run before any turn and stay out of the conversation.
+func TestHooksShowInsideTheirTurn(t *testing.T) {
+	var methods []string
+	var status, text string
+	c := &Client{notify: func(method string, params json.RawMessage) {
+		methods = append(methods, method)
+		var p struct {
+			Item struct {
+				Status    string `json:"status"`
+				Text      string `json:"text"`
+				Fragments []struct {
+					Text string `json:"text"`
+				} `json:"fragments"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(params, &p) == nil {
+			status, text = p.Item.Status, p.Item.Text
+			for _, fragment := range p.Item.Fragments {
+				text += fragment.Text
+			}
+		}
+	}}
+	p := &sessionProc{threadID: "t", tools: map[string]*toolState{}, items: map[string]*codex.Item{}}
+	c.handleEvent(p, event{Type: "system", Subtype: "hook_started", HookID: "h0", HookName: "SessionStart:startup"})
+	if len(methods) != 0 {
+		t.Fatalf("a startup hook opened something: %v", methods)
+	}
+	p.turn = "turn"
+	c.handleEvent(p, event{Type: "system", Subtype: "hook_started", HookID: "h1", HookName: "PreToolUse:Bash"})
+	if len(methods) != 1 || methods[0] != "item/started" || status != "inProgress" {
+		t.Fatalf("started = %v %q", methods, status)
+	}
+	exit := 0
+	c.handleEvent(p, event{Type: "system", Subtype: "hook_response", HookID: "h1",
+		HookName: "PreToolUse:Bash", Outcome: "success", ExitCode: &exit, Output: "检查通过\n"})
+	if methods[1] != "item/completed" || status != "completed" || !strings.Contains(text, "检查通过") {
+		t.Fatalf("completed = %v %q %q", methods, status, text)
+	}
+}
+
+// What a subagent says belongs to the tool that spawned it: there is no card
+// for the subagent, and the tool's card is where a person looks for it.
+func TestSubagentTextLandsOnItsTool(t *testing.T) {
+	var methods []string
+	c := &Client{notify: func(method string, _ json.RawMessage) { methods = append(methods, method) }}
+	p := &sessionProc{threadID: "t", turn: "turn", tools: map[string]*toolState{}, msgs: map[string]*msgState{}, items: map[string]*codex.Item{}}
+	parent := &codex.Item{ID: "item_task", Kind: codex.KindMCPTool, Tool: "Task"}
+	p.tools["toolu_task"] = &toolState{itemID: "item_task"}
+	p.items["item_task"] = parent
+	c.handleEvent(p, event{Type: "assistant", ParentToolUseID: "toolu_task",
+		Message: json.RawMessage(`{"id":"msg_2","content":[{"type":"text","text":"我先看一下目录。"}]}`)})
+	if !strings.Contains(parent.Output, "我先看一下目录") {
+		t.Fatalf("tool output = %q", parent.Output)
+	}
+	for _, method := range methods {
+		if method == "item/completed" || method == "item/started" {
+			t.Fatalf("a subagent message became its own item: %v", methods)
+		}
 	}
 }

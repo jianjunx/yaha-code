@@ -169,6 +169,12 @@ func (x *extensionSettings) read(ctx context.Context, cli *codex.Client, root st
 }
 
 func (a *App) extensionsPage(c *ui.Context) {
+	// Claude Code keeps its own plugins, MCP servers and skills: there is no
+	// Codex config API to drive, so this page reports the session instead.
+	if a.claudeSession() {
+		a.claudeExtensions(c)
+		return
+	}
 	x := &a.extensionSettings
 	ui.Row(c).Gap(6).Children(func() {
 		for i, label := range []string{"插件", "MCP", "技能"} {

@@ -116,6 +116,9 @@ type App struct {
 	sessions map[string]*Session
 	order    []string // recent thread ids, in sidebar order
 	current  *Session
+	// catalogs is what each conversation's engine announced it carries, by
+	// thread id, for the extension page and the $ picker.
+	catalogs map[string]engineCatalog
 
 	archived  []codex.SessionInfo
 	models    []codex.Model
@@ -354,6 +357,7 @@ func New() *App {
 	cwd, _ := os.Getwd()
 	app := &App{
 		sessions:       map[string]*Session{},
+		catalogs:       map[string]engineCatalog{},
 		backends:       map[agentapi.Kind]agentapi.Backend{},
 		agent:          agentapi.KindCodex,
 		cwd:            cwd,
@@ -1570,6 +1574,17 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		s.finishTurn(turn.ID, turn.Status, turn.Duration)
 		s.Info.UpdatedAt = time.Now()
 		a.touch(s.Info.ID)
+	case "agent/catalog":
+		var p struct {
+			ThreadID string        `json:"threadId"`
+			Catalog  engineCatalog `json:"catalog"`
+		}
+		if json.Unmarshal(params, &p) == nil && p.ThreadID != "" {
+			if a.catalogs == nil {
+				a.catalogs = map[string]engineCatalog{}
+			}
+			a.catalogs[p.ThreadID] = p.Catalog
+		}
 	case "item/started", "item/completed":
 		var p struct {
 			Item     json.RawMessage `json:"item"`
@@ -1884,6 +1899,7 @@ func (a *App) answer(ap *Approval, value string) {
 	}
 	var result any
 	var replies []codex.UserReply
+	var formAnswers map[string]map[string][]string
 	switch ap.Kind {
 	case "command", "fileChange":
 		result = map[string]any{"decision": value}
@@ -1898,10 +1914,10 @@ func (a *App) answer(ap *Approval, value string) {
 		}
 		result = map[string]any{"permissions": perms, "scope": "turn"}
 	case "userInput":
-		answers := questionAnswers(ap.Questions, value == "submit")
-		result = map[string]any{"answers": answers}
+		formAnswers = questionAnswers(ap.Questions, value == "submit")
+		result = map[string]any{"answers": formAnswers}
 		for _, q := range ap.Questions {
-			if answer, ok := answers[q.ID]; ok {
+			if answer, ok := formAnswers[q.ID]; ok {
 				displayed := answer["answers"][0]
 				if q.IsSecret {
 					displayed = "••••••"
@@ -1927,12 +1943,17 @@ func (a *App) answer(ap *Approval, value string) {
 		result = reply
 	}
 	if cli.Kind() == agentapi.KindClaude {
-		// Claude Code's CLI answers with a decision word. The Codex-shaped
-		// payloads for permissions and forms carry none, and a payload the
-		// engine cannot read is a refusal — so the decision goes across on
-		// its own.
-		result = map[string]any{"decision": value}
-		replies = nil
+		// An approval goes across as a decision word: the Codex-shaped
+		// payloads for permissions carry none, and a payload the engine
+		// cannot read is a refusal. A question is different — its tool is
+		// waiting for the answers — so those go back as themselves, and a
+		// form left unanswered is a refusal.
+		if ap.Kind == "userInput" && len(formAnswers) > 0 {
+			result = map[string]any{"answers": formAnswers}
+		} else {
+			result = map[string]any{"decision": value}
+			replies = nil
+		}
 	}
 	s := a.session(ap.ThreadID)
 	if ap.ThreadID == "" {

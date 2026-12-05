@@ -68,6 +68,14 @@ func (a *App) ensureDollarCatalog() {
 	}
 	cli := a.codexClient()
 	if cli == nil {
+		// Claude Code answers none of the Codex catalog calls; it announces
+		// its commands and skills when a conversation starts, and those are
+		// the candidates here.
+		if catalog, ok := a.catalogFor(thread); ok && len(catalogItems(catalog)) > 0 {
+			d.items = catalogItems(catalog)
+			d.loaded = time.Now()
+			return
+		}
 		d.failed = true
 		return
 	}
@@ -195,6 +203,20 @@ func (a *App) dollarOptions(query string) []composerOption {
 			continue
 		}
 		label := "$" + item.Name
+		if strings.HasPrefix(item.Path, "claude://") {
+			// Claude Code takes these by name, so they go into the draft as
+			// the command itself rather than as a file reference.
+			detail := "Claude 命令"
+			if item.Type == "skill" {
+				detail = "Claude 技能"
+			}
+			options = append(options, composerOption{label: label, detail: detail, icon: kit.Wrench, choose: func() {
+				a.selectComposerToken("$")
+				a.insertComposer("/" + item.Name)
+				d.open = false
+			}})
+			continue
+		}
 		detail := "技能"
 		if strings.HasPrefix(item.Path, "plugin://") {
 			detail = "插件"

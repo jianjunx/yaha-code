@@ -33,6 +33,41 @@ type event struct {
 	PermissionMode    string                      `json:"permissionMode"`
 	ModelUsage        map[string]tokenUsageDetail `json:"modelUsage"`
 	PermissionDenials []json.RawMessage           `json:"permission_denials"`
+
+	// Hook events: the CLI runs one hook at a time and reports both ends.
+	HookID    string `json:"hook_id"`
+	HookName  string `json:"hook_name"`
+	HookEvent string `json:"hook_event"`
+	Output    string `json:"output"`
+	Stdout    string `json:"stdout"`
+	StderrOut string `json:"stderr"`
+	ExitCode  *int   `json:"exit_code"`
+	Outcome   string `json:"outcome"`
+
+	// ParentToolUseID is set on messages a subagent wrote.
+	ParentToolUseID string `json:"parent_tool_use_id"`
+
+	// The init event names everything the session carries.
+	SlashCommands         []string     `json:"slash_commands"`
+	Skills                []string     `json:"skills"`
+	Agents                []string     `json:"agents"`
+	Plugins               []pluginInit `json:"plugins"`
+	MCPServers            []mcpInit    `json:"mcp_servers"`
+	AdditionalDirectories []string     `json:"additional_directories"`
+	ServedByAnthropic     bool         `json:"served_by_anthropic"`
+}
+
+type pluginInit struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Source  string `json:"source"`
+	Path    string `json:"path"`
+}
+
+type mcpInit struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Source string `json:"source"`
 }
 
 type tokenUsage struct {
@@ -102,13 +137,24 @@ type canUseTool struct {
 func (c *Client) handleEvent(p *sessionProc, ev event) {
 	switch ev.Type {
 	case "system":
-		if ev.Subtype == "init" {
+		switch ev.Subtype {
+		case "init":
 			p.mu.Lock()
 			if ev.Model != "" {
 				p.model = ev.Model
 			}
 			p.mu.Unlock()
-			c.logln("claude: session %s model=%s mode=%s", p.threadID, ev.Model, ev.PermissionMode)
+			catalog := catalogOf(ev)
+			c.mu.Lock()
+			c.catalog = catalog
+			c.mu.Unlock()
+			c.notifyf("agent/catalog", map[string]any{"threadId": p.threadID, "catalog": catalog})
+			c.logln("claude: session %s model=%s mode=%s commands=%d skills=%d mcp=%d",
+				p.threadID, ev.Model, ev.PermissionMode, len(catalog.Commands), len(catalog.Skills), len(catalog.MCPServers))
+		case "hook_started":
+			c.startHook(p, ev)
+		case "hook_response":
+			c.finishHook(p, ev)
 		}
 	case "stream_event":
 		c.handleStream(p, ev)
@@ -125,14 +171,33 @@ func (c *Client) handleEvent(p *sessionProc, ev event) {
 	}
 }
 
+// currentTurn is the turn these events belong to. The CLI can start a turn
+// nobody asked for: a message queued while the last turn was still running
+// begins after that turn's result, when the turn id has been cleared. Opening
+// one here, and telling the page, keeps those items out of an empty turn.
+func (c *Client) currentTurn(p *sessionProc) string {
+	p.mu.Lock()
+	turn := p.turn
+	p.mu.Unlock()
+	if turn != "" {
+		return turn
+	}
+	p.mu.Lock()
+	if p.turn == "" {
+		p.turn = newUUID()
+	}
+	turn = p.turn
+	p.mu.Unlock()
+	c.notifyf("turn/started", map[string]any{"threadId": p.threadID, "turn": map[string]any{"id": turn}})
+	return turn
+}
+
 func (c *Client) handleStream(p *sessionProc, ev event) {
 	var inner streamInner
 	if err := json.Unmarshal(ev.Event, &inner); err != nil {
 		return
 	}
-	p.mu.Lock()
-	turn := p.turn
-	p.mu.Unlock()
+	turn := c.currentTurn(p)
 	switch inner.Type {
 	case "content_block_start":
 		if inner.ContentBlock == nil {
@@ -187,9 +252,7 @@ func (c *Client) handleAssistant(p *sessionProc, ev event) {
 	if id == "" {
 		id = ev.UUID
 	}
-	p.mu.Lock()
-	turn := p.turn
-	p.mu.Unlock()
+	turn := c.currentTurn(p)
 
 	for i, b := range blocks {
 		bid := id
@@ -199,6 +262,10 @@ func (c *Client) handleAssistant(p *sessionProc, ev event) {
 		switch b.Type {
 		case "text":
 			if b.Text == "" {
+				continue
+			}
+			if ev.ParentToolUseID != "" {
+				c.appendToTool(p, ev.ParentToolUseID, b.Text)
 				continue
 			}
 			c.notifyf("item/completed", map[string]any{"threadId": p.threadID, "turnId": turn, "item": itemJSON(agentItemWith(bid, b.Text))})
@@ -254,7 +321,7 @@ func (c *Client) finishTool(p *sessionProc, b block, turn string) {
 	if item == nil {
 		return
 	}
-	item.Output = contentString(b.Content)
+	item.Output = toolOutput(b.Content)
 	if item.Kind == codex.KindCommand {
 		exit := 0
 		if b.IsError {
@@ -303,6 +370,9 @@ func (c *Client) handleResult(p *sessionProc, ev event) {
 	if ev.IsError || (ev.Subtype != "" && ev.Subtype != "success") {
 		status = "failed"
 	}
+	c.logln("claude: turn %s %s in %dms cost=$%.4f turns=%d denials=%d tokens=%d/%d",
+		turn, status, ev.DurationMs, ev.TotalCostUSD, ev.NumTurns, len(ev.PermissionDenials),
+		ev.Usage.InputTokens, ev.Usage.OutputTokens)
 	turnPayload := map[string]any{
 		"id": turn, "status": status, "durationMs": ev.DurationMs,
 	}
@@ -430,6 +500,36 @@ func toolItem(b block) *codex.Item {
 			ID: b.ID, Kind: codex.KindFileChange, Status: "inProgress",
 			Changes: []codex.Change{{Path: path, Kind: kind, Diff: diff}},
 		}
+	case "TodoWrite":
+		var in struct {
+			Todos []struct {
+				Content    string `json:"content"`
+				Status     string `json:"status"`
+				ActiveForm string `json:"activeForm"`
+			} `json:"todos"`
+		}
+		_ = json.Unmarshal(b.Input, &in)
+		if len(in.Todos) == 0 {
+			return nil
+		}
+		var lines []string
+		for _, todo := range in.Todos {
+			box := "[ ]"
+			switch todo.Status {
+			case "completed":
+				box = "[x]"
+			case "in_progress":
+				box = "[>]"
+			}
+			line := "- " + box + " " + todo.Content
+			if todo.Status == "in_progress" && todo.ActiveForm != "" {
+				line += "（" + todo.ActiveForm + "）"
+			}
+			lines = append(lines, line)
+		}
+		// A turn's plan is one card that grows, not a stack of them.
+		return &codex.Item{ID: "claude-plan", Kind: codex.KindPlan, Status: "inProgress",
+			Text: strings.Join(lines, "\n")}
 	default:
 		args := ""
 		if len(b.Input) > 0 {
@@ -493,6 +593,10 @@ func itemJSON(it *codex.Item) map[string]any {
 			changes = append(changes, map[string]any{"path": ch.Path, "kind": ch.Kind, "diff": ch.Diff})
 		}
 		out["changes"] = changes
+	case codex.KindPlan:
+		out["text"] = it.Text
+	case codex.KindHookPrompt:
+		out["fragments"] = []map[string]any{{"text": it.Text}}
 	case codex.KindMCPTool:
 		out["tool"] = it.Tool
 		out["server"] = it.Server
@@ -520,23 +624,79 @@ func decodeBlocks(raw json.RawMessage) []block {
 }
 
 // contentString reads a tool_result's payload, which is a string or blocks.
-func contentString(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
+
+// catalogOf collects what the CLI says it carries into the shape the page
+// reads.
+func catalogOf(ev event) Catalog {
+	catalog := Catalog{
+		Commands:       ev.SlashCommands,
+		Skills:         ev.Skills,
+		Agents:         ev.Agents,
+		Directories:    ev.AdditionalDirectories,
+		Model:          ev.Model,
+		Native:         ev.ServedByAnthropic,
+		PermissionMode: ev.PermissionMode,
 	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+	for _, server := range ev.MCPServers {
+		catalog.MCPServers = append(catalog.MCPServers, MCPServer(server))
 	}
-	var blocks []block
-	if json.Unmarshal(raw, &blocks) == nil {
-		var b strings.Builder
-		for _, block := range blocks {
-			if block.Text != "" {
-				b.WriteString(block.Text)
-			}
+	for _, plugin := range ev.Plugins {
+		catalog.Plugins = append(catalog.Plugins, Plugin{Name: plugin.Name, Version: plugin.Version, Source: plugin.Source})
+	}
+	return catalog
+}
+
+// startHook shows a hook the CLI is running inside a turn. The ones that run
+// before any turn — session start and the like — are not this page's
+// business, so they are left out rather than opening a turn for them.
+func (c *Client) startHook(p *sessionProc, ev event) {
+	if ev.HookID == "" {
+		return
+	}
+	p.mu.Lock()
+	turn := p.turn
+	if turn == "" {
+		p.mu.Unlock()
+		return
+	}
+	item := &codex.Item{ID: ev.HookID, Kind: codex.KindHookPrompt, Status: "inProgress", Text: ev.HookName}
+	p.items[item.ID] = item
+	p.mu.Unlock()
+	c.notifyf("item/started", map[string]any{"threadId": p.threadID, "turnId": turn, "item": itemJSON(item)})
+}
+
+// finishHook closes the hook item the CLI started, with what the hook said.
+func (c *Client) finishHook(p *sessionProc, ev event) {
+	p.mu.Lock()
+	turn := p.turn
+	item := p.items[ev.HookID]
+	p.mu.Unlock()
+	if item == nil || turn == "" {
+		return
+	}
+	item.Text = truncate(firstNonEmpty(ev.Output, ev.Stdout, ev.StderrOut), 4000)
+	item.Status, item.Complete = "completed", true
+	if (ev.Outcome != "" && ev.Outcome != "success") || (ev.ExitCode != nil && *ev.ExitCode != 0) {
+		item.Status = "failed"
+	}
+	c.notifyf("item/completed", map[string]any{"threadId": p.threadID, "turnId": turn, "item": itemJSON(item)})
+}
+
+// appendToTool adds what a subagent said to the tool that spawned it: the
+// subagent has no card of its own, and the tool's card is where a person
+// looks for what it did.
+func (c *Client) appendToTool(p *sessionProc, toolUseID, text string) {
+	p.mu.Lock()
+	state := p.tools[toolUseID]
+	var item *codex.Item
+	if state != nil {
+		item = p.items[state.itemID]
+	}
+	if item != nil {
+		if item.Output != "" {
+			item.Output += "\n\n"
 		}
-		return b.String()
+		item.Output += text
 	}
-	return string(raw)
+	p.mu.Unlock()
 }
