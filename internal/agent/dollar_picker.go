@@ -19,11 +19,16 @@ type dollarPicker struct {
 	failed              bool
 	loaded              time.Time
 	items, chosen       []codex.UserPart
+	// note explains why there is nothing to show, when that is not a failure.
+	note string
 }
 
 func (d *dollarPicker) status() string {
 	if d.loading > 0 {
 		return "正在加载…"
+	}
+	if d.note != "" {
+		return d.note
 	}
 	if d.failed {
 		return "部分候选未能加载，重新输入 $ 可重试"
@@ -70,10 +75,15 @@ func (a *App) ensureDollarCatalog() {
 	if cli == nil {
 		// Claude Code answers none of the Codex catalog calls; it announces
 		// its commands and skills when a conversation starts, and those are
-		// the candidates here.
+		// the candidates here. Before that first message there is a CLI but
+		// nothing said yet, which is not a failure.
 		if catalog, ok := a.catalogFor(thread); ok && len(catalogItems(catalog)) > 0 {
 			d.items = catalogItems(catalog)
 			d.loaded = time.Now()
+			return
+		}
+		if a.claudeSession() {
+			d.note = "Claude Code 还没启动：先发一条消息，它的技能和命令就会出现在这里"
 			return
 		}
 		d.failed = true

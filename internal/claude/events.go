@@ -193,6 +193,12 @@ func (c *Client) currentTurn(p *sessionProc) string {
 }
 
 func (c *Client) handleStream(p *sessionProc, ev event) {
+	// A subagent's streamed text is carried by its assistant message, which
+	// lands on the tool that spawned it; drawing it here would put a
+	// subagent's words in the main conversation.
+	if ev.ParentToolUseID != "" {
+		return
+	}
 	var inner streamInner
 	if err := json.Unmarshal(ev.Event, &inner); err != nil {
 		return
@@ -281,6 +287,11 @@ func (c *Client) handleAssistant(p *sessionProc, ev event) {
 			if item == nil {
 				continue
 			}
+			if item.Kind == codex.KindPlan && turn != "" {
+				// A plan belongs to the turn that drew it: a later turn's plan
+				// must be its own card, not an edit of the earlier one.
+				item.ID += "-" + turn
+			}
 			p.mu.Lock()
 			p.tools[b.ID] = &toolState{itemID: item.ID, input: b.Input}
 			p.items[item.ID] = item
@@ -321,7 +332,14 @@ func (c *Client) finishTool(p *sessionProc, b block, turn string) {
 	if item == nil {
 		return
 	}
-	item.Output = toolOutput(b.Content)
+	result := toolOutput(b.Content)
+	switch {
+	case item.Output != "" && result != "":
+		// A subagent's narration is already here; the result closes it.
+		item.Output += "\n\n" + result
+	case result != "":
+		item.Output = result
+	}
 	if item.Kind == codex.KindCommand {
 		exit := 0
 		if b.IsError {
@@ -601,7 +619,13 @@ func itemJSON(it *codex.Item) map[string]any {
 		out["tool"] = it.Tool
 		out["server"] = it.Server
 		out["arguments"] = it.Args
-		out["result"] = it.Result
+		// The page reads a tool's output as its result; the item keeps the
+		// text in Output, so a plain string is what goes across.
+		result := it.Result
+		if result == "" {
+			result = it.Output
+		}
+		out["result"] = result
 	}
 	return out
 }

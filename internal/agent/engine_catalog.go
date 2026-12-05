@@ -64,15 +64,22 @@ func (a *App) claudeSession() bool {
 // so they enter the draft as text rather than as a file reference.
 func catalogItems(catalog engineCatalog) []codex.UserPart {
 	var items []codex.UserPart
-	for _, name := range catalog.Commands {
-		if name != "" {
-			items = append(items, codex.UserPart{Type: "command", Name: name, Path: "claude://" + name})
-		}
-	}
+	// The CLI lists a skill both as a command and as a skill; one entry is
+	// enough, and asking for it is the same either way.
+	seen := map[string]bool{}
 	for _, name := range catalog.Skills {
-		if name != "" {
-			items = append(items, codex.UserPart{Type: "skill", Name: name, Path: "claude://" + name})
+		if name == "" || seen[name] {
+			continue
 		}
+		seen[name] = true
+		items = append(items, codex.UserPart{Type: "skill", Name: name, Path: "claude://" + name})
+	}
+	for _, name := range catalog.Commands {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		items = append(items, codex.UserPart{Type: "command", Name: name, Path: "claude://" + name})
 	}
 	return items
 }

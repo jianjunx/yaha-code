@@ -433,3 +433,24 @@ func TestClaudeQuestionsAnswerWithTheAnswers(t *testing.T) {
 		t.Fatal("no answer reached the engine")
 	}
 }
+
+// A skill is listed as both a command and a skill; the panel shows it once.
+func TestCatalogItemsDoNotRepeatNames(t *testing.T) {
+	items := catalogItems(engineCatalog{
+		Commands: []string{"ponytail:ponytail", "doctor"},
+		Skills:   []string{"ponytail:ponytail", "deep-research"},
+	})
+	if len(items) != 3 {
+		t.Fatalf("items = %+v", items)
+	}
+	seen := map[string]string{}
+	for _, item := range items {
+		if seen[item.Name] != "" {
+			t.Fatalf("%q appears twice", item.Name)
+		}
+		seen[item.Name] = item.Type
+	}
+	if seen["ponytail:ponytail"] != "skill" || seen["doctor"] != "command" {
+		t.Fatalf("seen = %+v", seen)
+	}
+}

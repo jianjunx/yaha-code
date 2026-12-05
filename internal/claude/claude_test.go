@@ -897,4 +897,68 @@ func TestSubagentTextLandsOnItsTool(t *testing.T) {
 			t.Fatalf("a subagent message became its own item: %v", methods)
 		}
 	}
+	// Its streamed deltas must not draw one either.
+	before := len(methods)
+	c.handleEvent(p, event{Type: "stream_event", ParentToolUseID: "toolu_task", APIMessageID: "msg_3",
+		Event: json.RawMessage(`{"type":"content_block_start","index":0,"content_block":{"type":"text"}}`)})
+	if len(methods) != before {
+		t.Fatalf("a subagent's deltas made an item: %v", methods[before:])
+	}
+}
+
+// A plan belongs to its turn: the next turn's plan is its own card, never an
+// edit of the one above it.
+func TestPlanCardBelongsToItsTurn(t *testing.T) {
+	var ids []string
+	c := &Client{notify: func(method string, params json.RawMessage) {
+		if method != "item/started" {
+			return
+		}
+		var p struct {
+			Item struct{ ID string } `json:"item"`
+		}
+		if json.Unmarshal(params, &p) == nil {
+			ids = append(ids, p.Item.ID)
+		}
+	}}
+	p := &sessionProc{threadID: "t", turn: "turn-one", tools: map[string]*toolState{}, msgs: map[string]*msgState{}, items: map[string]*codex.Item{}}
+	c.handleEvent(p, event{Type: "assistant",
+		Message: json.RawMessage(`{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_plan","name":"TodoWrite","input":{"todos":[{"content":"读代码","status":"in_progress"}]}}]}`)})
+	if len(ids) != 1 || ids[0] != "claude-plan-turn-one" {
+		t.Fatalf("plan ids = %v", ids)
+	}
+}
+
+// The result of a tool that ran a subagent closes its narration; it must not
+// erase what the subagent said along the way.
+func TestSubagentResultKeepsTheNarration(t *testing.T) {
+	var completed *codex.Item
+	c := &Client{notify: func(method string, params json.RawMessage) {
+		if method != "item/completed" {
+			return
+		}
+		var p struct {
+			Item json.RawMessage `json:"item"`
+		}
+		if json.Unmarshal(params, &p) == nil {
+			completed = codex.ParseItem(p.Item)
+		}
+	}}
+	p := &sessionProc{threadID: "t", turn: "turn", tools: map[string]*toolState{}, msgs: map[string]*msgState{}, items: map[string]*codex.Item{}}
+	parent := &codex.Item{ID: "item_task", Kind: codex.KindMCPTool, Tool: "Task"}
+	p.tools["toolu_task"] = &toolState{itemID: "item_task"}
+	p.items["item_task"] = parent
+	c.handleEvent(p, event{Type: "assistant", ParentToolUseID: "toolu_task",
+		Message: json.RawMessage(`{"id":"msg_2","content":[{"type":"text","text":"我先看一下目录。"}]}`)})
+	c.finishTool(p, block{Type: "tool_result", ToolUseID: "toolu_task", Content: json.RawMessage(`"最终报告"`)}, "turn")
+	if completed == nil {
+		t.Fatal("no completed item")
+	}
+	// The page reads a tool's output as its result, so that is where the
+	// narration has to survive.
+	for _, want := range []string{"我先看一下目录。", "最终报告"} {
+		if !strings.Contains(completed.Result, want) {
+			t.Fatalf("result missing %q: %q", want, completed.Result)
+		}
+	}
 }
