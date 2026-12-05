@@ -18,6 +18,7 @@ type state struct {
 	Approval         string `json:"approval"`
 	ApprovalReviewer string `json:"approvalReviewer,omitempty"`
 	Sandbox          string `json:"sandbox"`
+	ClaudeMode       string `json:"claudeMode,omitempty"`
 	Theme            string `json:"theme"`
 	SidebarOpen      bool   `json:"sidebarOpen"`
 	Workspace        string `json:"workspace"`
@@ -166,6 +167,7 @@ func (a *App) saveState() {
 		Approval:                a.approvalPolicy,
 		ApprovalReviewer:        a.approvalReviewer,
 		Sandbox:                 a.sandbox,
+		ClaudeMode:              a.claudeMode,
 		Theme:                   a.themeMode,
 		SidebarOpen:             !a.collapsed,
 		Workspace:               a.cwd,

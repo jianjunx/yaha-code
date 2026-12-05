@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
@@ -72,7 +73,46 @@ func (a *App) taskProjectBar(c *ui.Context) {
 			a.taskProjectQuery = ""
 		})
 		a.taskProjectPicker(c, project)
+		a.taskAgentChip(c)
 	})
+}
+
+// taskAgentChip picks the engine the task runs on. It sits after the project
+// because, like the project, it is a choice about the task rather than about
+// the conversation: the two engines share one window and one sidebar.
+func (a *App) taskAgentChip(c *ui.Context) {
+	label := "选择 Agent"
+	if a.agentReady(a.agent) {
+		label = agentLabel(a.agent)
+	}
+	tint := design.Ink3
+	if a.agent == agentapi.KindClaude {
+		tint = kit.ClaudeMark
+	}
+	b := a.taskContextButtonTint(c, engineIcon(a.agent), tint, label, "选择 Agent")
+	b.PopoverMenuButton(func(m *ui.Menu) {
+		for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+			if !a.agentReady(kind) {
+				m.Item(agentLabel(kind) + "（未安装）").Disabled(true)
+				continue
+			}
+			if m.Item(agentLabel(kind)).Checked(a.agent == kind).Chosen() {
+				a.selectAgent(kind)
+			}
+		}
+		if !a.agentReady(agentapi.KindCodex) || !a.agentReady(agentapi.KindClaude) {
+			m.Separator()
+			if !a.agentReady(agentapi.KindCodex) {
+				m.Item("Codex：npm install -g @openai/codex").Disabled(true)
+			}
+			if !a.agentReady(agentapi.KindClaude) {
+				m.Item("Claude Code：npm install -g @anthropic-ai/claude-code").Disabled(true)
+			}
+		}
+	}, ui.PopoverMenuButtonOptions{At: ui.AnchorTopStart, Self: ui.AnchorBottomStart})
+	if !a.agentReady(agentapi.KindCodex) && !a.agentReady(agentapi.KindClaude) {
+		b.Disabled(true).Tooltip("未检测到 Codex 或 Claude Code")
+	}
 }
 
 func (a *App) composerBranchChip(c *ui.Context) {
@@ -102,11 +142,17 @@ func (a *App) composerBranchChip(c *ui.Context) {
 }
 
 func (a *App) taskContextButton(c *ui.Context, icon *ui.SVG, title, label string) ui.Element {
+	return a.taskContextButtonTint(c, icon, design.Ink3, title, label)
+}
+
+// taskContextButtonTint is the same chip with a say in the mark's color, for
+// a logo that is part of what it names.
+func (a *App) taskContextButtonTint(c *ui.Context, icon *ui.SVG, tint ui.Color, title, label string) ui.Element {
 	b := ui.ButtonBase(c).Height(26).MaxWidthPercent(48).PaddingX(8).Gap(6).
 		AlignItems(ui.Center).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Label(label).Children(func() {
-		ui.Icon(c, icon).FontSize(13).TextColor(design.Ink3).Shrink(0)
+		ui.Icon(c, icon).FontSize(13).TextColor(tint).Shrink(0)
 		ui.Text(c, title).FontSize(12).TextColor(design.Ink).SingleLine().Ellipsis("…").Shrink(1)
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Ink3).Shrink(0)
 	})

@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
@@ -264,8 +265,12 @@ func (a *App) loadHookReview() {
 }
 
 func (a *App) loadHooks(settings bool) {
-	cli := a.cli
-	if a.conn != ConnReady {
+	cli := a.codexClient()
+	notConnected := "Codex 尚未连接"
+	if a.agent != agentapi.KindCodex {
+		cli = nil
+		notConnected = "Hooks 面板只支持 Codex；Claude Code 的 hooks 请在 ~/.claude/settings.json 里配置"
+	} else if a.conn != ConnReady {
 		cli = nil
 	}
 
@@ -287,7 +292,7 @@ func (a *App) loadHooks(settings bool) {
 				if a.hookReview != review {
 					return
 				}
-				review.busy, review.err = false, "Codex 尚未连接"
+				review.busy, review.err = false, notConnected
 				if localErr != nil {
 					review.err = settingsError(localErr)
 				}
@@ -368,7 +373,7 @@ func (a *App) setHookEnabled(review *hookReview, hook hookEntry, enabled bool) {
 }
 
 func (a *App) writeHookState(review *hookReview, hook hookEntry, value map[string]any) {
-	cli := a.cli
+	cli := a.codexClient()
 	if cli == nil || review.busy || a.hookReview != review || a.workdir() != review.root || hook.IsManaged || hook.Key == "" {
 		return
 	}

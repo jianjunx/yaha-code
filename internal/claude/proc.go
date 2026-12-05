@@ -1,0 +1,485 @@
+package claude
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"my-codex/internal/codex"
+)
+
+// sessionProc is one CLI process serving one conversation. It stays up
+// between turns, so a follow-up costs no cold start.
+type sessionProc struct {
+	threadID string
+	path     string
+	dir      string
+
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout io.Reader
+	exit   chan struct{}
+
+	mu     sync.Mutex
+	turn   string
+	model  string
+	opts   codex.ThreadOptions
+	resume bool
+	broken bool
+
+	// tools remembers a tool_use block by the CLI's id, so its result can
+	// find the item it completes.
+	tools map[string]*toolState
+	// msgs remembers a streamed assistant message so deltas and the final
+	// message land on one item.
+	msgs map[string]*msgState
+	// items are the tool items this session has shown, by item id.
+	items map[string]*codex.Item
+
+	stderr *lineBuffer
+}
+
+type toolState struct {
+	itemID string
+	input  json.RawMessage
+}
+
+// msgState marks a streamed message so its deltas and its final copy land
+// on one item.
+type msgState struct{}
+
+// ensureProc returns the running process for a conversation, starting one
+// when needed and restarting it when an option the CLI only takes at launch
+// changed — the model or the permission mode.
+func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionProc, error) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil, ErrClosed
+	}
+	p := c.procs[threadID]
+	stage := c.settings[threadID]
+	c.mu.Unlock()
+
+	if p != nil && p.usableFor(opts) {
+		return p, nil
+	}
+	if p != nil {
+		p.stop()
+		c.mu.Lock()
+		if c.procs[threadID] == p {
+			delete(c.procs, threadID)
+		}
+		c.mu.Unlock()
+	}
+
+	stage.CWD = firstNonEmpty(stage.CWD, c.dir)
+	stage.Model, stage.Effort = opts.Model, opts.Effort
+	stage.Approval, stage.Reviewer, stage.Sandbox = opts.Approval, opts.Reviewer, opts.Sandbox
+
+	p = &sessionProc{
+		threadID: threadID,
+		path:     c.path,
+		dir:      stage.CWD,
+		model:    opts.Model,
+		opts:     stage,
+		tools:    map[string]*toolState{},
+		msgs:     map[string]*msgState{},
+		items:    map[string]*codex.Item{},
+		stderr:   &lineBuffer{max: 8 << 10},
+	}
+	if path, err := transcriptPath(threadID, stage.CWD); err == nil {
+		if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+			p.resume = true
+		}
+	}
+	if err := p.start(); err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	c.procs[threadID] = p
+	c.settings[threadID] = stage
+	c.mu.Unlock()
+	go p.read(c)
+	return p, nil
+}
+
+func (p *sessionProc) usableFor(opts codex.TurnOptions) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.broken {
+		return false
+	}
+	return p.model == opts.Model && p.opts.Approval == opts.Approval &&
+		p.opts.Reviewer == opts.Reviewer && p.opts.Sandbox == opts.Sandbox
+}
+
+// args builds the CLI command line for a conversation.
+func (p *sessionProc) args() []string {
+	args := []string{
+		"-p",
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+		"--verbose",
+		"--include-partial-messages",
+		// "host" alone leaves the CLI to deny on its own; the hidden stdio
+		// flag is what actually routes an ask to this process.
+		"--permission-prompts", "host",
+		"--permission-prompt-tool=stdio",
+		"--permission-mode", claudePermissionMode(p.opts),
+	}
+	if p.resume {
+		args = append(args, "--resume", p.threadID)
+	} else {
+		args = append(args, "--session-id", p.threadID)
+	}
+	if p.model != "" {
+		args = append(args, "--model", p.model)
+	}
+	if p.opts.Effort != "" {
+		args = append(args, "--effort", p.opts.Effort)
+	}
+	return args
+}
+
+// claudePermissionMode maps the composer's permission choice onto the CLI's
+// own modes: "请求批准" asks through the host, "帮我批准" accepts edits,
+// "完全访问" bypasses the checks. The CLI only knows its own enum, so an
+// unknown word here would silently fall back to its default.
+func claudePermissionMode(opts codex.ThreadOptions) string {
+	// The composer's Claude menu sets the mode by name; the policy pair is
+	// only a fallback for callers that do not know Claude's enum.
+	if slices.Contains(claudePermissionModes, opts.Permission) {
+		return opts.Permission
+	}
+	if opts.Sandbox == "danger-full-access" && opts.Approval == "never" {
+		return "bypassPermissions"
+	}
+	if opts.Approval == "on-request" && (opts.Reviewer == "auto_review" || opts.Reviewer == "guardian_subagent") {
+		return "acceptEdits"
+	}
+	return "default"
+}
+
+// claudePermissionModes are the CLI's own permission modes, in the order the
+// composer offers them.
+var claudePermissionModes = []string{"default", "acceptEdits", "plan", "bypassPermissions"}
+
+func (p *sessionProc) start() error {
+	cmd := exec.Command(p.path, p.args()...)
+	cmd.Dir = p.dir
+	cmd.Env = os.Environ()
+	cmd.Stderr = p.stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("启动 claude: %w", err)
+	}
+	p.cmd = cmd
+	p.stdin = stdin
+	p.stdout = stdout
+	p.exit = make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(p.exit)
+	}()
+	return nil
+}
+
+// read consumes the CLI's event stream until the process exits.
+func (p *sessionProc) read(c *Client) {
+	sc := bufio.NewScanner(p.stdout)
+	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if len(strings.TrimSpace(string(line))) == 0 {
+			continue
+		}
+		var ev event
+		if err := json.Unmarshal(line, &ev); err != nil {
+			c.logln("claude: bad event: %v (%s)", err, truncate(string(line), 200))
+			continue
+		}
+		c.handleEvent(p, ev)
+	}
+	p.mu.Lock()
+	p.broken = true
+	turn := p.turn
+	p.turn = ""
+	p.mu.Unlock()
+	if turn != "" {
+		c.notifyf("error", map[string]any{
+			"threadId": p.threadID,
+			"error":    map[string]any{"message": "Claude Code 进程已退出：" + strings.TrimSpace(p.stderr.String())},
+		})
+	}
+	c.mu.Lock()
+	if c.procs[p.threadID] == p {
+		delete(c.procs, p.threadID)
+	}
+	c.mu.Unlock()
+	if c.logf != nil {
+		c.logln("claude: exit session=%s: %s", p.threadID, truncate(strings.TrimSpace(p.stderr.String()), 400))
+	}
+}
+
+func (p *sessionProc) stop() {
+	p.mu.Lock()
+	stdin := p.stdin
+	p.stdin = nil
+	p.broken = true
+	p.mu.Unlock()
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if p.cmd == nil || p.cmd.Process == nil || p.exit == nil {
+		return
+	}
+	select {
+	case <-p.exit:
+	case <-time.After(2 * time.Second):
+		_ = p.cmd.Process.Kill()
+		<-p.exit
+	}
+}
+
+// writeUser sends a user message, as text plus any attached pictures.
+func (p *sessionProc) writeUser(text string, opts codex.TurnOptions) error {
+	content := []map[string]any{}
+	if text != "" {
+		content = append(content, map[string]any{"type": "text", "text": text})
+	}
+	for _, part := range opts.References {
+		if part.Path != "" && part.Type == "file" {
+			content = append(content, map[string]any{"type": "text", "text": "@" + part.Path})
+		}
+	}
+	for _, path := range opts.Images {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("读取图片 %s: %w", path, err)
+		}
+		media := imageMediaType(path)
+		content = append(content, map[string]any{
+			"type": "image",
+			"source": map[string]any{
+				"type": "base64", "media_type": media, "data": base64.StdEncoding.EncodeToString(data),
+			},
+		})
+	}
+	msg := map[string]any{
+		"type":               "user",
+		"message":            map[string]any{"role": "user", "content": content},
+		"parent_tool_use_id": nil,
+		"session_id":         p.threadID,
+	}
+	return p.writeJSON(msg)
+}
+
+func imageMediaType(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	}
+	return "image/png"
+}
+
+// writeControl sends a client control request and returns its id.
+func (p *sessionProc) writeControl(subtype string, request map[string]any) error {
+	if request == nil {
+		request = map[string]any{}
+	}
+	request["subtype"] = subtype
+	return p.writeJSON(map[string]any{
+		"type":       "control_request",
+		"request_id": "req_" + hex.EncodeToString(randomBytes(6)),
+		"request":    request,
+	})
+}
+
+func (p *sessionProc) writeJSON(v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	p.mu.Lock()
+	stdin := p.stdin
+	broken := p.broken
+	p.mu.Unlock()
+	if stdin == nil || broken {
+		return errors.New("Claude Code 进程不在运行")
+	}
+	if _, err := stdin.Write(data); err != nil {
+		return fmt.Errorf("写入 claude: %w", err)
+	}
+	return nil
+}
+
+// controlResponse answers a can_use_tool request with the window's decision.
+func controlResponse(requestID string, reply controlReply, input json.RawMessage) map[string]any {
+	var resp map[string]any
+	if reply.behavior == "allow" {
+		updated := json.RawMessage("{}")
+		if len(input) != 0 {
+			updated = input
+		}
+		var decoded any
+		_ = json.Unmarshal(updated, &decoded)
+		resp = map[string]any{"behavior": "allow", "updatedInput": decoded}
+	} else {
+		resp = map[string]any{"behavior": "deny", "message": reply.message}
+	}
+	return map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": requestID,
+			"response":   resp,
+		},
+	}
+}
+
+func controlError(requestID, message string) map[string]any {
+	return map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "error",
+			"request_id": requestID,
+			"error":      message,
+		},
+	}
+}
+
+// approvalMethod picks the Codex approval shape the page draws for a tool.
+func approvalMethod(tool string) string {
+	switch tool {
+	case "Bash", "BashOutput", "KillShell":
+		return "item/commandExecution/requestApproval"
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		return "item/fileChange/requestApproval"
+	}
+	return "item/permissions/requestApproval"
+}
+
+func approvalParams(threadID string, req canUseTool) json.RawMessage {
+	params := map[string]any{"threadId": threadID, "availableDecisions": []string{"accept", "acceptForSession", "decline", "cancel"}}
+	var input struct {
+		Command     any    `json:"command"`
+		Description string `json:"description"`
+		CWD         string `json:"cwd"`
+		FilePath    string `json:"file_path"`
+		Path        string `json:"path"`
+		Notebook    string `json:"notebook_path"`
+	}
+	_ = json.Unmarshal(req.Input, &input)
+	switch approvalMethod(req.ToolName) {
+	case "item/commandExecution/requestApproval":
+		params["command"] = commandString(input.Command)
+		params["reason"] = input.Description
+		params["cwd"] = input.CWD
+	case "item/fileChange/requestApproval":
+		params["reason"] = "修改 " + firstNonEmpty(input.FilePath, input.Path, input.Notebook)
+		params["grantRoot"] = firstNonEmpty(input.FilePath, input.Path, input.Notebook)
+	default:
+		params["reason"] = "使用工具 " + req.ToolName
+	}
+	data, _ := json.Marshal(params)
+	return data
+}
+
+func commandString(v any) string {
+	switch cmd := v.(type) {
+	case string:
+		return cmd
+	case []any:
+		parts := make([]string, 0, len(cmd))
+		for _, part := range cmd {
+			parts = append(parts, fmt.Sprint(part))
+		}
+		return strings.Join(parts, " ")
+	case []string:
+		return strings.Join(cmd, " ")
+	}
+	return ""
+}
+
+// lineBuffer keeps the tail of the CLI's stderr for the error message.
+type lineBuffer struct {
+	mu   sync.Mutex
+	data []byte
+	max  int
+}
+
+func (b *lineBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.data = append(b.data, p...)
+	if b.max > 0 && len(b.data) > b.max {
+		b.data = b.data[len(b.data)-b.max:]
+	}
+	return len(p), nil
+}
+
+func (b *lineBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.data)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func newUUID() string {
+	b := randomBytes(16)
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	h := hex.EncodeToString(b)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		for i := range b {
+			b[i] = byte(time.Now().UnixNano() >> (i % 8))
+		}
+	}
+	return b
+}

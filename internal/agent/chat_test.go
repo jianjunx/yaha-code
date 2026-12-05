@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
 	"my-codex/internal/workspace"
@@ -36,7 +37,7 @@ func TestConversationDock(t *testing.T) {
 	a.onNotify("turn/plan/updated", json.RawMessage(`{
 		"threadId":"chat", "turnId":"turn", "plan":[{"step":"A pending task","status":"pending"}]
 	}`))
-	a.onRequest(codex.ServerRequest{ID: 7, Method: "item/tool/requestUserInput", Params: json.RawMessage(`{
+	a.onRequestFrom(agentapi.KindCodex, codex.ServerRequest{ID: 7, Method: "item/tool/requestUserInput", Params: json.RawMessage(`{
 		"threadId":"chat", "questions":[{"id":"first","question":"First question"},{"id":"second","question":"Second question"}]
 	}`)})
 	a.collapsed = true
@@ -401,7 +402,7 @@ func TestAsyncFormUsesCardWithoutMarkdownDuplicate(t *testing.T) {
 func TestWriterBusyConversationKeepsDraft(t *testing.T) {
 	a := New()
 	a.collapsed = true
-	a.cli = &codex.Client{}
+	a.cli = codexEngine{&codex.Client{}}
 	s := a.ensureSession(codex.SessionInfo{ID: "locked"})
 	a.current = s
 	s.WriterBusy = true

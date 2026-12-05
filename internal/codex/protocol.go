@@ -68,6 +68,10 @@ type SessionInfo struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	CreatedAt time.Time `json:"createdAt"`
 	Archived  bool      `json:"archived"`
+	// Agent names the engine this thread belongs to. It is not part of the
+	// app-server's payload: the window sets it from the backend that listed
+	// the thread, so two engines can share one sidebar.
+	Agent string `json:"-"`
 }
 
 type threadStatus struct {
@@ -175,6 +179,9 @@ type ThreadOptions struct {
 	Sandbox  string // read-only | workspace-write | danger-full-access
 	Approval string // untrusted | on-request | never
 	Reviewer string
+	// Permission is the engine's own mode, for one whose enum the pair above
+	// cannot spell.
+	Permission string
 }
 
 type threadSettings struct {
@@ -360,6 +367,9 @@ type TurnOptions struct {
 	Approval string
 	Reviewer string
 	Sandbox  string
+	// Permission is the engine's own mode word when it has one — Claude Code
+	// names its modes itself, and its enum is not a pair of policies.
+	Permission string
 	// Images are absolute paths to pictures the model should look at, as
 	// pasted screenshots and attached files.
 	Images []string

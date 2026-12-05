@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
 	"my-codex/internal/workspace"
@@ -91,13 +93,21 @@ type Approval struct {
 	Form          *elicitationForm
 	Busy          bool
 	Raw           json.RawMessage
+	// cli is the engine that asked, so the answer goes back to it.
+	cli agentapi.Backend
 }
 
 // App is the window's state.
 type App struct {
-	win  *mygo.Window
-	cli  *codex.Client
-	conn Conn
+	win *mygo.Window
+	// cli is the engine the composer talks to: the one the new-task picker
+	// selected, or the one the open conversation belongs to. backends holds
+	// every engine that started, so a thread from either opens in its own.
+	cli       agentapi.Backend
+	backends  map[agentapi.Kind]agentapi.Backend
+	engineErr map[agentapi.Kind]error
+	agent     agentapi.Kind
+	conn      Conn
 
 	page Page
 	cwd  string
@@ -125,6 +135,12 @@ type App struct {
 	approvalPolicy   string
 	approvalReviewer string
 	sandbox          string
+	// claudeMode is Claude Code's own permission mode: its enum (default,
+	// acceptEdits, plan, bypassPermissions) is not the pair above.
+	claudeMode string
+	// engineChoices remembers the model and effort each engine was left on,
+	// so switching back does not reset the composer.
+	engineChoices map[agentapi.Kind]engineChoice
 
 	// settingsOpen is the settings sheet over the window, settingsTab the
 	// page of it on screen.
@@ -337,6 +353,8 @@ func New() *App {
 	cwd, _ := os.Getwd()
 	app := &App{
 		sessions:       map[string]*Session{},
+		backends:       map[agentapi.Kind]agentapi.Backend{},
+		agent:          agentapi.KindCodex,
 		cwd:            cwd,
 		model:          "gpt-6.1-terra",
 		effort:         "medium",
@@ -361,6 +379,8 @@ func New() *App {
 		projectTabs:    map[string]projectTabs{},
 		pinned:         map[string]bool{},
 		removed:        map[string]bool{},
+		claudeMode:     "default",
+		engineChoices:  map[agentapi.Kind]engineChoice{},
 		sideW:          defaultSidebarWidth,
 		panelW:         306,
 	}
@@ -447,6 +467,9 @@ func New() *App {
 			app.approvalPolicy = st.Approval
 		}
 		app.approvalReviewer = st.ApprovalReviewer
+		if st.ClaudeMode != "" {
+			app.claudeMode = st.ClaudeMode
+		}
 		if st.Sandbox != "" {
 			app.sandbox = st.Sandbox
 		}
@@ -525,10 +548,23 @@ func Run() error {
 		}
 		a.mu.Lock()
 		a.closed = true
-		cli := a.cli
+		backends := make([]agentapi.Backend, 0, len(a.backends))
+		for _, b := range a.backends {
+			backends = append(backends, b)
+		}
+		if a.cli != nil {
+			backends = append(backends, a.cli)
+		}
 		a.mu.Unlock()
-		if cli != nil {
-			_ = cli.Close()
+		// Every engine has a process of its own to stop, not just the one
+		// the composer happened to show.
+		seen := map[agentapi.Backend]bool{}
+		for _, b := range backends {
+			if b == nil || seen[b] {
+				continue
+			}
+			seen[b] = true
+			_ = b.Close()
 		}
 	})
 	// Quitting with unsaved files asks first, the way an editor does:
@@ -578,90 +614,145 @@ func Run() error {
 	return mygo.App.Run()
 }
 
-// connect starts the app-server, loads the account's threads and models, and
-// publishes everything to the window on the UI thread.
+// connect starts every engine this machine has, then loads the threads and
+// models of the one the new-task picker selected. Codex is preferred; Claude
+// Code stands in when it is the only one installed.
 func (a *App) connect() {
 	go func() {
-		// Keep obsolete reasoning updates in saved history out of provider requests.
-		cli, err := codex.Start(codex.Options{
-			Dir: a.cwd, Args: []string{"-c", "features.reasoning_effort_override=false"},
-		})
-		if err != nil {
-			a.update(func() {
-				a.conn = ConnFailed
-				a.errText = err.Error()
-				a.engineMissing = errors.Is(err, codex.ErrBinaryNotFound)
-			})
-			return
+		type engine struct {
+			kind    agentapi.Kind
+			backend agentapi.Backend
+			err     error
 		}
-		a.mu.Lock()
-		a.cli = cli
-		a.mu.Unlock()
-		cli.Log = func(s string) { fmt.Fprintln(os.Stderr, s) }
-		cli.Notify = func(method string, params json.RawMessage) {
-			a.update(func() { a.onNotify(method, params) })
-		}
-		cli.Request = func(req codex.ServerRequest) {
-			a.update(func() { a.onRequest(req) })
+		results := make(chan engine, 2)
+		for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+			go func(k agentapi.Kind) {
+				var backend agentapi.Backend
+				var err error
+				switch k {
+				case agentapi.KindCodex:
+					backend, err = startCodex(a.cwd)
+				default:
+					backend, err = startClaude(a.cwd)
+				}
+				results <- engine{kind: k, backend: backend, err: err}
+			}(kind)
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cancel()
-		if _, err := cli.Initialize(ctx, codex.ClientInfo{Name: "yaha_code", Title: "Yaha Code"}); err != nil {
-			a.update(func() {
-				a.conn = ConnFailed
-				a.errText = err.Error()
-				a.engineMissing = false
-			})
-			return
+		ready := map[agentapi.Kind]agentapi.Backend{}
+		failures := map[agentapi.Kind]error{}
+		for i := 0; i < 2; i++ {
+			r := <-results
+			if r.err != nil || r.backend == nil {
+				kind := r.kind
+				if r.err == nil {
+					r.err = errors.New("引擎没有启动")
+				}
+				failures[kind] = r.err
+				continue
+			}
+			cli := r.backend
+			cli.SetHooks(func(method string, params json.RawMessage) {
+				a.update(func() { a.onNotify(method, params) })
+			}, func(req codex.ServerRequest) {
+				kind := r.kind
+				a.update(func() { a.onRequestFrom(kind, req) })
+			}, func(line string) { fmt.Fprintln(os.Stderr, line) })
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			err := cli.Initialize(ctx, codex.ClientInfo{Name: "yaha_code", Title: "Yaha Code"})
+			cancel()
+			if err != nil {
+				failures[r.kind] = err
+				_ = cli.Close()
+				continue
+			}
+			ready[r.kind] = cli
 		}
-		live, err := cli.ListThreads(ctx, false, 80)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "list threads:", err)
-		}
-		archived, _ := cli.ListThreads(ctx, true, 40)
-		models, _ := cli.ListModels(ctx)
-		account, signedIn, _ := cli.ReadAccount(ctx)
-		cfg, _ := cli.ReadConfig(ctx)
 
-		a.update(func() {
-			a.conn = ConnReady
-			a.hookReview = nil
-			a.models = models
-			a.account, a.signedIn = account, signedIn
-			a.usage = codex.RateLimits{}
-			a.usageErr = ""
-			a.usageBusy = false
-			a.refreshUsage()
-			if saved := a.projectTabs[projectKey(a.cwd)]; saved.Options == nil && cfg.Model != "" {
-				a.model = cfg.Model
-			} else if saved.Options == nil {
-				for _, m := range models {
-					if m.IsDefault {
-						a.model = m.Model
-					}
+		// The engine the composer was left with, else Codex, else Claude.
+		active := pickAgent(a.agent, ready)
+		if active == agentapi.KindNone {
+			errText := "没有可用的 Agent 引擎"
+			for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+				if err := failures[kind]; err != nil {
+					errText = agentLabel(kind) + "：" + err.Error()
+					break
 				}
 			}
-			if saved := a.projectTabs[projectKey(a.cwd)]; saved.Options == nil && cfg.ReasoningEffort != "" {
-				a.effort = cfg.ReasoningEffort
+			a.update(func() {
+				a.conn = ConnFailed
+				a.errText = errText
+				a.engineMissing = true
+				a.agent = agentapi.KindNone
+				a.cli = nil
+			})
+			return
+		}
+
+		type listing struct {
+			live, archived []codex.SessionInfo
+			models         []codex.Model
+			account        codex.Account
+			signedIn       bool
+			cfg            codex.Config
+		}
+		listings := map[agentapi.Kind]listing{}
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		for kind, cli := range ready {
+			var l listing
+			live, err := cli.ListThreads(ctx, false, 80)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "list threads:", err)
 			}
-			if cfg.Model != "" {
-				a.projectDefaults.Model = cfg.Model
+			for i := range live {
+				live[i].Agent = string(kind)
 			}
-			if cfg.ReasoningEffort != "" {
-				a.projectDefaults.Effort = cfg.ReasoningEffort
+			l.live = live
+			archived, _ := cli.ListThreads(ctx, true, 40)
+			for i := range archived {
+				archived[i].Agent = string(kind)
 			}
-			if cfg.CWD != "" && !a.cwdChosen {
-				a.cwd = cfg.CWD
+			l.archived = archived
+			l.models, _ = cli.ListModels(ctx)
+			l.account, l.signedIn, _ = cli.ReadAccount(ctx)
+			l.cfg, _ = cli.ReadConfig(ctx)
+			listings[kind] = l
+		}
+		cancel()
+
+		a.update(func() {
+			a.backends = ready
+			a.conn = ConnReady
+			a.hookReview = nil
+			a.agent = active
+			a.cli = ready[active]
+
+			// Threads from every engine share the sidebar; each one remembers
+			// which engine can open it.
+			a.archived = nil
+			for kind, cli := range ready {
+				_ = cli
+				l := listings[kind]
+				for _, s := range l.live {
+					a.ensureSession(s)
+					if !slices.Contains(a.order, s.ID) {
+						a.order = append(a.order, s.ID)
+					}
+				}
+				a.archived = append(a.archived, l.archived...)
 			}
-			for _, s := range live {
-				a.ensureSession(s)
-				a.order = append(a.order, s.ID)
+
+			l := listings[active]
+			a.applyEngineInfo(active, l.models, l.account, l.signedIn, l.cfg)
+
+			for _, s := range a.sessions {
+				if s.Info.Agent == "" {
+					s.Info.Agent = string(active)
+				}
 			}
-			a.archived = archived
+
 			// The project comes back with the strip it was left with; only a
 			// project that never had one falls back to the last conversation.
-			// restoreTabs clears lastThread, so keep it for the fallback.
 			last := a.lastThread
 			_, hadTabs := a.projectTabs[projectKey(a.cwd)]
 			a.restoreTabs(projectKey(a.cwd))
@@ -685,12 +776,8 @@ func (a *App) connect() {
 			if a.page == PageHome && !a.cwdChosen && a.startupPrompt == "" && a.draft == "" {
 				a.changeProject(a.defaultTaskProject(), a.refreshTaskGit)
 			}
-			// A panel restored from the last session loads its contents.
 			a.syncPanel()
 			a.refreshTaskGit()
-			// So does the drawer: a terminal left open comes back with a
-			// shell in it, not an empty frame, and takes the keyboard
-			// unless something else was asked for.
 			if a.termOpen && len(a.terms) == 0 {
 				a.ensureTerm()
 			}
@@ -728,6 +815,11 @@ func (a *App) ensureSession(info codex.SessionInfo) *Session {
 		}
 		if info.UpdatedAt.After(s.Info.UpdatedAt) {
 			s.Info.UpdatedAt = info.UpdatedAt
+		}
+		// The engine that listed the thread owns it, and a conversation
+		// started before the owner was known learns it here.
+		if info.Agent != "" {
+			s.Info.Agent = info.Agent
 		}
 		return s
 	}
@@ -853,6 +945,11 @@ func (a *App) openThread(id string) {
 	if cwd := s.Info.CWD; cwd != "" && projectKey(cwd) != projectKey(a.cwd) {
 		a.openProject(cwd)
 	}
+	// The conversation's engine takes the composer with it, so the chips
+	// show the model and permissions it will actually be sent.
+	if cli := a.backendForSession(s); cli != nil && cli.Kind() != a.agent {
+		a.switchEngine(cli.Kind())
+	}
 	a.current = s
 	a.lastThread = id
 	a.saveState()
@@ -863,11 +960,15 @@ func (a *App) openThread(id string) {
 
 // loadThread fetches a thread's turns and fills the transcript.
 func (a *App) loadThread(s *Session) {
-	if s.Loading || a.cli == nil {
+	cli := a.backendForSession(s)
+	if s.Loading || cli == nil {
 		return
 	}
 	s.Loading = true
-	id, cli := s.Info.ID, a.cli
+	id := s.Info.ID
+	if cli == nil {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
@@ -885,6 +986,14 @@ func (a *App) loadThread(s *Session) {
 				s.TurnID = ""
 			}
 			if info.ID != "" {
+				// Opening a conversation never hands it to another engine:
+				// the row keeps the owner it was opened with.
+				if info.Agent == "" {
+					info.Agent = s.Info.Agent
+				}
+				if info.Agent == "" {
+					info.Agent = string(cli.Kind())
+				}
 				s.Info = info
 			}
 			for _, t := range turns {
@@ -1072,11 +1181,12 @@ func (a *App) send() {
 func (a *App) turnOptions(images []string) codex.TurnOptions {
 	return codex.TurnOptions{
 		Model: a.model, Effort: a.selectedEffort(), Approval: a.approvalPolicy,
-		Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Images: images,
+		Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Permission: a.claudeMode,
+		Images: images,
 	}
 }
 
-func (a *App) sendToSession(cli *codex.Client, s *Session, text string, opts codex.TurnOptions, done func(error)) {
+func (a *App) sendToSession(cli agentapi.Backend, s *Session, text string, opts codex.TurnOptions, done func(error)) {
 	if !s.Active {
 		a.startTurn(cli, s, text, opts, done)
 		return
@@ -1097,12 +1207,13 @@ func (a *App) sendToSession(cli *codex.Client, s *Session, text string, opts cod
 	}()
 }
 
-func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text, draft string, opts codex.TurnOptions, restoreDraft func()) {
+func (a *App) startAndSend(cli agentapi.Backend, s *Session, cwd, text, draft string, opts codex.TurnOptions, restoreDraft func()) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	info, err := cli.StartThread(ctx, codex.ThreadOptions{
 		CWD: cwd, Model: opts.Model, Effort: opts.Effort,
 		Sandbox: opts.Sandbox, Approval: opts.Approval, Reviewer: opts.Reviewer,
+		Permission: opts.Permission,
 	})
 	a.update(func() {
 		s.Loading = false
@@ -1117,6 +1228,9 @@ func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text, draft strin
 			info.Name = old.Name
 		}
 		s.Info = info
+		if s.Info.Agent == "" {
+			s.Info.Agent = string(cli.Kind())
+		}
 		a.sessions[info.ID] = s
 		a.touch(info.ID)
 		if a.current == s {
@@ -1128,7 +1242,7 @@ func (a *App) startAndSend(cli *codex.Client, s *Session, cwd, text, draft strin
 	})
 }
 
-func (a *App) startTurn(cli *codex.Client, s *Session, text string, opts codex.TurnOptions, done func(error)) {
+func (a *App) startTurn(cli agentapi.Backend, s *Session, text string, opts codex.TurnOptions, done func(error)) {
 	threadID := s.Info.ID
 	s.Plan, s.planOpen = nil, false
 	s.Active = true
@@ -1214,26 +1328,28 @@ func (a *App) interrupt() { a.interruptTurn(a.current) }
 
 // interruptTurn stops the turn a conversation has in flight.
 func (a *App) interruptTurn(s *Session) {
-	if s == nil || s.WriterBusy || !s.Active || s.Info.ID == "" || a.cli == nil {
+	cli := a.backendForSession(s)
+	if s == nil || s.WriterBusy || !s.Active || s.Info.ID == "" || cli == nil {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_ = a.cli.InterruptTurn(ctx, s.Info.ID, s.TurnID)
+		_ = cli.InterruptTurn(ctx, s.Info.ID, s.TurnID)
 	}()
 }
 
 // archiveThread moves a thread to the Done group, or back out of it.
 func (a *App) archiveThread(id string, archived bool) {
 	s := a.sessions[id]
-	if s == nil || a.cli == nil {
+	cli := a.backendForSession(s)
+	if s == nil || cli == nil {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := a.cli.ArchiveThread(ctx, id, archived)
+		err := cli.ArchiveThread(ctx, id, archived)
 		a.update(func() {
 			if err != nil {
 				a.setNotice("归档失败：" + err.Error())
@@ -1294,14 +1410,15 @@ func (a *App) markUnarchived(id string) {
 // renameThread names a thread, as the server's own automatic title does.
 func (a *App) renameThread(id, name string) {
 	s := a.sessions[id]
-	if s == nil || a.cli == nil || strings.TrimSpace(name) == "" {
+	cli := a.backendForSession(s)
+	if s == nil || cli == nil || strings.TrimSpace(name) == "" {
 		return
 	}
 	name = strings.TrimSpace(name)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := a.cli.SetThreadName(ctx, id, name)
+		err := cli.SetThreadName(ctx, id, name)
 		a.update(func() {
 			if err != nil {
 				a.setNotice("重命名失败：" + err.Error())
@@ -1602,8 +1719,9 @@ func (a *App) touch(id string) {
 	a.order = out
 }
 
-func (a *App) onRequest(req codex.ServerRequest) {
-	ap := &Approval{ReqID: req.ID, Raw: req.Params}
+func (a *App) onRequestFrom(kind agentapi.Kind, req codex.ServerRequest) {
+	backend := a.backends[kind]
+	ap := &Approval{ReqID: req.ID, Raw: req.Params, cli: backend}
 	var identity struct {
 		ThreadID string `json:"threadId"`
 	}
@@ -1673,8 +1791,8 @@ func (a *App) onRequest(req codex.ServerRequest) {
 			Questions []InputQuestion `json:"questions"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil || len(p.Questions) == 0 {
-			if a.cli != nil {
-				_ = a.cli.RespondError(req.ID, -32602, "missing questions")
+			if backend != nil {
+				_ = backend.RespondError(req.ID, -32602, "missing questions")
 			}
 			return
 		}
@@ -1684,15 +1802,17 @@ func (a *App) onRequest(req codex.ServerRequest) {
 	case "mcpServer/elicitation/request":
 		form, err := parseElicitation(req.Params)
 		if err != nil {
-			if a.cli != nil {
-				_ = a.cli.RespondError(req.ID, -32602, err.Error())
+			if backend != nil {
+				_ = backend.RespondError(req.ID, -32602, err.Error())
 			}
 			return
 		}
 		ap.Kind, ap.Title, ap.Form = "elicitation", form.ServerName, form
 	default:
-		if err := a.cli.RespondError(req.ID, -32601, "unsupported: "+req.Method); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+		if backend != nil {
+			if err := backend.RespondError(req.ID, -32601, "unsupported: "+req.Method); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
 		}
 		return
 	}
@@ -1729,7 +1849,7 @@ func (a *App) answer(ap *Approval, value string) {
 		a.answerAsyncForm(ap, value)
 		return
 	}
-	cli := a.cli
+	cli := ap.cli
 	if ap.Busy || cli == nil {
 		return
 	}

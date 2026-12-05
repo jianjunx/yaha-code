@@ -73,9 +73,9 @@ func (a *App) extensionJob(change func(context.Context, *codex.Client) error) {
 	if x.busy {
 		return
 	}
-	cli := a.cli
+	cli := a.codexClient()
 	if cli == nil {
-		x.err = "Codex 尚未连接"
+		x.err = "扩展与技能面板只支持 Codex"
 		return
 	}
 	root, section, catalog := a.workdir(), x.section, x.catalog

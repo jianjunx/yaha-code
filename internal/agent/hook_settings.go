@@ -322,7 +322,7 @@ func (a *App) saveHookDraft(draft hookDraft, remove bool) {
 	}
 	path := state.docs[draft.scope].path
 	expected := state.docs[draft.scope].data
-	cli, root := a.cli, state.root
+	root := state.root
 	state.busy = true
 	state.err = ""
 	go func() {
@@ -342,7 +342,7 @@ func (a *App) saveHookDraft(draft hookDraft, remove bool) {
 		if remove {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			err = deleteHookDraft(ctx, cli, root, path, expected, draft)
+			err = deleteHookDraft(ctx, a.codexClient(), root, path, expected, draft)
 		} else {
 			err = writeHookDraft(path, expected, draft, false)
 		}

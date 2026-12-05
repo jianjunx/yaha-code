@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 	"my-codex/internal/workspace"
@@ -116,6 +117,16 @@ func (t Tab) tabTitle() string {
 func (t Tab) icon() *ui.SVG {
 	switch t.Kind {
 	case TabThread:
+		// The strip's icon is the engine that answers: a conversation from
+		// either engine opens on the tab as itself.
+		if t.S != nil {
+			switch agentapi.Kind(t.S.Info.Agent) {
+			case agentapi.KindClaude:
+				return kit.Claude
+			case agentapi.KindCodex:
+				return kit.Codex
+			}
+		}
 		return kit.Chat
 	case TabFile:
 		return kit.FileText
@@ -732,7 +743,11 @@ func (a *App) tabItem(c *ui.Context, i int) {
 			case t.Kind == TabFile:
 				ui.Image(c, kit.FileGlyph(filepath.Base(t.Path))).Size(14, 14).Shrink(0)
 			default:
-				ui.Icon(c, t.icon()).FontSize(12.5).TextColor(color)
+				markColor := color
+				if t.Kind == TabThread && t.S != nil && agentapi.Kind(t.S.Info.Agent) == agentapi.KindClaude {
+					markColor = kit.ClaudeMark
+				}
+				ui.Icon(c, t.icon()).FontSize(13).TextColor(markColor)
 			}
 		})
 		name := ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(ink).

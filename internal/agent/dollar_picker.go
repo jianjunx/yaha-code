@@ -66,7 +66,7 @@ func (a *App) ensureDollarCatalog() {
 	if d.loading > 0 || (!d.failed && time.Since(d.loaded) < time.Minute) {
 		return
 	}
-	cli := a.cli
+	cli := a.codexClient()
 	if cli == nil {
 		d.failed = true
 		return

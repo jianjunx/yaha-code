@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 
 	"github.com/egoist/mygo"
@@ -48,6 +49,11 @@ type projectOptions struct {
 	Approval string `json:"approval"`
 	Reviewer string `json:"reviewer"`
 	Sandbox  string `json:"sandbox"`
+	// Agent is the engine the new-task picker starts for this project.
+	Agent string `json:"agent,omitempty"`
+	// ClaudeMode is the permission mode the composer shows when Claude Code
+	// answers; Codex keeps its own pair of policies beside it.
+	ClaudeMode string `json:"claudeMode,omitempty"`
 }
 
 type projectTabs struct {
@@ -141,7 +147,7 @@ func (a *App) restoreProjectTabs(key string, activate bool) {
 }
 
 func (a *App) currentProjectOptions() *projectOptions {
-	return &projectOptions{Model: a.model, Effort: a.effort, Approval: a.approvalPolicy, Reviewer: a.approvalReviewer, Sandbox: a.sandbox}
+	return &projectOptions{Model: a.model, Effort: a.effort, Approval: a.approvalPolicy, Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Agent: string(a.agent), ClaudeMode: a.claudeMode}
 }
 
 func (a *App) restoreProjectOptions(path string) {
@@ -151,6 +157,12 @@ func (a *App) restoreProjectOptions(path string) {
 	}
 	a.model, a.effort = options.Model, options.Effort
 	a.approvalPolicy, a.approvalReviewer, a.sandbox = options.Approval, options.Reviewer, options.Sandbox
+	if options.Agent != "" {
+		a.agent = agentapi.Kind(options.Agent)
+	}
+	if options.ClaudeMode != "" {
+		a.claudeMode = options.ClaudeMode
+	}
 }
 
 type projectTerminal struct {

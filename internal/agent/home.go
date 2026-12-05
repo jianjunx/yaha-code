@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
@@ -46,12 +47,16 @@ func (a *App) homeHints(c *ui.Context) {
 	})
 }
 
-// errorBanner explains a failed connection and offers a retry.
+// errorBanner explains a failed connection and offers a retry. When no
+// engine is installed at all, it names both, since either one starts the app.
 func (a *App) errorBanner(c *ui.Context) {
 	services := c.Services()
-	title, retry := "无法连接 Codex", "重试"
+	title, retry := "无法连接 "+agentLabel(a.agent), "重试"
+	if a.agent == agentapi.KindNone {
+		title = "无法连接 Agent"
+	}
 	if a.engineMissing {
-		title, retry = "安装 Codex 后即可开始", "已安装，重新检测"
+		title, retry = "安装 Codex 或 Claude Code 后即可开始", "已安装，重新检测"
 	}
 	card := ui.Column(c).Padding(12, 14).Radius(design.RadiusCard).Background(design.RedTint).
 		Border(1, design.RedLine).FillWidth().Margin(0, 0, 18, 0).Gap(5)
@@ -71,16 +76,22 @@ func (a *App) errorBanner(c *ui.Context) {
 			ui.Text(c, a.errText).FontSize(11.5).TextColor(design.Muted).MaxLines(3).Selectable()
 			return
 		}
-		ui.Text(c, "未找到 ChatGPT 内置引擎或 Codex CLI。请在终端完成以下步骤：").FontSize(11.5).TextColor(design.Muted)
-		ui.Text(c, "1. 安装 Codex CLI（需要先安装 Node.js / npm）").FontSize(11.5).TextColor(design.Text)
+		ui.Text(c, "未找到 Codex 内置引擎或 Codex CLI，也未找到 Claude Code CLI。装好任意一个即可开始，两个都有时默认用 Codex。").FontSize(11.5).TextColor(design.Muted)
+		ui.Text(c, "Codex（需要 Node.js / npm）").FontSize(11.5).FontWeight(600).TextColor(design.Text)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "npm install -g @openai/codex").Font(design.Mono).FontSize(11.5).TextColor(design.Text).Selectable().Grow(1)
 			kit.QuietButton(c, "复制安装命令", func() { services.WriteClipboard("npm install -g @openai/codex") })
 		})
-		ui.Text(c, "2. 运行 codex，选择 Sign in with ChatGPT 登录。").FontSize(11.5).TextColor(design.Text).Selectable()
-		ui.Text(c, "3. 回到这里，点击「已安装，重新检测」。").FontSize(11.5).TextColor(design.Text)
-		kit.QuietButton(c, "打开官方安装指南（含其他安装方式）", func() {
-			services.OpenURL("https://developers.openai.com/codex/cli")
+		ui.Text(c, "运行 codex，选择 Sign in with ChatGPT 登录。").FontSize(11.5).TextColor(design.Text).Selectable()
+		ui.Text(c, "Claude Code（需要 Node.js / npm）").FontSize(11.5).FontWeight(600).TextColor(design.Text)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "npm install -g @anthropic-ai/claude-code").Font(design.Mono).FontSize(11.5).TextColor(design.Text).Selectable().Grow(1)
+			kit.QuietButton(c, "复制安装命令", func() { services.WriteClipboard("npm install -g @anthropic-ai/claude-code") })
+		})
+		ui.Text(c, "运行 claude，按提示登录 Claude 账号。装好后回到这里，点击「已安装，重新检测」。").FontSize(11.5).TextColor(design.Text).Selectable()
+		ui.Row(c).Gap(10).Children(func() {
+			kit.QuietButton(c, "Codex 安装指南", func() { services.OpenURL("https://developers.openai.com/codex/cli") })
+			kit.QuietButton(c, "Claude Code 安装指南", func() { services.OpenURL("https://docs.claude.com/en/docs/claude-code/setup") })
 		})
 	})
 }
@@ -300,14 +311,20 @@ func (a *App) attachmentNotes() string {
 }
 
 func (a *App) permissionChip(c *ui.Context) {
+	// The two engines ask differently: Codex has a policy pair, Claude Code
+	// has its own enum, so the chip says what the picked engine will do.
 	label := "自定义权限"
-	switch {
-	case a.sandbox == "danger-full-access" && a.approvalPolicy == "never":
-		label = "完全访问"
-	case a.sandbox == "workspace-write" && a.approvalPolicy == "on-request":
-		label = "请求批准"
-		if a.approvalReviewer == "auto_review" || a.approvalReviewer == "guardian_subagent" {
-			label = "帮我批准"
+	if a.agent == agentapi.KindClaude {
+		label = claudeModeLabel(a.claudeMode)
+	} else {
+		switch {
+		case a.sandbox == "danger-full-access" && a.approvalPolicy == "never":
+			label = "完全访问"
+		case a.sandbox == "workspace-write" && a.approvalPolicy == "on-request":
+			label = "请求批准"
+			if a.approvalReviewer == "auto_review" || a.approvalReviewer == "guardian_subagent" {
+				label = "帮我批准"
+			}
 		}
 	}
 	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).
@@ -318,6 +335,16 @@ func (a *App) permissionChip(c *ui.Context) {
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
 	b.Label("权限模式").PopoverMenuButton(func(m *ui.Menu) {
+		if a.agent == agentapi.KindClaude {
+			for _, mode := range claudeModes {
+				mode := mode
+				if m.Item(mode.label).Checked(label == mode.label).Chosen() {
+					a.claudeMode = mode.value
+					a.saveState()
+				}
+			}
+			return
+		}
 		for _, mode := range []struct{ label, approval, reviewer, sandbox string }{
 			{"请求批准", "on-request", "user", "workspace-write"},
 			{"帮我批准", "on-request", "auto_review", "workspace-write"},
@@ -329,6 +356,24 @@ func (a *App) permissionChip(c *ui.Context) {
 			}
 		}
 	})
+}
+
+// claudeModes are Claude Code's own permission modes, named as the CLI names
+// them: it asks per tool, auto-accepts edits, plans read-only, or bypasses.
+var claudeModes = []struct{ value, label, hint string }{
+	{"default", "逐项询问", "每条命令和改动都先问你"},
+	{"acceptEdits", "自动接受编辑", "文件改动直接生效，命令仍要你批准"},
+	{"plan", "计划模式", "只读：先给方案，不动手"},
+	{"bypassPermissions", "完全访问", "不再询问，直接执行"},
+}
+
+func claudeModeLabel(value string) string {
+	for _, mode := range claudeModes {
+		if mode.value == value {
+			return mode.label
+		}
+	}
+	return claudeModes[0].label
 }
 
 var approvalModes = []struct{ value, label, hint string }{
@@ -348,7 +393,7 @@ func (a *App) modelChip(c *ui.Context) {
 	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Text(c, modelLabel(a.model)+" "+effortLabel(a.selectedEffort())).FontSize(11.5).TextColor(design.Ink2).SingleLine()
+		ui.Text(c, modelLabel(a.model)+" "+a.effortLabel(a.selectedEffort())).FontSize(11.5).TextColor(design.Ink2).SingleLine()
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
 	b.Label("选择模型")
@@ -364,7 +409,7 @@ func (a *App) modelChip(c *ui.Context) {
 				item.Content(func(content ui.MenuItemContent) {
 					ui.Row(content.Context).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(content.Context, label).TextColor(content.Text).SingleLine()
-						ui.Text(content.Context, effortLabel(a.selectedEffort())).TextColor(content.Muted).SingleLine()
+						ui.Text(content.Context, a.effortLabel(a.selectedEffort())).TextColor(content.Muted).SingleLine()
 						ui.Spacer(content.Context).Grow(1)
 						ui.Icon(content.Context, kit.Check).FontSize(13).TextColor(content.Text).Shrink(0)
 					})
@@ -405,7 +450,7 @@ func (a *App) effortSlider(c *ui.Context) {
 		a.effort = options[int(value)]
 		a.saveState()
 	}
-	slider.Tooltip("推理强度 · " + effortLabel(options[int(value)]))
+	slider.Tooltip("推理强度 · " + a.effortLabel(options[int(value)]))
 	slider.Draw(func(p *ui.Painter, r ui.Rect) {
 		cy := r.Y + r.H/2
 		track := ui.Rect{X: r.X, Y: cy - 9, W: r.W, H: 18}
@@ -451,6 +496,9 @@ func (a *App) submit(text string) {
 }
 
 func modelLabel(id string) string {
+	if id == "" {
+		return "默认"
+	}
 	switch id {
 	case "gpt-6.1-terra":
 		return "GPT-6.1 Terra"
@@ -503,6 +551,15 @@ func (a *App) modelEfforts() ([]string, string) {
 func (a *App) selectedEffort() string {
 	_, selected := a.modelEfforts()
 	return selected
+}
+
+// effortLabel names the picked effort. The two engines share the ladder's
+// names, but Claude Code stops at "max", where Codex says Ultra.
+func (a *App) effortLabel(v string) string {
+	if a.agent == agentapi.KindClaude && v == "max" {
+		return "最高"
+	}
+	return effortLabel(v)
 }
 
 func effortLabel(v string) string {

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
@@ -372,7 +373,7 @@ func autoSaveHint(v string) string {
 func (a *App) agentSettings(c *ui.Context) {
 	settingsCard(c, kit.CPU, "模型", nil, func() {
 		if len(a.models) == 0 {
-			ui.Text(c, "正在从 codex app-server 读取模型列表…").
+			ui.Text(c, "正在读取 "+agentLabel(a.agent)+" 的模型列表…").
 				FontSize(11.8).TextColor(design.Ink2)
 			return
 		}
@@ -402,10 +403,24 @@ func (a *App) agentSettings(c *ui.Context) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
 			ui.Text(c, "推理强度").FontSize(12).TextColor(design.Ink2)
 			a.effortSlider(c)
-			ui.Text(c, effortLabel(a.selectedEffort())).FontSize(11.5).TextColor(design.Ink2)
+			ui.Text(c, a.effortLabel(a.selectedEffort())).FontSize(11.5).TextColor(design.Ink2)
 		})
 	})
 	settingsCard(c, kit.Corner, "权限", nil, func() {
+		// Claude Code's modes do not split into a policy and a sandbox,
+		// so its card is one list of the modes the CLI actually has.
+		if a.agent == agentapi.KindClaude {
+			ui.Column(c).Gap(2).Children(func() {
+				for _, mode := range claudeModes {
+					mode := mode
+					settingsRadio(c, mode.label, mode.hint, a.claudeMode == mode.value, func() {
+						a.claudeMode = mode.value
+						a.saveState()
+					})
+				}
+			})
+			return
+		}
 		ui.Text(c, "审批策略").FontSize(11.5).FontWeight(600).TextColor(design.Ink2)
 		ui.Column(c).Gap(2).Children(func() {
 			for _, mode := range approvalModes {
@@ -452,7 +467,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 			ui.Text(c, "Yaha Code").FontSize(13).FontWeight(600).TextColor(design.Ink)
 			kit.Tag(c, "v"+appVersion, design.Ink2, design.Inset)
 		})
-		ui.Text(c, "Yaha Code 是 Codex 的桌面客户端：界面是 MyGo 原生 UI，引擎是 codex app-server，中间没有浏览器。").
+		ui.Text(c, "Yaha Code 是 Codex 与 Claude Code 的桌面客户端：界面是 MyGo 原生 UI，引擎是 codex app-server 或 Claude Code CLI，中间没有浏览器。").
 			FontSize(11.8).TextColor(design.Ink2)
 		if a.signedIn && a.account.Email != "" {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(2, 0, 0, 0).Children(func() {
@@ -477,7 +492,10 @@ func (a *App) aboutSettings(c *ui.Context) {
 			kit.Meta(c, "引擎")
 			engine := "codex app-server"
 			if a.cli != nil {
-				engine = a.cli.BinaryPath()
+				engine = agentLabel(a.agent)
+				if path := a.cli.BinaryPath(); path != "" {
+					engine += " · " + path
+				}
 			}
 			ui.Text(c, engine).Font(design.Mono).FontSize(11.5).
 				TextColor(design.Ink2).Grow(1)

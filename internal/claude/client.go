@@ -1,0 +1,548 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"my-codex/internal/agentapi"
+	"my-codex/internal/codex"
+)
+
+// ErrClosed reports that the engine has been shut down.
+var ErrClosed = errors.New("Claude Code 引擎已关闭")
+
+// Options configures the engine.
+type Options struct {
+	// Path to the claude executable. Empty finds one.
+	Path string
+	// Dir is the working directory conversations start in.
+	Dir string
+	// Env adds environment variables on top of the current ones.
+	Env []string
+}
+
+// Client is the Claude Code engine. One CLI process serves one conversation
+// and stays up between turns, the way the Codex app-server stays up for all
+// of them.
+type Client struct {
+	path string
+	dir  string
+	env  []string
+
+	mu       sync.Mutex
+	procs    map[string]*sessionProc
+	settings map[string]codex.ThreadOptions
+	controls map[int64]pendingControl
+	nextReq  atomic.Int64
+	closed   bool
+
+	notify  func(string, json.RawMessage)
+	request func(codex.ServerRequest)
+	logf    func(string)
+
+	state     localState
+	stateOnce sync.Once
+
+	done chan struct{}
+}
+
+// Start builds an engine around the installed CLI. It does no work until the
+// first turn, so a window that never picks Claude pays nothing for it.
+func Start(opts Options) (agentapi.Backend, error) {
+	path, err := findBinary(opts.Path)
+	if err != nil {
+		return nil, err
+	}
+	c := &Client{
+		path:     path,
+		dir:      opts.Dir,
+		env:      opts.Env,
+		procs:    map[string]*sessionProc{},
+		settings: map[string]codex.ThreadOptions{},
+		controls: map[int64]pendingControl{},
+		done:     make(chan struct{}),
+	}
+	return c, nil
+}
+
+func (c *Client) Kind() agentapi.Kind { return agentapi.KindClaude }
+func (c *Client) Label() string       { return "Claude Code" }
+
+func (c *Client) SetHooks(notify func(string, json.RawMessage), request func(codex.ServerRequest), logf func(string)) {
+	c.mu.Lock()
+	c.notify, c.request, c.logf = notify, request, logf
+	c.mu.Unlock()
+}
+
+func (c *Client) Initialize(ctx context.Context, info codex.ClientInfo) error {
+	if Version(c.path) == "" {
+		return errors.New("Claude Code CLI 无法运行：" + c.path)
+	}
+	return nil
+}
+
+func (c *Client) BinaryPath() string { return c.path }
+
+func (c *Client) Stderr() string { return "" }
+
+func (c *Client) Done() <-chan struct{} { return c.done }
+
+// Close stops every conversation's process.
+func (c *Client) Close() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	procs := c.procs
+	c.procs = map[string]*sessionProc{}
+	close(c.done)
+	c.mu.Unlock()
+	for _, p := range procs {
+		p.stop()
+	}
+	return nil
+}
+
+// Call answers the Codex-only requests with an honest refusal.
+func (c *Client) Call(ctx context.Context, method string, params, result any) error {
+	return fmt.Errorf("%w: %s", ErrNotSupported, method)
+}
+
+// ---------------------------------------------------------------------------
+// Threads
+
+// ListThreads reads Claude's transcripts, newest first. Archived
+// conversations are kept out of the live list.
+func (c *Client) ListThreads(ctx context.Context, archived bool, limit int) ([]codex.SessionInfo, error) {
+	if limit <= 0 {
+		limit = 60
+	}
+	st := c.loadState()
+	out := make([]codex.SessionInfo, 0, limit)
+	for _, f := range transcripts() {
+		if st.Archived[f.ID] != archived {
+			continue
+		}
+		info, err := readTranscriptInfo(f.Path)
+		if err != nil || info.ID == "" {
+			continue
+		}
+		info.Agent = string(agentapi.KindClaude)
+		if name := st.Names[f.ID]; name != "" {
+			info.Name = name
+		}
+		out = append(out, info)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// StartThread reserves a session id; the CLI starts with the first turn.
+func (c *Client) StartThread(ctx context.Context, opts codex.ThreadOptions) (codex.SessionInfo, error) {
+	opts.Model = claudeModel(opts.Model)
+	id := newUUID()
+	if opts.CWD == "" {
+		opts.CWD = c.dir
+	}
+	c.mu.Lock()
+	c.settings[id] = opts
+	c.mu.Unlock()
+	now := time.Now()
+	return codex.SessionInfo{
+		ID: id, SessionID: id, CWD: opts.CWD, Model: opts.Model,
+		Status: "idle", Agent: string(agentapi.KindClaude),
+		CreatedAt: now, UpdatedAt: now,
+	}, nil
+}
+
+// ResumeThread opens a stored conversation and its history.
+func (c *Client) ResumeThread(ctx context.Context, id string, opts codex.ResumeOptions) (codex.SessionInfo, []codex.Turn, error) {
+	cwd, ok := c.sessionCWD(id)
+	if !ok {
+		cwd = c.dir
+	}
+	path, err := transcriptPath(id, cwd)
+	if err != nil {
+		if found, ok := findTranscript(id); ok {
+			path, err = found, nil
+		} else {
+			return codex.SessionInfo{}, nil, err
+		}
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		if found, ok := findTranscript(id); ok {
+			path = found
+		}
+	}
+	info, turns, err := readTranscript(path)
+	if err != nil {
+		return codex.SessionInfo{}, nil, err
+	}
+	info.Agent = string(agentapi.KindClaude)
+	if name := c.loadState().Names[id]; name != "" {
+		info.Name = name
+	}
+	c.mu.Lock()
+	stage := c.settings[id]
+	stage.CWD = firstNonEmpty(info.CWD, cwd)
+	c.settings[id] = stage
+	c.mu.Unlock()
+	return info, turns, nil
+}
+
+// OpenThread is ResumeThread: Claude has no writer lock to report.
+func (c *Client) OpenThread(ctx context.Context, id string) (codex.SessionInfo, []codex.Turn, bool, error) {
+	info, turns, err := c.ResumeThread(ctx, id, codex.ResumeOptions{})
+	return info, turns, false, err
+}
+
+// ListTurns re-reads a conversation's transcript.
+func (c *Client) ListTurns(ctx context.Context, threadID string, limit int) ([]codex.Turn, error) {
+	cwd, ok := c.sessionCWD(threadID)
+	if !ok {
+		cwd = c.dir
+	}
+	path, err := transcriptPath(threadID, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		if found, ok := findTranscript(threadID); ok {
+			path = found
+		}
+	}
+	_, turns, err := readTranscript(path)
+	if err != nil {
+		return nil, err
+	}
+	return turns, nil
+}
+
+// SetThreadName keeps a local name; the CLI has no rename request.
+func (c *Client) SetThreadName(ctx context.Context, threadID, name string) error {
+	c.mu.Lock()
+	if c.state.Names == nil {
+		c.state.Names = map[string]string{}
+	}
+	c.state.Names[threadID] = name
+	c.mu.Unlock()
+	return c.saveState()
+}
+
+// ArchiveThread hides or restores a conversation in the sidebar without
+// touching the transcript the CLI keeps.
+func (c *Client) ArchiveThread(ctx context.Context, threadID string, archived bool) error {
+	c.mu.Lock()
+	if c.state.Archived == nil {
+		c.state.Archived = map[string]bool{}
+	}
+	if archived {
+		c.state.Archived[threadID] = true
+	} else {
+		delete(c.state.Archived, threadID)
+	}
+	c.mu.Unlock()
+	return c.saveState()
+}
+
+// DeleteThread moves the transcript aside. Unlinking it outright would be
+// the one action this app cannot undo, so the file is renamed and kept.
+func (c *Client) DeleteThread(ctx context.Context, threadID string) error {
+	cwd, ok := c.sessionCWD(threadID)
+	if !ok {
+		cwd = c.dir
+	}
+	path, err := transcriptPath(threadID, cwd)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	c.mu.Lock()
+	p := c.procs[threadID]
+	delete(c.procs, threadID)
+	c.mu.Unlock()
+	if p != nil {
+		p.stop()
+	}
+	trash := filepath.Join(filepath.Dir(path), "trash")
+	if err := os.MkdirAll(trash, 0o700); err != nil {
+		return err
+	}
+	return os.Rename(path, filepath.Join(trash, filepath.Base(path)))
+}
+
+func (c *Client) sessionCWD(threadID string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	stage, ok := c.settings[threadID]
+	if !ok || stage.CWD == "" {
+		return "", false
+	}
+	return stage.CWD, true
+}
+
+// ---------------------------------------------------------------------------
+// Turns
+
+// StartTurn sends a user message and returns the turn id it was given.
+func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts codex.TurnOptions) (string, error) {
+	opts.Model = claudeModel(opts.Model)
+	p, err := c.ensureProc(threadID, opts)
+	if err != nil {
+		return "", err
+	}
+	turnID := newUUID()
+	p.mu.Lock()
+	p.turn = turnID
+	p.mu.Unlock()
+	c.notifyf("turn/started", map[string]any{
+		"threadId": threadID,
+		"turn":     map[string]any{"id": turnID},
+	})
+	if err := p.writeUser(text, opts); err != nil {
+		p.mu.Lock()
+		p.turn = ""
+		p.mu.Unlock()
+		return "", err
+	}
+	return turnID, nil
+}
+
+// SteerTurn is another user message while a turn runs. The CLI queues it
+// behind the turn in flight rather than injecting it mid-thought.
+func (c *Client) SteerTurn(ctx context.Context, threadID, turnID, text string, opts codex.TurnOptions) error {
+	c.mu.Lock()
+	p := c.procs[threadID]
+	c.mu.Unlock()
+	if p == nil {
+		return errors.New("Claude Code 会话不在运行")
+	}
+	return p.writeUser(text, opts)
+}
+
+// InterruptTurn asks the CLI to stop the turn in flight.
+func (c *Client) InterruptTurn(ctx context.Context, threadID, turnID string) error {
+	c.mu.Lock()
+	p := c.procs[threadID]
+	c.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	return p.writeControl("interrupt", nil)
+}
+
+// ---------------------------------------------------------------------------
+// Account, models, limits
+
+// ListModels offers the CLI's aliases plus whatever its settings pin.
+func (c *Client) ListModels(ctx context.Context) ([]codex.Model, error) {
+	efforts := []struct {
+		Effort      string `json:"reasoningEffort"`
+		Description string `json:"description"`
+	}{
+		{"low", "更快"}, {"medium", "默认"}, {"high", "更深"}, {"xhigh", "更深"}, {"max", "最大"},
+	}
+	models := []codex.Model{
+		{ID: "default", Model: "", DisplayName: "默认", Description: "用 CLI 配置的模型", IsDefault: true, DefaultEffort: "medium", Efforts: efforts},
+		{ID: "sonnet", Model: "sonnet", DisplayName: "Sonnet", Description: "Claude Sonnet", DefaultEffort: "medium", Efforts: efforts},
+		{ID: "opus", Model: "opus", DisplayName: "Opus", Description: "Claude Opus", DefaultEffort: "medium", Efforts: efforts},
+		{ID: "haiku", Model: "haiku", DisplayName: "Haiku", Description: "Claude Haiku", DefaultEffort: "medium", Efforts: efforts},
+	}
+	if m := configuredModel(); m != "" && m != "sonnet" && m != "opus" && m != "haiku" {
+		models = append(models, codex.Model{
+			ID: m, Model: m, DisplayName: m, Description: "CLI 配置的模型", DefaultEffort: "medium", Efforts: efforts,
+		})
+	}
+	return models, nil
+}
+
+// ReadAccount reports the CLI's sign-in, which is proven by asking it.
+func (c *Client) ReadAccount(ctx context.Context) (codex.Account, bool, error) {
+	st, ok := readAuthStatus(c.path)
+	if !ok || !st.LoggedIn {
+		return codex.Account{}, false, nil
+	}
+	return codex.Account{Type: st.AuthMethod}, true, nil
+}
+
+// ReadConfig reads the CLI's own settings: the model it would pick.
+func (c *Client) ReadConfig(ctx context.Context) (codex.Config, error) {
+	return codex.Config{Model: configuredModel(), CWD: c.dir, ApprovalPolicy: "on-request", ModelProvider: "claude"}, nil
+}
+
+// ReadRateLimits has no Claude counterpart: the subscription has no window
+// the CLI reports.
+func (c *Client) ReadRateLimits(ctx context.Context) (codex.RateLimits, error) {
+	return codex.RateLimits{}, nil
+}
+
+// ---------------------------------------------------------------------------
+// Approvals
+
+// pendingControl is a control_request the CLI is waiting on, as the window
+// sees it: the synthetic request id the page answers, and the CLI's own.
+type pendingControl struct {
+	requestID string
+	threadID  string
+	toolName  string
+	input     json.RawMessage
+}
+
+type controlReply struct {
+	behavior string
+	message  string
+}
+
+// Respond allows or denies the operation the CLI asked about.
+func (c *Client) Respond(id int64, result any) error {
+	c.mu.Lock()
+	pc, ok := c.controls[id]
+	delete(c.controls, id)
+	p := c.procs[pc.threadID]
+	c.mu.Unlock()
+	if !ok || p == nil {
+		return nil
+	}
+	reply := controlReply{behavior: "deny", message: "用户拒绝了这次操作"}
+	if m, ok := result.(map[string]any); ok {
+		switch m["decision"] {
+		case "accept", "acceptForSession", "decline", "cancel":
+			if m["decision"] == "accept" || m["decision"] == "acceptForSession" {
+				reply.behavior = "allow"
+			}
+		default:
+			reply.behavior = "allow"
+		}
+	}
+	return p.writeJSON(controlResponse(pc.requestID, reply, pc.input))
+}
+
+// RespondError denies.
+func (c *Client) RespondError(id int64, code int, message string) error {
+	return c.Respond(id, map[string]any{"decision": "decline", "reason": message})
+}
+
+// askPermission turns a can_use_tool control request into the approval the
+// page already knows how to answer for Codex.
+func (c *Client) askPermission(p *sessionProc, requestID string, request canUseTool) {
+	c.nextReq.Add(1)
+	id := c.nextReq.Load()
+	c.mu.Lock()
+	c.controls[id] = pendingControl{requestID: requestID, threadID: p.threadID, toolName: request.ToolName, input: request.Input}
+	request_fn := c.request
+	c.mu.Unlock()
+	if request_fn == nil {
+		_ = p.writeJSON(controlResponse(requestID, controlReply{behavior: "deny", message: "应用未就绪"}, request.Input))
+		return
+	}
+	request_fn(codex.ServerRequest{ID: id, Method: approvalMethod(request.ToolName), Params: approvalParams(p.threadID, request)})
+}
+
+// ---------------------------------------------------------------------------
+// Local state
+
+type localState struct {
+	Archived map[string]bool   `json:"archived,omitempty"`
+	Names    map[string]string `json:"names,omitempty"`
+}
+
+func (c *Client) statePath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "yaha-code", "claude.json")
+}
+
+func (c *Client) loadState() localState {
+	c.stateOnce.Do(func() {
+		path := c.statePath()
+		if path == "" {
+			return
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		_ = json.Unmarshal(data, &c.state)
+	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state
+}
+
+func (c *Client) saveState() error {
+	path := c.statePath()
+	if path == "" {
+		return nil
+	}
+	c.mu.Lock()
+	data, err := json.MarshalIndent(c.state, "", "  ")
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (c *Client) notifyf(method string, params any) {
+	data, err := json.Marshal(params)
+	if err != nil {
+		return
+	}
+	c.mu.Lock()
+	fn := c.notify
+	c.mu.Unlock()
+	if fn != nil {
+		fn(method, data)
+	}
+}
+
+func (c *Client) logln(format string, args ...any) {
+	c.mu.Lock()
+	fn := c.logf
+	c.mu.Unlock()
+	if fn != nil {
+		fn(fmt.Sprintf(format, args...))
+	}
+}
+
+// claudeModel keeps a model id the CLI can route. The composer's model
+// outlives an engine switch, so a Codex id can reach this layer, and the
+// CLI answers such a request with a 400 from the model API instead of a
+// local error. Dropping it lets the CLI use its configured model.
+func claudeModel(model string) string {
+	model = strings.TrimSpace(model)
+	switch model {
+	case "", "sonnet", "opus", "haiku":
+		return model
+	}
+	if strings.HasPrefix(model, "claude-") {
+		return model
+	}
+	return ""
+}

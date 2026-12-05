@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
@@ -405,6 +406,16 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 			weight = 600
 			color = design.AccentInk
 		}
+		// The title's first mark is the engine behind it, so a list shared
+		// by two engines says which one a row will run on.
+		if kind := agentapi.Kind(s.Info.Agent); kind != agentapi.KindNone {
+			tip := agentLabel(kind) + " 会话"
+			tint := design.Ink3
+			if kind == agentapi.KindClaude {
+				tint = kit.ClaudeMark
+			}
+			ui.Icon(c, engineIcon(kind)).FontSize(14).TextColor(tint).Shrink(0).Label(tip).Tooltip(tip)
+		}
 		ui.Text(c, s.Info.DisplayName()).FontSize(13.5).FontWeight(weight).TextColor(color).
 			SingleLine().Ellipsis("…").Grow(1)
 		// The row's right end is the conversation's own: a pin, and the
@@ -480,14 +491,14 @@ func (a *App) sidebarFooter(c *ui.Context) {
 		case ConnConnecting:
 			ui.Row(c).Gap(7).PaddingX(6).Height(26).AlignItems(ui.Center).Children(func() {
 				ui.Progress(c, -1).Width(12)
-				ui.Text(c, "正在连接 Codex…").FontSize(11.5).TextColor(design.Muted)
+				ui.Text(c, "正在连接 Agent…").FontSize(11.5).TextColor(design.Muted)
 			})
 		case ConnFailed:
 			col := ui.Column(c).Gap(2).Padding(2, 6, 4, 6)
 			col.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(6, 6).Radius(999).Background(design.Red)
-					ui.Text(c, "未连接 Codex").FontSize(11.5).TextColor(design.Text)
+					ui.Text(c, "未连接 Agent").FontSize(11.5).TextColor(design.Text)
 				})
 				ui.Text(c, shortErr(a.errText)).FontSize(10.5).TextColor(design.Muted).MaxLines(2)
 			})
