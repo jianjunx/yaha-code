@@ -81,8 +81,20 @@ func startCodex(dir string) (agentapi.Backend, error) {
 
 // startClaude builds the Claude Code backend. It is lazy: the CLI starts
 // with the first turn, so a window that never picks it pays nothing.
+//
+// Tool search is turned off on purpose. With it on, the CLI defers tool
+// schemas and, when a tool shows up mid-conversation, declares it inside a
+// message as a `tool_addition` / `tool_definition` block. A gateway that
+// implements only the tool-search half of the shape — DeepSeek's
+// Anthropic-compatible endpoint is one — answers that with
+// "422 … unknown variant `tool_definition`", and the CLI does not recognise
+// the refusal, so the conversation stays broken. Without tool search every
+// tool is declared up front and no such block is ever sent.
 func startClaude(dir string) (agentapi.Backend, error) {
-	return claude.Start(claude.Options{Dir: dir})
+	return claude.Start(claude.Options{
+		Dir: dir,
+		Env: []string{"ENABLE_TOOL_SEARCH=false"},
+	})
 }
 
 // agentLabel is the engine's name in the picker and the install notice.

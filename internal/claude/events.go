@@ -316,6 +316,12 @@ func (c *Client) handleResult(p *sessionProc, ev event) {
 			// usual cause on this side is a model id from the other engine.
 			message += "（请求被模型接口拒绝。常见原因：模型名不属于当前引擎，请在模型菜单重新选择）"
 		}
+		if ev.APIErrorStatus == 422 && (strings.Contains(message, "tool_definition") || strings.Contains(message, "tool_addition")) {
+			// A gateway that implements only half of the tool-use shape: the
+			// CLI's own fallback does not recognise this refusal, so the
+			// conversation cannot go on.
+			message += "（当前模型网关不支持 Claude Code 的工具增量声明，这个会话已无法继续，请新建会话）"
+		}
 		turnPayload["error"] = map[string]any{"message": message}
 	}
 	if ev.Usage.InputTokens > 0 || ev.Usage.OutputTokens > 0 {
