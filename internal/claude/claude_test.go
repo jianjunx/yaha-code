@@ -1,10 +1,12 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -122,11 +124,186 @@ func TestClaudeModelKeepsOnlyItsOwn(t *testing.T) {
 		{"claude-sonnet-4-5", "claude-sonnet-4-5"},
 		{"gpt-6.1-terra", ""},
 		{"spark-x2.6", ""},
+		// The model list offers whatever the CLI's settings pin, so picking
+		// it has to keep working.
+		{"spark-x2.6", "spark-x2.6"},
+	}
+	for i, c := range cases {
+		configured := ""
+		if i == len(cases)-1 {
+			configured = "spark-x2.6"
+		}
+		if got := claudeModelWith(c.in, configured); got != c.want {
+			t.Errorf("claudeModelWith(%q, %q) = %q, want %q", c.in, configured, got, c.want)
+		}
+	}
+}
+
+// A payload the engine cannot read must never let a tool run: the old code
+// allowed anything it did not recognise, which turned "拒绝" into an approval
+// for every tool that is not a shell command or an edit.
+func TestDecisionOfIsFailClosed(t *testing.T) {
+	cases := []struct {
+		name       string
+		result     any
+		allow      bool
+		forSession bool
+	}{
+		{"accept", map[string]any{"decision": "accept"}, true, false},
+		{"acceptForSession", map[string]any{"decision": "acceptForSession"}, true, true},
+		{"decline", map[string]any{"decision": "decline"}, false, false},
+		{"cancel", map[string]any{"decision": "cancel"}, false, false},
+		{"permissions shape", map[string]any{"permissions": json.RawMessage("{}"), "scope": "turn"}, false, false},
+		{"unknown decision", map[string]any{"decision": "yolo"}, false, false},
+		{"no decision", map[string]any{}, false, false},
+		{"not a map", "accept", false, false},
+		{"nil", nil, false, false},
 	}
 	for _, c := range cases {
-		if got := claudeModel(c.in); got != c.want {
-			t.Errorf("claudeModel(%q) = %q, want %q", c.in, got, c.want)
+		allow, forSession := decisionOf(c.result)
+		if allow != c.allow || forSession != c.forSession {
+			t.Errorf("%s: decisionOf = (%v, %v), want (%v, %v)", c.name, allow, forSession, c.allow, c.forSession)
 		}
+	}
+}
+
+// "本会话始终允许" has to mean the next ask of the same operation goes through
+// without a card, and a different operation still asks.
+func TestAcceptForSessionRemembersTheOperation(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	p := &sessionProc{threadID: thread, stdin: write}
+	c := &Client{
+		procs:    map[string]*sessionProc{thread: p},
+		controls: map[int64]pendingControl{},
+		rules:    map[string][]sessionRule{},
+	}
+	c.controls[7] = pendingControl{
+		requestID: "req_1", threadID: thread, toolName: "Bash",
+		input: json.RawMessage(`{"command":"git status"}`),
+	}
+	if err := c.Respond(7, map[string]any{"decision": "acceptForSession"}); err != nil {
+		t.Fatal(err)
+	}
+	rule := ruleFor("Bash", json.RawMessage(`{"command":"git status"}`))
+	c.mu.Lock()
+	known := c.allowedForSession(thread, rule)
+	c.mu.Unlock()
+	if !known {
+		t.Fatal("the answered operation was not remembered")
+	}
+	if c.allowedForSession(thread, ruleFor("Bash", json.RawMessage(`{"command":"rm -rf /"}`))) {
+		t.Fatal("a different command must not be covered")
+	}
+
+	// The next ask of the same operation is allowed without reaching the page.
+	asked := false
+	c.request = func(codex.ServerRequest) { asked = true }
+	c.askPermission(p, "req_2", canUseTool{ToolName: "Bash", Input: json.RawMessage(`{"command":["git","status"]}`)})
+	if asked {
+		t.Fatal("a remembered operation still asked the page")
+	}
+	buf := make([]byte, 4096)
+	n, _ := read.Read(buf)
+	if !strings.Contains(string(buf[:n]), `"behavior":"allow"`) {
+		t.Fatalf("auto-allow response = %s", buf[:n])
+	}
+}
+
+const thread = "11111111-2222-3333-4444-555555555555"
+
+// The permission mode and the effort are launch-time options for the CLI, so
+// changing either has to make the running process unusable.
+func TestUsableForComparesLaunchOptions(t *testing.T) {
+	base := codex.TurnOptions{Model: "sonnet", Approval: "on-request", Sandbox: "workspace-write", Permission: "default", Effort: "medium"}
+	p := &sessionProc{model: "sonnet", opts: codex.ThreadOptions{Approval: "on-request", Sandbox: "workspace-write", Permission: "default", Effort: "medium"}}
+	if !p.usableFor(base) {
+		t.Fatal("unchanged options should reuse the process")
+	}
+	for name, changed := range map[string]codex.TurnOptions{
+		"permission": {Model: "sonnet", Approval: "on-request", Sandbox: "workspace-write", Permission: "plan", Effort: "medium"},
+		"effort":     {Model: "sonnet", Approval: "on-request", Sandbox: "workspace-write", Permission: "default", Effort: "high"},
+		"model":      {Model: "opus", Approval: "on-request", Sandbox: "workspace-write", Permission: "default", Effort: "medium"},
+	} {
+		if p.usableFor(changed) {
+			t.Errorf("a changed %s must restart the process", name)
+		}
+	}
+}
+
+func TestSessionIDsAreValidated(t *testing.T) {
+	if !validSessionID("11111111-2222-3333-4444-555555555555") {
+		t.Fatal("a real session id was rejected")
+	}
+	for _, bad := range []string{"", "../../../../etc/passwd", "11111111-2222-3333-4444-55555555555", "1111111x-2222-3333-4444-555555555555"} {
+		if validSessionID(bad) {
+			t.Errorf("id %q was accepted", bad)
+		}
+		if _, err := transcriptPath(bad, "/tmp"); err == nil {
+			t.Errorf("transcriptPath accepted %q", bad)
+		}
+	}
+}
+
+// Renaming a conversation while the sidebar lists them used to race on the
+// same maps; run with -race to see it.
+func TestStateSnapshotIsIndependent(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	c := &Client{}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 300; i++ {
+			st := c.loadState()
+			_ = st.Names["x"]
+			_ = st.Archived["x"]
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 300; i++ {
+			_ = c.SetThreadName(context.Background(), "x", "name")
+		}
+	}()
+	wg.Wait()
+}
+
+func TestImageMediaTypeSniffsUnknownExtensions(t *testing.T) {
+	if mt, err := imageMediaType("shot.jpg", nil); err != nil || mt != "image/jpeg" {
+		t.Fatalf("jpeg = %q, %v", mt, err)
+	}
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 16)...)
+	if mt, err := imageMediaType("shot.bin", png); err != nil || mt != "image/png" {
+		t.Fatalf("sniffed png = %q, %v", mt, err)
+	}
+	if _, err := imageMediaType("notes.txt", []byte("just text")); err == nil {
+		t.Fatal("a text file must be refused instead of sent as an image")
+	}
+}
+
+// A tool the turn never finished would keep spinning on the page once the
+// session's maps are dropped.
+func TestResultClosesUnfinishedTools(t *testing.T) {
+	var methods []string
+	c := &Client{notify: func(method string, _ json.RawMessage) { methods = append(methods, method) }}
+	item := &codex.Item{ID: "toolu_1", Kind: codex.KindCommand, Status: "inProgress"}
+	p := &sessionProc{
+		threadID: "t", turn: "turn",
+		tools: map[string]*toolState{"toolu_1": {itemID: "toolu_1"}},
+		msgs:  map[string]*msgState{},
+		items: map[string]*codex.Item{"toolu_1": item},
+	}
+	c.handleResult(p, event{Type: "result", Subtype: "success"})
+	if len(methods) != 2 || methods[0] != "item/completed" || methods[1] != "turn/completed" {
+		t.Fatalf("notifications = %v", methods)
+	}
+	if item.Status != "failed" || !item.Complete {
+		t.Fatalf("item = %+v", item)
 	}
 }
 

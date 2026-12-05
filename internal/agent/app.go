@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -697,28 +698,40 @@ func (a *App) connect() {
 			cfg            codex.Config
 		}
 		listings := map[agentapi.Kind]listing{}
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
 		for kind, cli := range ready {
-			var l listing
-			live, err := cli.ListThreads(ctx, false, 80)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "list threads:", err)
-			}
-			for i := range live {
-				live[i].Agent = string(kind)
-			}
-			l.live = live
-			archived, _ := cli.ListThreads(ctx, true, 40)
-			for i := range archived {
-				archived[i].Agent = string(kind)
-			}
-			l.archived = archived
-			l.models, _ = cli.ListModels(ctx)
-			l.account, l.signedIn, _ = cli.ReadAccount(ctx)
-			l.cfg, _ = cli.ReadConfig(ctx)
-			listings[kind] = l
+			wg.Add(1)
+			go func(kind agentapi.Kind, cli agentapi.Backend) {
+				defer wg.Done()
+				// Each engine gets its own deadline: Claude's side scans
+				// transcripts on disk, and a slow scan must not spend the
+				// time Codex's calls have.
+				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+				defer cancel()
+				var l listing
+				live, err := cli.ListThreads(ctx, false, 80)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "list threads:", err)
+				}
+				for i := range live {
+					live[i].Agent = string(kind)
+				}
+				l.live = live
+				archived, _ := cli.ListThreads(ctx, true, 40)
+				for i := range archived {
+					archived[i].Agent = string(kind)
+				}
+				l.archived = archived
+				l.models, _ = cli.ListModels(ctx)
+				l.account, l.signedIn, _ = cli.ReadAccount(ctx)
+				l.cfg, _ = cli.ReadConfig(ctx)
+				mu.Lock()
+				listings[kind] = l
+				mu.Unlock()
+			}(kind, cli)
 		}
-		cancel()
+		wg.Wait()
 
 		a.update(func() {
 			a.backends = ready
@@ -730,9 +743,11 @@ func (a *App) connect() {
 			// Threads from every engine share the sidebar; each one remembers
 			// which engine can open it.
 			a.archived = nil
-			for kind, cli := range ready {
-				_ = cli
-				l := listings[kind]
+			for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+				l, ok := listings[kind]
+				if !ok {
+					continue
+				}
 				for _, s := range l.live {
 					a.ensureSession(s)
 					if !slices.Contains(a.order, s.ID) {
@@ -741,10 +756,24 @@ func (a *App) connect() {
 				}
 				a.archived = append(a.archived, l.archived...)
 			}
+			// Each engine lists newest first, so merged they would sit in
+			// two blocks; the sidebar wants one list in time order.
+			updatedAt := func(id string) time.Time {
+				if s := a.sessions[id]; s != nil {
+					return s.Info.UpdatedAt
+				}
+				return time.Time{}
+			}
+			sort.SliceStable(a.order, func(i, j int) bool {
+				return updatedAt(a.order[i]).After(updatedAt(a.order[j]))
+			})
 
 			l := listings[active]
 			a.applyEngineInfo(active, l.models, l.account, l.signedIn, l.cfg)
 
+			// A conversation the listings did not mention — a tab restored
+			// from disk and older than what each engine returns — has no
+			// owner to learn, so the composer engine is the best guess.
 			for _, s := range a.sessions {
 				if s.Info.Agent == "" {
 					s.Info.Agent = string(active)
@@ -1896,6 +1925,14 @@ func (a *App) answer(ap *Approval, value string) {
 			}
 		}
 		result = reply
+	}
+	if cli.Kind() == agentapi.KindClaude {
+		// Claude Code's CLI answers with a decision word. The Codex-shaped
+		// payloads for permissions and forms carry none, and a payload the
+		// engine cannot read is a refusal — so the decision goes across on
+		// its own.
+		result = map[string]any{"decision": value}
+		replies = nil
 	}
 	s := a.session(ap.ThreadID)
 	if ap.ThreadID == "" {

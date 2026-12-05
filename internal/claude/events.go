@@ -120,6 +120,8 @@ func (c *Client) handleEvent(p *sessionProc, ev event) {
 		c.handleResult(p, ev)
 	case "control_request":
 		c.handleControl(p, ev)
+	case "control_cancel_request":
+		c.cancelControl(ev.RequestID)
 	}
 }
 
@@ -275,10 +277,27 @@ func (c *Client) handleResult(p *sessionProc, ev event) {
 	p.mu.Lock()
 	turn := p.turn
 	p.turn = ""
+	// A tool the turn never finished would keep spinning on the page, since
+	// the maps that hold it are about to go: close those items first.
+	var unfinished []*codex.Item
+	for _, item := range p.items {
+		if item != nil && !item.Complete {
+			unfinished = append(unfinished, item)
+		}
+	}
 	p.msgs = map[string]*msgState{}
 	p.tools = map[string]*toolState{}
 	p.items = map[string]*codex.Item{}
 	p.mu.Unlock()
+
+	for _, item := range unfinished {
+		item.Status = "failed"
+		item.Complete = true
+		if item.Output == "" {
+			item.Output = "（本次操作未完成）"
+		}
+		c.notifyf("item/completed", map[string]any{"threadId": p.threadID, "turnId": turn, "item": itemJSON(item)})
+	}
 
 	status := "completed"
 	if ev.IsError || (ev.Subtype != "" && ev.Subtype != "success") {
@@ -331,6 +350,9 @@ func (c *Client) handleControl(p *sessionProc, ev event) {
 	case "can_use_tool":
 		c.askPermission(p, ev.RequestID, req)
 	default:
+		// A newer CLI asking for something this build does not implement: it
+		// is refused, and said so in the log rather than silently stalling.
+		c.logln("claude: unsupported control request %q", req.Subtype)
 		_ = p.writeJSON(controlError(ev.RequestID, "unsupported control request: "+req.Subtype))
 	}
 }

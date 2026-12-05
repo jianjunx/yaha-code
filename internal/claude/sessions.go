@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -42,9 +44,35 @@ func encodeProjectDir(cwd string) string {
 	return strings.ReplaceAll(cwd, string(filepath.Separator), "-")
 }
 
+// validSessionID keeps an id to the shape the CLI writes: a 36-character
+// UUID. Every id that reaches a path goes through it, so a crafted id cannot
+// walk out of ~/.claude/projects with "..".
+func validSessionID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // findTranscript locates a conversation by id alone, for a cwd that has
 // since moved or been spelled differently.
 func findTranscript(id string) (string, bool) {
+	if !validSessionID(id) {
+		return "", false
+	}
 	for _, f := range transcripts() {
 		if f.ID == id {
 			return f.Path, true
@@ -59,6 +87,9 @@ func transcriptPath(id, cwd string) (string, error) {
 	root := projectsRoot()
 	if root == "" {
 		return "", errors.New("找不到 Claude Code 数据目录")
+	}
+	if !validSessionID(id) {
+		return "", errors.New("会话 id 不是 Claude Code 的会话编号")
 	}
 	if cwd == "" {
 		return "", errors.New("会话缺少工作目录")
@@ -91,7 +122,7 @@ func transcripts() []transcriptFile {
 				continue
 			}
 			id := strings.TrimSuffix(name, ".jsonl")
-			if len(id) != 36 {
+			if !validSessionID(id) {
 				continue
 			}
 			info, err := f.Info()
@@ -101,11 +132,7 @@ func transcripts() []transcriptFile {
 			out = append(out, transcriptFile{ID: id, Path: filepath.Join(root, dir.Name(), name), ModTime: info.ModTime()})
 		}
 	}
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].ModTime.After(out[j-1].ModTime); j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
 	return out
 }
 
@@ -140,10 +167,14 @@ func readTranscriptInfo(path string) (codex.SessionInfo, error) {
 	}
 	sc := bufio.NewScanner(file)
 	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	firstStamp := ""
 	for n := 0; sc.Scan() && n < 300; n++ {
 		var e entry
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil || e.IsSidechain {
 			continue
+		}
+		if firstStamp == "" && e.Timestamp != "" {
+			firstStamp = e.Timestamp
 		}
 		if info.CWD == "" && e.CWD != "" {
 			info.CWD = e.CWD
@@ -166,31 +197,14 @@ func readTranscriptInfo(path string) (codex.SessionInfo, error) {
 				info.Model = msg.Model
 			}
 		}
-		if info.Preview != "" && info.Name != "" && info.CWD != "" {
+		if info.Preview != "" && info.Name != "" && info.CWD != "" && firstStamp != "" {
 			break
 		}
 	}
-	if t, err := time.Parse(time.RFC3339Nano, firstTimestamp(path)); err == nil {
+	if t, err := time.Parse(time.RFC3339Nano, firstStamp); err == nil {
 		info.CreatedAt = t
 	}
 	return info, nil
-}
-
-func firstTimestamp(path string) string {
-	file, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	sc := bufio.NewScanner(file)
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for sc.Scan() {
-		var e entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Timestamp != "" {
-			return e.Timestamp
-		}
-	}
-	return ""
 }
 
 // readTranscript rebuilds a conversation's turns from its transcript.
@@ -214,7 +228,6 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 	var turns []codex.Turn
 	var cur *codex.Turn
 	tools := map[string]*codex.Item{}
-	items := map[string]*codex.Item{}
 
 	flush := func(at time.Time) {
 		if cur == nil {
@@ -276,7 +289,6 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 				}
 				item.Inputs = userParts(blocks)
 				cur.Items = append(cur.Items, item)
-				items[item.ID] = item
 				if info.Preview == "" {
 					info.Preview = item.Text
 				}
@@ -286,7 +298,7 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 				if b.Type != "tool_result" {
 					continue
 				}
-				finishStoredTool(items, tools, b)
+				finishStoredTool(tools, b)
 			}
 		case "assistant":
 			msg, ok := decodeMessage(e.Message)
@@ -303,7 +315,7 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 			for i, b := range blocks {
 				bid := e.UUID
 				if i > 0 {
-					bid = bid + "-" + string(rune('0'+i))
+					bid = fmt.Sprintf("%s-%d", bid, i)
 				}
 				switch b.Type {
 				case "text":
@@ -313,7 +325,6 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 					item := agentItemWith(bid, b.Text)
 					item.TurnID = cur.ID
 					cur.Items = append(cur.Items, item)
-					items[item.ID] = item
 				case "thinking":
 					if strings.TrimSpace(b.Thinking) == "" {
 						continue
@@ -329,7 +340,6 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 					}
 					item.TurnID = cur.ID
 					cur.Items = append(cur.Items, item)
-					items[item.ID] = item
 					tools[b.ID] = item
 				}
 			}
@@ -346,7 +356,7 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 	return info, turns, nil
 }
 
-func finishStoredTool(items map[string]*codex.Item, tools map[string]*codex.Item, b block) {
+func finishStoredTool(tools map[string]*codex.Item, b block) {
 	item := tools[b.ToolUseID]
 	if item == nil {
 		return
@@ -368,7 +378,6 @@ func finishStoredTool(items map[string]*codex.Item, tools map[string]*codex.Item
 		item.Status = "completed"
 	}
 	item.Complete = true
-	_ = items
 }
 
 func decodeMessage(raw json.RawMessage) (message, bool) {

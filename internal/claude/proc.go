@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,7 @@ type sessionProc struct {
 	threadID string
 	path     string
 	dir      string
+	env      []string
 
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
@@ -38,6 +40,10 @@ type sessionProc struct {
 	opts   codex.ThreadOptions
 	resume bool
 	broken bool
+	// lastUsed is when a turn last went through this process, for the idle
+	// sweep that keeps a window with many conversations from holding one
+	// CLI process each forever.
+	lastUsed time.Time
 
 	// tools remembers a tool_use block by the CLI's id, so its result can
 	// find the item it completes.
@@ -62,7 +68,7 @@ type msgState struct{}
 
 // ensureProc returns the running process for a conversation, starting one
 // when needed and restarting it when an option the CLI only takes at launch
-// changed — the model or the permission mode.
+// changed — the model, the permission mode or the effort.
 func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionProc, error) {
 	c.mu.Lock()
 	if c.closed {
@@ -84,21 +90,28 @@ func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionPr
 		}
 		c.mu.Unlock()
 	}
+	c.reapIdle()
 
 	stage.CWD = firstNonEmpty(stage.CWD, c.dir)
 	stage.Model, stage.Effort = opts.Model, opts.Effort
 	stage.Approval, stage.Reviewer, stage.Sandbox = opts.Approval, opts.Reviewer, opts.Sandbox
+	// The permission mode is Claude's own word and the CLI only takes it at
+	// launch, so it has to travel with every turn's options; without this a
+	// conversation kept the mode it was created with.
+	stage.Permission = opts.Permission
 
 	p = &sessionProc{
 		threadID: threadID,
 		path:     c.path,
 		dir:      stage.CWD,
+		env:      c.env,
 		model:    opts.Model,
 		opts:     stage,
 		tools:    map[string]*toolState{},
 		msgs:     map[string]*msgState{},
 		items:    map[string]*codex.Item{},
 		stderr:   &lineBuffer{max: 8 << 10},
+		lastUsed: time.Now(),
 	}
 	if path, err := transcriptPath(threadID, stage.CWD); err == nil {
 		if st, err := os.Stat(path); err == nil && st.Size() > 0 {
@@ -117,6 +130,38 @@ func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionPr
 	return p, nil
 }
 
+// idleLimit is how long a conversation's process may sit unused before the
+// next start sweeps it. A restart costs one CLI cold start, so the limit is
+// generous; the point is only that a long session does not accumulate
+// processes for conversations nobody is looking at.
+const idleLimit = 15 * time.Minute
+
+// reapIdle stops the processes that have been quiet for too long.
+func (c *Client) reapIdle() {
+	now := time.Now()
+	c.mu.Lock()
+	var stale []*sessionProc
+	for id, p := range c.procs {
+		p.mu.Lock()
+		idle := now.Sub(p.lastUsed)
+		busy := p.turn != ""
+		p.mu.Unlock()
+		if busy || idle < idleLimit {
+			continue
+		}
+		stale = append(stale, p)
+		delete(c.procs, id)
+	}
+	c.mu.Unlock()
+	for _, p := range stale {
+		c.logln("claude: reaping idle session %s", p.threadID)
+		p.stop()
+	}
+}
+
+// usableFor reports whether the running process already has the options this
+// turn asks for. Everything the CLI only reads at launch has to be compared
+// here, or a changed setting would silently keep running on the old one.
 func (p *sessionProc) usableFor(opts codex.TurnOptions) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -124,7 +169,8 @@ func (p *sessionProc) usableFor(opts codex.TurnOptions) bool {
 		return false
 	}
 	return p.model == opts.Model && p.opts.Approval == opts.Approval &&
-		p.opts.Reviewer == opts.Reviewer && p.opts.Sandbox == opts.Sandbox
+		p.opts.Reviewer == opts.Reviewer && p.opts.Sandbox == opts.Sandbox &&
+		p.opts.Permission == opts.Permission && p.opts.Effort == opts.Effort
 }
 
 // args builds the CLI command line for a conversation.
@@ -181,7 +227,7 @@ var claudePermissionModes = []string{"default", "acceptEdits", "plan", "bypassPe
 func (p *sessionProc) start() error {
 	cmd := exec.Command(p.path, p.args()...)
 	cmd.Dir = p.dir
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), p.env...)
 	cmd.Stderr = p.stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -237,6 +283,9 @@ func (p *sessionProc) read(c *Client) {
 		delete(c.procs, p.threadID)
 	}
 	c.mu.Unlock()
+	// Nothing can answer this conversation's pending approvals any more, so
+	// the page is told to take the cards down.
+	c.dropControls(p.threadID)
 	if c.logf != nil {
 		c.logln("claude: exit session=%s: %s", p.threadID, truncate(strings.TrimSpace(p.stderr.String()), 400))
 	}
@@ -278,7 +327,10 @@ func (p *sessionProc) writeUser(text string, opts codex.TurnOptions) error {
 		if err != nil {
 			return fmt.Errorf("读取图片 %s: %w", path, err)
 		}
-		media := imageMediaType(path)
+		media, err := imageMediaType(path, data)
+		if err != nil {
+			return err
+		}
 		content = append(content, map[string]any{
 			"type": "image",
 			"source": map[string]any{
@@ -295,16 +347,31 @@ func (p *sessionProc) writeUser(text string, opts codex.TurnOptions) error {
 	return p.writeJSON(msg)
 }
 
-func imageMediaType(path string) string {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
+// imageMediaType names the picture's format. The extension is only trusted
+// for the formats the API takes; anything else is sniffed from the bytes,
+// because sending a BMP or a TIFF as image/png is answered with a 400.
+func imageMediaType(path string, data []byte) (string, error) {
+	supported := func(mt string) bool {
+		switch mt {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+			return true
+		}
+		return false
 	}
-	return "image/png"
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png", nil
+	case ".jpg", ".jpeg":
+		return "image/jpeg", nil
+	case ".gif":
+		return "image/gif", nil
+	case ".webp":
+		return "image/webp", nil
+	}
+	if mt := http.DetectContentType(data); supported(mt) {
+		return mt, nil
+	}
+	return "", fmt.Errorf("不支持的图片格式：%s（支持 PNG、JPEG、GIF、WebP）", filepath.Base(path))
 }
 
 // writeControl sends a client control request and returns its id.

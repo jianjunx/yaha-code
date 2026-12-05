@@ -41,6 +41,7 @@ type Client struct {
 	procs    map[string]*sessionProc
 	settings map[string]codex.ThreadOptions
 	controls map[int64]pendingControl
+	rules    map[string][]sessionRule
 	nextReq  atomic.Int64
 	closed   bool
 
@@ -68,10 +69,18 @@ func Start(opts Options) (agentapi.Backend, error) {
 		procs:    map[string]*sessionProc{},
 		settings: map[string]codex.ThreadOptions{},
 		controls: map[int64]pendingControl{},
+		rules:    map[string][]sessionRule{},
 		done:     make(chan struct{}),
 	}
+	// Codex numbers its own server requests from 1, and the window matches
+	// approvals by that number alone, so Claude's ids start far above the
+	// range Codex can reach.
+	c.nextReq.Store(approvalIDBase)
 	return c, nil
 }
+
+// approvalIDBase keeps Claude's synthetic request ids out of Codex's range.
+const approvalIDBase = int64(1) << 40
 
 func (c *Client) Kind() agentapi.Kind { return agentapi.KindClaude }
 func (c *Client) Label() string       { return "Claude Code" }
@@ -169,22 +178,9 @@ func (c *Client) StartThread(ctx context.Context, opts codex.ThreadOptions) (cod
 
 // ResumeThread opens a stored conversation and its history.
 func (c *Client) ResumeThread(ctx context.Context, id string, opts codex.ResumeOptions) (codex.SessionInfo, []codex.Turn, error) {
-	cwd, ok := c.sessionCWD(id)
-	if !ok {
-		cwd = c.dir
-	}
-	path, err := transcriptPath(id, cwd)
+	path, err := c.locate(id)
 	if err != nil {
-		if found, ok := findTranscript(id); ok {
-			path, err = found, nil
-		} else {
-			return codex.SessionInfo{}, nil, err
-		}
-	}
-	if _, statErr := os.Stat(path); statErr != nil {
-		if found, ok := findTranscript(id); ok {
-			path = found
-		}
+		return codex.SessionInfo{}, nil, err
 	}
 	info, turns, err := readTranscript(path)
 	if err != nil {
@@ -196,10 +192,34 @@ func (c *Client) ResumeThread(ctx context.Context, id string, opts codex.ResumeO
 	}
 	c.mu.Lock()
 	stage := c.settings[id]
-	stage.CWD = firstNonEmpty(info.CWD, cwd)
+	stage.CWD = firstNonEmpty(info.CWD, stage.CWD)
 	c.settings[id] = stage
 	c.mu.Unlock()
 	return info, turns, nil
+}
+
+// locate finds a conversation's transcript: where its recorded working
+// directory says, or anywhere under the projects root when that folder no
+// longer matches — a project opened through a link, or a cwd recorded before
+// it moved.
+func (c *Client) locate(threadID string) (string, error) {
+	cwd, ok := c.sessionCWD(threadID)
+	if !ok {
+		cwd = c.dir
+	}
+	path, err := transcriptPath(threadID, cwd)
+	if err == nil {
+		if _, statErr := os.Stat(path); statErr == nil {
+			return path, nil
+		}
+	}
+	if found, ok := findTranscript(threadID); ok {
+		return found, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // OpenThread is ResumeThread: Claude has no writer lock to report.
@@ -210,18 +230,9 @@ func (c *Client) OpenThread(ctx context.Context, id string) (codex.SessionInfo, 
 
 // ListTurns re-reads a conversation's transcript.
 func (c *Client) ListTurns(ctx context.Context, threadID string, limit int) ([]codex.Turn, error) {
-	cwd, ok := c.sessionCWD(threadID)
-	if !ok {
-		cwd = c.dir
-	}
-	path, err := transcriptPath(threadID, cwd)
+	path, err := c.locate(threadID)
 	if err != nil {
 		return nil, err
-	}
-	if _, statErr := os.Stat(path); statErr != nil {
-		if found, ok := findTranscript(threadID); ok {
-			path = found
-		}
 	}
 	_, turns, err := readTranscript(path)
 	if err != nil {
@@ -260,16 +271,13 @@ func (c *Client) ArchiveThread(ctx context.Context, threadID string, archived bo
 // DeleteThread moves the transcript aside. Unlinking it outright would be
 // the one action this app cannot undo, so the file is renamed and kept.
 func (c *Client) DeleteThread(ctx context.Context, threadID string) error {
-	cwd, ok := c.sessionCWD(threadID)
-	if !ok {
-		cwd = c.dir
-	}
-	path, err := transcriptPath(threadID, cwd)
+	path, err := c.locate(threadID)
 	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			c.forgetThread(threadID)
 			return nil
 		}
 		return err
@@ -285,7 +293,56 @@ func (c *Client) DeleteThread(ctx context.Context, threadID string) error {
 	if err := os.MkdirAll(trash, 0o700); err != nil {
 		return err
 	}
-	return os.Rename(path, filepath.Join(trash, filepath.Base(path)))
+	if err := os.Rename(path, uniquePath(filepath.Join(trash, filepath.Base(path)))); err != nil {
+		return err
+	}
+	c.forgetThread(threadID)
+	return nil
+}
+
+// forgetThread drops what this engine remembers about a conversation that is
+// gone: its staged options, its session rules and any approval still waiting.
+func (c *Client) forgetThread(threadID string) {
+	c.mu.Lock()
+	delete(c.settings, threadID)
+	delete(c.rules, threadID)
+	c.mu.Unlock()
+	c.dropControls(threadID)
+}
+
+// dropControls forgets the approvals a conversation can no longer answer —
+// its process is gone, or the conversation was deleted — and tells the page
+// to take their cards down.
+func (c *Client) dropControls(threadID string) {
+	c.mu.Lock()
+	var ids []int64
+	for id, pc := range c.controls {
+		if pc.threadID == threadID {
+			ids = append(ids, id)
+			delete(c.controls, id)
+		}
+	}
+	c.mu.Unlock()
+	for _, id := range ids {
+		c.notifyf("serverRequest/resolved", map[string]any{"threadId": threadID, "requestId": id})
+	}
+}
+
+// uniquePath keeps a rename from overwriting a file already in the trash:
+// an earlier deletion of the same conversation must survive a second one.
+func uniquePath(path string) string {
+	if _, err := os.Stat(path); err != nil {
+		return path
+	}
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	for i := 1; i < 1000; i++ {
+		candidate := fmt.Sprintf("%s-%d%s", base, i, ext)
+		if _, err := os.Stat(candidate); err != nil {
+			return candidate
+		}
+	}
+	return fmt.Sprintf("%s-%d%s", base, time.Now().UnixNano(), ext)
 }
 
 func (c *Client) sessionCWD(threadID string) (string, bool) {
@@ -303,6 +360,9 @@ func (c *Client) sessionCWD(threadID string) (string, bool) {
 
 // StartTurn sends a user message and returns the turn id it was given.
 func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts codex.TurnOptions) (string, error) {
+	if !validSessionID(threadID) {
+		return "", errors.New("会话 id 不是 Claude Code 的会话编号")
+	}
 	opts.Model = claudeModel(opts.Model)
 	p, err := c.ensureProc(threadID, opts)
 	if err != nil {
@@ -311,6 +371,7 @@ func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts code
 	turnID := newUUID()
 	p.mu.Lock()
 	p.turn = turnID
+	p.lastUsed = time.Now()
 	p.mu.Unlock()
 	c.notifyf("turn/started", map[string]any{
 		"threadId": threadID,
@@ -334,6 +395,9 @@ func (c *Client) SteerTurn(ctx context.Context, threadID, turnID, text string, o
 	if p == nil {
 		return errors.New("Claude Code 会话不在运行")
 	}
+	p.mu.Lock()
+	p.lastUsed = time.Now()
+	p.mu.Unlock()
 	return p.writeUser(text, opts)
 }
 
@@ -410,25 +474,85 @@ type controlReply struct {
 	message  string
 }
 
+// sessionRule is one "always allow in this conversation" answer: a tool, plus
+// what makes it the same operation — the command for a shell, the file for an
+// edit. A tool with neither matches on its name alone.
+type sessionRule struct {
+	tool    string
+	command string
+	path    string
+}
+
+// ruleFor reads the part of a tool's input that identifies the operation.
+func ruleFor(tool string, input json.RawMessage) sessionRule {
+	var in struct {
+		Command  any    `json:"command"`
+		FilePath string `json:"file_path"`
+		Path     string `json:"path"`
+		Notebook string `json:"notebook_path"`
+	}
+	_ = json.Unmarshal(input, &in)
+	rule := sessionRule{tool: tool}
+	switch tool {
+	case "Bash", "BashOutput", "KillShell":
+		rule.command = commandString(in.Command)
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		rule.path = firstNonEmpty(in.FilePath, in.Path, in.Notebook)
+	}
+	return rule
+}
+
+// allowedForSession reports whether the conversation already answered "always
+// allow" for this operation. The caller holds c.mu.
+func (c *Client) allowedForSession(threadID string, rule sessionRule) bool {
+	for _, known := range c.rules[threadID] {
+		if known == rule {
+			return true
+		}
+	}
+	return false
+}
+
+// decisionOf reads the window's answer. Only an explicit accept lets the tool
+// run: an unknown or malformed payload is a refusal, never an approval.
+func decisionOf(result any) (allow bool, forSession bool) {
+	m, ok := result.(map[string]any)
+	if !ok {
+		return false, false
+	}
+	switch m["decision"] {
+	case "accept":
+		return true, false
+	case "acceptForSession":
+		return true, true
+	}
+	return false, false
+}
+
 // Respond allows or denies the operation the CLI asked about.
 func (c *Client) Respond(id int64, result any) error {
 	c.mu.Lock()
 	pc, ok := c.controls[id]
-	delete(c.controls, id)
-	p := c.procs[pc.threadID]
+	var p *sessionProc
+	if ok {
+		delete(c.controls, id)
+		p = c.procs[pc.threadID]
+	}
 	c.mu.Unlock()
 	if !ok || p == nil {
 		return nil
 	}
+	allow, forSession := decisionOf(result)
 	reply := controlReply{behavior: "deny", message: "用户拒绝了这次操作"}
-	if m, ok := result.(map[string]any); ok {
-		switch m["decision"] {
-		case "accept", "acceptForSession", "decline", "cancel":
-			if m["decision"] == "accept" || m["decision"] == "acceptForSession" {
-				reply.behavior = "allow"
+	if allow {
+		reply.behavior = "allow"
+		if forSession {
+			c.mu.Lock()
+			rule := ruleFor(pc.toolName, pc.input)
+			if !c.allowedForSession(pc.threadID, rule) {
+				c.rules[pc.threadID] = append(c.rules[pc.threadID], rule)
 			}
-		default:
-			reply.behavior = "allow"
+			c.mu.Unlock()
 		}
 	}
 	return p.writeJSON(controlResponse(pc.requestID, reply, pc.input))
@@ -439,11 +563,41 @@ func (c *Client) RespondError(id int64, code int, message string) error {
 	return c.Respond(id, map[string]any{"decision": "decline", "reason": message})
 }
 
+// cancelControl drops an approval the CLI withdrew, so the page stops showing
+// a card nothing can answer any more.
+func (c *Client) cancelControl(requestID string) {
+	c.mu.Lock()
+	var id int64
+	var threadID string
+	for pending, pc := range c.controls {
+		if pc.requestID == requestID {
+			id, threadID = pending, pc.threadID
+			delete(c.controls, pending)
+			break
+		}
+	}
+	c.mu.Unlock()
+	if id == 0 {
+		return
+	}
+	c.logln("claude: control request %s cancelled", requestID)
+	// The same notification Codex sends when a request is resolved, which
+	// the window already uses to take the card down.
+	c.notifyf("serverRequest/resolved", map[string]any{"threadId": threadID, "requestId": id})
+}
+
 // askPermission turns a can_use_tool control request into the approval the
 // page already knows how to answer for Codex.
 func (c *Client) askPermission(p *sessionProc, requestID string, request canUseTool) {
-	c.nextReq.Add(1)
-	id := c.nextReq.Load()
+	rule := ruleFor(request.ToolName, request.Input)
+	c.mu.Lock()
+	known := c.allowedForSession(p.threadID, rule)
+	c.mu.Unlock()
+	if known {
+		_ = p.writeJSON(controlResponse(requestID, controlReply{behavior: "allow"}, request.Input))
+		return
+	}
+	id := c.nextReq.Add(1)
 	c.mu.Lock()
 	c.controls[id] = pendingControl{requestID: requestID, threadID: p.threadID, toolName: request.ToolName, input: request.Input}
 	request_fn := c.request
@@ -471,6 +625,9 @@ func (c *Client) statePath() string {
 	return filepath.Join(dir, "yaha-code", "claude.json")
 }
 
+// loadState returns a snapshot of the local state. The maps are copied under
+// the lock: callers read them without one, while renaming and archiving write
+// the live maps, and a shared map read and written at once is a crash.
 func (c *Client) loadState() localState {
 	c.stateOnce.Do(func() {
 		path := c.statePath()
@@ -485,7 +642,17 @@ func (c *Client) loadState() localState {
 	})
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.state
+	snapshot := localState{
+		Archived: make(map[string]bool, len(c.state.Archived)),
+		Names:    make(map[string]string, len(c.state.Names)),
+	}
+	for id, archived := range c.state.Archived {
+		snapshot.Archived[id] = archived
+	}
+	for id, name := range c.state.Names {
+		snapshot.Names[id] = name
+	}
+	return snapshot
 }
 
 func (c *Client) saveState() error {
@@ -536,12 +703,23 @@ func (c *Client) logln(format string, args ...any) {
 // CLI answers such a request with a 400 from the model API instead of a
 // local error. Dropping it lets the CLI use its configured model.
 func claudeModel(model string) string {
+	return claudeModelWith(model, configuredModel())
+}
+
+// claudeModelWith is claudeModel against a known configured model, so the
+// rule can be tested without depending on this machine's settings.
+func claudeModelWith(model, configured string) string {
 	model = strings.TrimSpace(model)
 	switch model {
 	case "", "sonnet", "opus", "haiku":
 		return model
 	}
 	if strings.HasPrefix(model, "claude-") {
+		return model
+	}
+	// The model list offers whatever the CLI's own settings pin; picking it
+	// has to keep working, or the chip would show a model that is never sent.
+	if configured != "" && model == configured {
 		return model
 	}
 	return ""

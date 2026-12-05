@@ -347,3 +347,46 @@ func TestMissingEnginesNameBoth(t *testing.T) {
 		t.Fatalf("agent chip missing: %v", tt.Texts())
 	}
 }
+
+// recordingEngine keeps what the page answered, so a test can see the payload
+// an engine would receive.
+type recordingEngine struct {
+	stubEngine
+	answers chan any
+}
+
+func (r *recordingEngine) Respond(id int64, result any) error {
+	r.answers <- result
+	return nil
+}
+
+// Claude Code's CLI answers with a decision word. The Codex-shaped payloads
+// for permissions and forms carry none, and the engine has to refuse what it
+// cannot read — so the decision has to reach it.
+func TestClaudeApprovalsAnswerWithADecision(t *testing.T) {
+	rec := &recordingEngine{stubEngine{agentapi.KindClaude}, make(chan any, 4)}
+	a := New()
+	for _, tc := range []struct{ kind, value string }{
+		{"permissions", "decline"},
+		{"permissions", "accept"},
+		{"command", "acceptForSession"},
+	} {
+		ap := &Approval{
+			ReqID: 42, Kind: tc.kind, cli: rec,
+			Raw: json.RawMessage(`{"permissions":{"fs":{"read":["/"]}}}`),
+		}
+		a.answer(ap, tc.value)
+		select {
+		case got := <-rec.answers:
+			m, ok := got.(map[string]any)
+			if !ok || m["decision"] != tc.value {
+				t.Fatalf("%s/%s: answer = %#v, want decision %q", tc.kind, tc.value, got, tc.value)
+			}
+			if _, hasPermissions := m["permissions"]; hasPermissions {
+				t.Fatalf("%s/%s: the Codex permissions shape went to Claude: %#v", tc.kind, tc.value, got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s/%s: no answer reached the engine", tc.kind, tc.value)
+		}
+	}
+}

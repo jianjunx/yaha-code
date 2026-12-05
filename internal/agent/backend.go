@@ -162,16 +162,16 @@ func (a *App) selectAgent(kind agentapi.Kind) {
 	a.saveState()
 }
 
-// switchEngine points the composer at an engine and clears the knobs that
-// were the other engine's: a Codex model name means nothing to the Claude
-// CLI, so the chip falls back to that engine's default until its catalog
-// arrives.
 // engineChoice is one engine's composer selection.
 type engineChoice struct {
 	Model  string
 	Effort string
 }
 
+// switchEngine points the composer at an engine and clears the knobs that
+// were the other engine's: a Codex model name means nothing to the Claude
+// CLI, so the chip falls back to that engine's default until its catalog
+// arrives.
 func (a *App) switchEngine(kind agentapi.Kind) {
 	// Each engine keeps the model and effort it was left on; a shared pair
 	// would hand Claude a Codex model name.
