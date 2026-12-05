@@ -317,10 +317,12 @@ func (c *Client) handleResult(p *sessionProc, ev event) {
 			message += "（请求被模型接口拒绝。常见原因：模型名不属于当前引擎，请在模型菜单重新选择）"
 		}
 		if ev.APIErrorStatus == 422 && (strings.Contains(message, "tool_definition") || strings.Contains(message, "tool_addition")) {
-			// A gateway that implements only half of the tool-use shape: the
-			// CLI's own fallback does not recognise this refusal, so the
-			// conversation cannot go on.
-			message += "（当前模型网关不支持 Claude Code 的工具增量声明，这个会话已无法继续，请新建会话）"
+			// A gateway that implements only half of the tool protocol refused
+			// the CLI's late tool declaration, and the CLI does not recognise
+			// this refusal, so the block stays in the history and the
+			// conversation cannot go on. Tool search is off by default, so this
+			// only happens when it was turned on explicitly.
+			message += "（当前模型网关不支持 Claude Code 的工具增量声明，这个会话已无法继续，请新建会话。工具搜索默认已关闭，若你显式设置了 ENABLE_TOOL_SEARCH，请去掉它）"
 		}
 		turnPayload["error"] = map[string]any{"message": message}
 	}

@@ -38,6 +38,7 @@ type Client struct {
 	env  []string
 
 	mu       sync.Mutex
+	saveMu   sync.Mutex
 	procs    map[string]*sessionProc
 	settings map[string]codex.ThreadOptions
 	controls map[int64]pendingControl
@@ -628,6 +629,9 @@ func (c *Client) statePath() string {
 // loadState returns a snapshot of the local state. The maps are copied under
 // the lock: callers read them without one, while renaming and archiving write
 // the live maps, and a shared map read and written at once is a crash.
+//
+// The first read is under the lock too. It fills c.state from the file, and a
+// rename that landed just before must not be overwritten by that read.
 func (c *Client) loadState() localState {
 	c.stateOnce.Do(func() {
 		path := c.statePath()
@@ -638,7 +642,9 @@ func (c *Client) loadState() localState {
 		if err != nil {
 			return
 		}
+		c.mu.Lock()
 		_ = json.Unmarshal(data, &c.state)
+		c.mu.Unlock()
 	})
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -660,6 +666,11 @@ func (c *Client) saveState() error {
 	if path == "" {
 		return nil
 	}
+	// One writer at a time. Renaming and archiving a conversation both save,
+	// and they share one temp file: interleaved they would rename a
+	// half-written file, or leave the rename with nothing to move.
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
 	c.mu.Lock()
 	data, err := json.MarshalIndent(c.state, "", "  ")
 	c.mu.Unlock()
@@ -696,6 +707,40 @@ func (c *Client) logln(format string, args ...any) {
 	if fn != nil {
 		fn(fmt.Sprintf(format, args...))
 	}
+}
+
+// launchEnv is the environment a conversation's process starts with. Tool
+// search is off unless someone asked for it: it lets the CLI add a tool
+// mid-conversation, and a gateway that implements only half of the tool
+// protocol refuses that declaration with an error the CLI cannot recover
+// from, which leaves the conversation unusable. The tokens it saves are not
+// worth a conversation that dies, so the default is off — and no gateway has
+// to be recognised for it to work.
+func (c *Client) launchEnv() []string {
+	return launchEnvFor(c.env, os.Environ())
+}
+
+// toolSearchSetting reports whether an environment sets tool search
+// explicitly. An empty value does not count: the CLI treats "" as unset and
+// turns tool search on, so it must not stop this from switching it off.
+func toolSearchSetting(env []string) bool {
+	const key = "ENABLE_TOOL_SEARCH="
+	for _, kv := range env {
+		if strings.HasPrefix(kv, key) && len(kv) > len(key) {
+			return true
+		}
+	}
+	return false
+}
+
+// launchEnvFor adds the switch to base unless base or the environment the app
+// itself was started with sets it: a setting someone made is theirs to keep,
+// whether it came from the caller's overlay or from their shell.
+func launchEnvFor(base, inherited []string) []string {
+	if toolSearchSetting(base) || toolSearchSetting(inherited) {
+		return base
+	}
+	return append(append([]string{}, base...), "ENABLE_TOOL_SEARCH=false")
 }
 
 // claudeModel keeps a model id the CLI can route. The composer's model

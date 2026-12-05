@@ -249,11 +249,25 @@ func TestSessionIDsAreValidated(t *testing.T) {
 	}
 }
 
-// Renaming a conversation while the sidebar lists them used to race on the
-// same maps; run with -race to see it.
-func TestStateSnapshotIsIndependent(t *testing.T) {
+// A rename that lands just before the state file is first read must survive
+// it: the first read fills the live state, and an unlocked fill would race
+// with the rename and then overwrite it. Run with -race to see the race.
+func TestFirstStateReadDoesNotRaceWithRenames(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	c := &Client{}
+	// Written where this platform actually keeps the file, so the first
+	// loadState really unmarshals instead of finding nothing to read.
+	path := c.statePath()
+	if path == "" {
+		t.Skip("no config directory on this platform")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"names":{"on-disk":"from file"}}`
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -271,6 +285,12 @@ func TestStateSnapshotIsIndependent(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+
+	// Whatever the order, the rename happened after the file was read, so it
+	// must not have been rolled back by that read.
+	if got := c.loadState().Names["x"]; got != "name" {
+		t.Fatalf("a rename was overwritten by the first state read: %q", got)
+	}
 }
 
 func TestImageMediaTypeSniffsUnknownExtensions(t *testing.T) {
@@ -423,5 +443,97 @@ func TestStreamDeltaHandling(t *testing.T) {
 
 	if len(got) != 2 || got[0] != "item/started" || got[1] != "item/agentMessage/delta" {
 		t.Fatalf("notifications = %v", got)
+	}
+}
+
+// Tool search is off by default, whatever the gateway: the CLI's late tool
+// declarations break conversations on gateways that implement only half of
+// the tool protocol, and no list decides which those are.
+func TestLaunchEnvTurnsToolSearchOff(t *testing.T) {
+	if got := launchEnvFor(nil, nil); len(got) != 1 || got[0] != "ENABLE_TOOL_SEARCH=false" {
+		t.Fatalf("default environment = %v", got)
+	}
+	// An explicit setting from the caller always wins.
+	explicit := []string{"ENABLE_TOOL_SEARCH=true"}
+	if got := launchEnvFor(explicit, nil); len(got) != 1 || got[0] != "ENABLE_TOOL_SEARCH=true" {
+		t.Fatalf("explicit setting = %v", got)
+	}
+	// So does one from the shell the app was started in: it is not this
+	// layer's to overrule.
+	if got := launchEnvFor(nil, []string{"ENABLE_TOOL_SEARCH=1"}); len(got) != 0 {
+		t.Fatalf("inherited setting = %v", got)
+	}
+	// An empty one does not count: the CLI treats "" as unset and turns tool
+	// search on, which is exactly what this has to prevent.
+	if got := launchEnvFor([]string{"ENABLE_TOOL_SEARCH="}, nil); len(got) != 2 || got[1] != "ENABLE_TOOL_SEARCH=false" {
+		t.Fatalf("empty setting = %v", got)
+	}
+	// The base environment must not be written into.
+	base := []string{"FOO=bar"}
+	if got := launchEnvFor(base, nil); len(got) != 2 || got[1] != "ENABLE_TOOL_SEARCH=false" {
+		t.Fatalf("base = %v", got)
+	}
+	if len(base) != 1 {
+		t.Fatalf("base environment was modified: %v", base)
+	}
+}
+
+// Renaming and archiving can save at the same time; they share one temp
+// file, so a half-written file must not be renamed into place.
+func TestSaveStateSerialisesWriters(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ids := []string{
+		"11111111-2222-3333-4444-555555555555",
+		"66666666-7777-8888-9999-aaaaaaaaaaaa",
+	}
+	c := &Client{}
+	var wg sync.WaitGroup
+	errs := make(chan error, 200)
+	report := func(err error) {
+		if err != nil {
+			select {
+			case errs <- err:
+			default:
+			}
+		}
+	}
+	for i := 0; i < 40; i++ {
+		wg.Add(3)
+		go func(i int) {
+			defer wg.Done()
+			report(c.SetThreadName(context.Background(), ids[0], "name"))
+		}(i)
+		go func() {
+			defer wg.Done()
+			report(c.ArchiveThread(context.Background(), ids[0], true))
+		}()
+		go func() {
+			defer wg.Done()
+			report(c.SetThreadName(context.Background(), ids[1], "other"))
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	// Interleaved writers would have one of them rename a temp file another
+	// already moved, and that save would report it.
+	for err := range errs {
+		t.Fatalf("a concurrent save failed: %v", err)
+	}
+
+	// Every save wrote a whole document: the file still parses, and nothing a
+	// writer recorded went missing.
+	data, err := os.ReadFile(c.statePath())
+	if err != nil {
+		t.Fatalf("state file: %v", err)
+	}
+	var st localState
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatalf("a save left the file unreadable: %v\n%s", err, data)
+	}
+	if st.Names[ids[0]] != "name" || st.Names[ids[1]] != "other" {
+		t.Fatalf("a rename was lost: %+v", st)
+	}
+	if !st.Archived[ids[0]] {
+		t.Fatalf("archive lost: %+v", st)
 	}
 }

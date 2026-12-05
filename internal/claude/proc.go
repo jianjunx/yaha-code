@@ -104,7 +104,7 @@ func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionPr
 		threadID: threadID,
 		path:     c.path,
 		dir:      stage.CWD,
-		env:      c.env,
+		env:      c.launchEnv(),
 		model:    opts.Model,
 		opts:     stage,
 		tools:    map[string]*toolState{},
