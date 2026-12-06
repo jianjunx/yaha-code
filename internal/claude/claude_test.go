@@ -962,3 +962,33 @@ func TestSubagentResultKeepsTheNarration(t *testing.T) {
 		}
 	}
 }
+
+// A turn ends when it last did something, not when the next message
+// arrives: a conversation left overnight and picked up in the morning did
+// not take the hours in between, and the page shows that number.
+func TestTranscriptTurnEndsAtItsLastEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "33333333-4444-5555-6666-777777777777.jsonl")
+	lines := []string{
+		`{"type":"user","uuid":"u1","sessionId":"s","cwd":"/repo","timestamp":"2026-12-05T14:00:00Z","message":{"role":"user","content":[{"type":"text","text":"git status"}]}}`,
+		`{"type":"assistant","uuid":"a1","sessionId":"s","timestamp":"2026-12-05T14:03:00Z","message":{"role":"assistant","model":"claude-sonnet","content":[{"type":"text","text":"工作区干净"}]}}`,
+		`{"type":"user","uuid":"u2","sessionId":"s","timestamp":"2026-12-06T01:36:00Z","message":{"role":"user","content":[{"type":"text","text":"那网关呢"}]}}`,
+		`{"type":"assistant","uuid":"a2","sessionId":"s","timestamp":"2026-12-06T01:36:30Z","message":{"role":"assistant","model":"claude-sonnet","content":[{"type":"text","text":"取决于两方"}]}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, turns, err := readTranscript(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 2 {
+		t.Fatalf("turns = %d", len(turns))
+	}
+	if turns[0].Duration != 3*time.Minute {
+		t.Fatalf("first turn took %s, want 3m (not the idle night)", turns[0].Duration)
+	}
+	if turns[1].Duration != 30*time.Second {
+		t.Fatalf("second turn took %s, want 30s", turns[1].Duration)
+	}
+}

@@ -240,13 +240,21 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 
 	var turns []codex.Turn
 	var cur *codex.Turn
+	// curAt is when the current turn last did anything. A turn ends then,
+	// not when the next message arrives: a conversation left overnight and
+	// picked up in the morning did not take the eleven hours in between.
+	var curAt time.Time
 	tools := map[string]*codex.Item{}
 
-	flush := func(at time.Time) {
+	flush := func(next time.Time) {
 		if cur == nil {
 			return
 		}
-		cur.CompletedAt = at
+		end := curAt
+		if end.IsZero() {
+			end = next
+		}
+		cur.CompletedAt = end
 		if cur.Duration == 0 && cur.CompletedAt.After(cur.StartedAt) {
 			cur.Duration = cur.CompletedAt.Sub(cur.StartedAt)
 		}
@@ -296,6 +304,7 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 					// A message a person typed opens the next turn.
 					flush(at)
 					cur = &codex.Turn{ID: firstNonEmpty(e.UUID, e.SessionID), Status: "completed", StartedAt: at}
+					curAt = at
 					turnID := cur.ID
 					item := &codex.Item{ID: firstNonEmpty(e.UUID, "user"), TurnID: turnID,
 						Kind: codex.KindUserMessage, Status: "completed", Complete: true}
@@ -321,6 +330,9 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 				}
 				finishStoredTool(tools, b)
 			}
+			if cur != nil && !at.IsZero() {
+				curAt = at
+			}
 		case "assistant":
 			msg, ok := decodeMessage(e.Message)
 			if !ok {
@@ -331,6 +343,9 @@ func readTranscript(path string) (codex.SessionInfo, []codex.Turn, error) {
 			}
 			if cur == nil {
 				cur = &codex.Turn{ID: firstNonEmpty(e.UUID, "turn"), Status: "completed", StartedAt: at}
+			}
+			if !at.IsZero() {
+				curAt = at
 			}
 			blocks := decodeBlocks(msg.Content)
 			for i, b := range blocks {
