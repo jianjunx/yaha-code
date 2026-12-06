@@ -51,7 +51,10 @@ func systemDark() (dark bool) {
 	return mygo.Theme.IsDark()
 }
 
-// darkAppearance is the mode the next frame draws in.
+// darkAppearance is the mode the next frame draws in. Following the system
+// reads the cached answer: asking AppKit is a trip to the main thread, and
+// the frame it draws should not wait for it. OnUpdated, and a switch back to
+// "system", refresh the cache.
 func (a *App) darkAppearance() bool {
 	switch a.themeMode {
 	case "dark":
@@ -59,13 +62,29 @@ func (a *App) darkAppearance() bool {
 	case "light":
 		return false
 	}
-	return systemDark()
+	if !a.systemDarkKnown {
+		a.systemDark = systemDark()
+		a.systemDarkKnown = true
+	}
+	return a.systemDark
+}
+
+// refreshSystemDark reads the desktop's appearance again, on the main
+// thread, after the system changed it or the mode went back to following it.
+func (a *App) refreshSystemDark() {
+	a.systemDark, a.systemDarkKnown = systemDark(), true
 }
 
 // setThemeMode switches the appearance, remembers it, and hands it to the
 // native window chrome.
 func (a *App) setThemeMode(mode string) {
 	a.themeMode = normalizeTheme(mode)
+	// Following the system again: the desktop may have changed while the
+	// window was not looking.
+	a.systemDarkKnown = false
+	if a.themeMode == "system" {
+		a.refreshSystemDark()
+	}
 	a.saveState()
 	a.applyChrome()
 }
@@ -92,7 +111,7 @@ func (a *App) applyChrome() {
 // syncChrome repaints the native window for the mode on screen, without
 // touching the app's appearance, so a system change does not loop back.
 func (a *App) syncChrome() {
-	dark := a.themeMode == "dark" || a.themeMode == "system" && systemDark()
+	dark := a.darkAppearance()
 	bg := design.WindowBackground(dark)
 	a.mu.Lock()
 	win := a.win

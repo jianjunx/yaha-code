@@ -21,7 +21,7 @@ func (a *App) overlays(c *ui.Context) {
 			card = design.Shadow(card, 4)
 			card.Transition(ui.ElementTransition{
 				Duration: design.Pop * time.Millisecond,
-				Ease:     ui.CubicBezier(.23, 1, .32, 1),
+				Ease:     design.CurveStrong,
 				Enter:    &ui.Motion{Y: 8, Opacity: 0, Scale: .95},
 				Exit:     &ui.Motion{Y: 6, Opacity: 1},
 			})

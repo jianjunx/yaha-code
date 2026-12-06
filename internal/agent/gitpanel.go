@@ -138,17 +138,14 @@ func (a *App) gitBody(c *ui.Context) {
 		kit.Hairline(c)
 		a.commitBox(c)
 		kit.Hairline(c)
-		ui.Scroll(c).TrackScroll(&a.gitScroll).Height(0).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(2, 2, 8, 4).Children(func() {
-			if !a.git.Dirty() {
-				ui.Column(c).Padding(14, 8).Gap(4).Children(func() {
-					ui.Text(c, "没有未提交的改动").FontSize(11.5).TextColor(design.Muted)
-				})
-			} else {
-				a.gitSection(c, "暂存的更改", a.git.Staged, gitStaged)
-				a.gitSection(c, "更改", a.git.Changed, gitChanged)
-				a.gitSection(c, "未跟踪", a.git.Untracked, gitUntracked)
-			}
-		})
+		if !a.git.Dirty() {
+			ui.Column(c).Padding(14, 8).Gap(4).Children(func() {
+				ui.Text(c, "没有未提交的改动").FontSize(11.5).TextColor(design.Muted)
+			})
+			ui.Box(c).Grow(1)
+		} else {
+			a.gitChangeList(c)
+		}
 		if len(a.gitLog) > 0 {
 			kit.Hairline(c)
 			a.gitHistory(c)
@@ -299,10 +296,91 @@ const (
 // gitSection is one group of changes: staged, unstaged, or untracked. Its
 // header folds it away, and carries the bulk actions Git offers on that
 // group, as an editor's header does.
-func (a *App) gitSection(c *ui.Context, title string, items []workspace.Change, group gitGroup) {
-	if len(items) == 0 {
-		return
+// gitEntry is one line of the changes list: a section's head, then its files.
+type gitEntry struct {
+	group gitGroup
+	count int // a head's files
+	ch    workspace.Change
+	head  bool
+}
+
+// gitEntries lays the three sections out as list rows, a folded one leaving
+// its files out. The rows are reused every frame, and the list builds only
+// those on screen: a refactor touching a hundred files stays one frame's
+// work of a handful of rows.
+func (a *App) gitEntries() []gitEntry {
+	rows := a.gitRows[:0]
+	for _, section := range []struct {
+		group gitGroup
+		items []workspace.Change
+	}{
+		{gitStaged, a.git.Staged},
+		{gitChanged, a.git.Changed},
+		{gitUntracked, a.git.Untracked},
+	} {
+		if len(section.items) == 0 {
+			continue
+		}
+		rows = append(rows, gitEntry{group: section.group, count: len(section.items), head: true})
+		if a.gitFolded[section.group] {
+			continue
+		}
+		for _, ch := range section.items {
+			rows = append(rows, gitEntry{group: section.group, ch: ch})
+		}
 	}
+	a.gitRows = rows
+	return rows
+}
+
+// gitChangeList draws the changes in a virtual list, under the commit box.
+func (a *App) gitChangeList(c *ui.Context) {
+	rows := a.gitEntries()
+	a.gitList.Key = func(i int) any {
+		if rows[i].head {
+			return "section:" + string(rune('0'+rows[i].group)) + string(rune(rows[i].group))
+		}
+		return "change:" + string(rune('0'+rows[i].group)) + ":" + rows[i].ch.Path
+	}
+	ui.List(c, &a.gitList, len(rows), func(i int) {
+		ui.Column(c).FillWidth().Children(func() {
+			row := rows[i]
+			if row.head {
+				a.gitSectionHead(c, row.group, row.count)
+				return
+			}
+			a.gitRow(c, row.ch, row.group)
+		})
+	}).Height(0).Grow(1).FillWidth().ScrollbarStyle(design.PaneScrollbar).Padding(2, 2, 8, 4)
+}
+
+// gitGroupItems are the files of a section, as the panel has them.
+func (a *App) gitGroupItems(group gitGroup) []workspace.Change {
+	switch group {
+	case gitStaged:
+		return a.git.Staged
+	case gitChanged:
+		return a.git.Changed
+	}
+	return a.git.Untracked
+}
+
+// gitSectionTitle is a section's name.
+func gitSectionTitle(group gitGroup) string {
+	switch group {
+	case gitStaged:
+		return "暂存的更改"
+	case gitChanged:
+		return "更改"
+	}
+	return "未跟踪"
+}
+
+// gitSectionHead is one section's row: the fold, its name, its bulk actions
+// and how many files it holds.
+func (a *App) gitSectionHead(c *ui.Context, group gitGroup, count int) {
+	items := a.gitGroupItems(group)
+	title := gitSectionTitle(group)
 	folded := a.gitFolded[group]
 	head := ui.ButtonBase(c).Height(28).Padding(0, 5).Gap(4).FillWidth().
 		Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
@@ -329,12 +407,6 @@ func (a *App) gitSection(c *ui.Context, title string, items []workspace.Change, 
 		}
 		a.gitFolded[group] = !folded
 	})
-	if folded {
-		return
-	}
-	for _, ch := range items {
-		a.gitRow(c, ch, group)
-	}
 }
 
 // gitSectionActions is the row of buttons beside a section's name: what the

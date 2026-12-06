@@ -376,7 +376,10 @@ func TestUntrackedFilesOfferDiscard(t *testing.T) {
 		t.Fatalf("bulk discard omitted untracked files: %v", paths)
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.gitSection(c, "未跟踪", a.git.Untracked, gitUntracked) })
+		ui.Column(c).Fill().Children(func() {
+			a.gitSectionHead(c, gitUntracked, len(a.git.Untracked))
+			a.gitRow(c, a.git.Untracked[0], gitUntracked)
+		})
 	}, 380, 200)
 	if _, ok := tt.Find("全部丢弃…"); !ok {
 		t.Fatal("untracked section has no bulk discard")

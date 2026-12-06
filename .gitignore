@@ -9,3 +9,7 @@ mygo_windows_*.syso
 
 # 本地工作记录（会话记忆、临时笔记）
 /.workbuddy/
+
+# 测试与 profiling 产物
+*.test
+*.out

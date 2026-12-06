@@ -1128,10 +1128,17 @@ func shellQuote(s string) string {
 // dirChanged reports whether anything under a folder has uncommitted work,
 // which paints the folder's dot.
 func (a *App) dirChanged(dir string) bool {
-	prefix := dir + string(filepath.Separator)
+	if len(a.gitMarks) == 0 {
+		return false
+	}
+	// A row's folder is under a changed file when the path starts with it
+	// and the next byte is the separator: no prefix string is built, as
+	// this runs for every folder row on every frame.
 	for path := range a.gitMarks {
-		if strings.HasPrefix(path, prefix) {
-			return true
+		if len(path) > len(dir) && strings.HasPrefix(path, dir) {
+			if c := path[len(dir)]; c == '/' || c == byte(filepath.Separator) {
+				return true
+			}
 		}
 	}
 	return false

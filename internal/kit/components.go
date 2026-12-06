@@ -23,7 +23,7 @@ func hover(e ui.Element, rest, hov, act ui.Color) ui.Element {
 	return e.Transition(ui.ElementTransition{
 		Colors:    true,
 		Duration:  design.Base * time.Millisecond,
-		Ease:      ui.CubicBezier(0, 0, .2, 1),
+		Ease:      design.CurveOut,
 		Animation: nil,
 	})
 }

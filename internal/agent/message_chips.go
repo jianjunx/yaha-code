@@ -24,42 +24,50 @@ func messageChips(text string, refs []codex.UserPart) []composerChip {
 	plain := func(lo, hi int) {
 		part := text[lo:hi]
 		var candidates []composerChip
-		for _, m := range messageReference.FindAllStringSubmatchIndex(part, -1) {
-			token := part[m[0]:m[1]]
-			ch := composerChip{start: lo + m[0], end: lo + m[1]}
-			switch {
-			case m[2] >= 0:
-				ch.label = part[m[2]:m[3]]
-				ch.target = strings.Trim(part[m[4]:m[5]], "<>")
-				ch.kind = messageLinkKind(ch.target)
-			case m[6] >= 0:
-				ch.target = part[m[6]:m[7]]
-				ch.label = filepath.Base(ch.target)
-				ch.kind = "file"
-			case token[0] == '$':
-				for _, ref := range refs {
-					if (ref.Type == "skill" || ref.Type == "mention") && "$"+ref.Name == token {
-						ch.kind, ch.label, ch.target = "skill", token, ref.Path
-						break
+		// The regexes below backtrack over every byte they are given, and a
+		// chat runs this on each paragraph of each message every frame. Plain
+		// prose has no reference in it: ask the bytes first, and skip the
+		// search where there is nothing to find.
+		if strings.ContainsAny(part, "[@$/") {
+			for _, m := range messageReference.FindAllStringSubmatchIndex(part, -1) {
+				token := part[m[0]:m[1]]
+				ch := composerChip{start: lo + m[0], end: lo + m[1]}
+				switch {
+				case m[2] >= 0:
+					ch.label = part[m[2]:m[3]]
+					ch.target = strings.Trim(part[m[4]:m[5]], "<>")
+					ch.kind = messageLinkKind(ch.target)
+				case m[6] >= 0:
+					ch.target = part[m[6]:m[7]]
+					ch.label = filepath.Base(ch.target)
+					ch.kind = "file"
+				case token[0] == '$':
+					for _, ref := range refs {
+						if (ref.Type == "skill" || ref.Type == "mention") && "$"+ref.Name == token {
+							ch.kind, ch.label, ch.target = "skill", token, ref.Path
+							break
+						}
 					}
+				case composerCommandName(token) != "" && (m[0] == 0 || strings.ContainsAny(part[m[0]-1:m[0]], " \t\n")):
+					ch.kind, ch.label = "command", token
 				}
-			case composerCommandName(token) != "" && (m[0] == 0 || strings.ContainsAny(part[m[0]-1:m[0]], " \t\n")):
-				ch.kind, ch.label = "command", token
-			}
-			if ch.kind != "" {
-				candidates = append(candidates, ch)
+				if ch.kind != "" {
+					candidates = append(candidates, ch)
+				}
 			}
 		}
-		for _, m := range pastedURL.FindAllStringIndex(part, -1) {
-			marked := linkifyPaste(part[m[0]:m[1]])
-			parsed := composerChips(marked)
-			if len(parsed) != 1 {
-				continue
+		if strings.Contains(part, "://") || foldContains(part, "www.") {
+			for _, m := range pastedURL.FindAllStringIndex(part, -1) {
+				marked := linkifyPaste(part[m[0]:m[1]])
+				parsed := composerChips(marked)
+				if len(parsed) != 1 {
+					continue
+				}
+				ch := parsed[0]
+				ch.start = lo + m[0]
+				ch.end = lo + m[1] - (len(marked) - ch.end)
+				candidates = append(candidates, ch)
 			}
-			ch := parsed[0]
-			ch.start = lo + m[0]
-			ch.end = lo + m[1] - (len(marked) - ch.end)
-			candidates = append(candidates, ch)
 		}
 		slices.SortStableFunc(candidates, func(a, b composerChip) int { return a.start - b.start })
 		for _, ch := range candidates {
@@ -144,7 +152,13 @@ type messageRun struct {
 }
 
 func messageRuns(text string, chips []composerChip, style ui.Span) []messageRun {
-	var runs []messageRun
+	return appendMessageRuns(make([]messageRun, 0, len(chips)*3+1), text, chips, style)
+}
+
+// appendMessageRuns adds the runs of text to runs, which the caller keeps
+// across the inline nodes of a paragraph: a message of a chat was giving
+// each node a slice of its own, and growing it, every frame.
+func appendMessageRuns(runs []messageRun, text string, chips []composerChip, style ui.Span) []messageRun {
 	at := 0
 	for _, ch := range chips {
 		style.Text = text[at:ch.start] + " "
@@ -225,7 +239,7 @@ func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, 
 			case parser.Text, parser.Mention, parser.Reference:
 				chips := messageChips(n.Text, refs)
 				hasChip = hasChip || len(chips) > 0
-				runs = append(runs, messageRuns(n.Text, chips, style)...)
+				runs = appendMessageRuns(runs, n.Text, chips, style)
 			case parser.Code, parser.LineBreak, parser.SoftBreak:
 				span := style
 				switch n.Kind {

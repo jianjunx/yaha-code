@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -84,8 +85,6 @@ func TestProjectsRestoreDraftAndPanelState(t *testing.T) {
 	a.selPath = filepath.Join(rootA, "selected.go")
 	a.treeOpen, a.showHidden = false, false
 	a.treeScroll = ui.ScrollState{Y: 81}
-	a.findScroll = ui.ScrollState{Y: 124}
-	a.gitScroll = ui.ScrollState{Y: 63}
 	a.pickerOpen, a.pickerIndex = true, 2
 	a.dollars = dollarPicker{root: rootA, chosen: []codex.UserPart{{Type: "skill", Name: "review", Path: filepath.Join(rootA, "SKILL.md")}}}
 	a.git = workspace.Status{Root: rootA}
@@ -102,7 +101,7 @@ func TestProjectsRestoreDraftAndPanelState(t *testing.T) {
 	if a.panel != PanelSearch || a.lastPanel != PanelGit || a.panelW != 340 || a.termHeight != 310 {
 		t.Fatal("project A lost its layout")
 	}
-	if a.treeOpen || a.showHidden || a.selPath != filepath.Join(rootA, "selected.go") || a.treeScroll.Y != 81 || a.findScroll.Y != 124 || a.gitScroll.Y != 63 {
+	if a.treeOpen || a.showHidden || a.selPath != filepath.Join(rootA, "selected.go") || a.treeScroll.Y != 81 {
 		t.Fatal("explorer or scrolling state was not restored")
 	}
 	if !a.findOpts.Regex || !a.findFiltersOpen || !a.findReplaceOpen || !a.findFolded["main.go"] || !a.gitFolded[gitUntracked] || a.gitHistoryOpen {
@@ -205,5 +204,87 @@ func TestProjectViewPersistsAttachmentPath(t *testing.T) {
 	view := loadState().Projects[projectKey(a.cwd)].View
 	if view == nil || len(view.Attachments) != 1 || view.Attachments[0].Path != file {
 		t.Fatal("attachment path was not saved")
+	}
+}
+
+// TestPanelRowsSurviveAProjectSwitch keeps the place a virtual list showed
+// when its project comes back: the row is saved with the project's view,
+// as the results and the changes come back with its runtime.
+func TestPanelRowsSurviveAProjectSwitch(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Setenv("MYCODEX_CWD", "")
+	rootA, rootB := t.TempDir(), t.TempDir()
+	t.Cleanup(flushState)
+
+	a := New()
+	a.cwd, a.conn, a.page = rootA, ConnReady, PageChat
+	a.themeMode = "light"
+	a.panel = PanelSearch
+	a.findRes = workspace.Result{Query: "Panel", Files: 6, Hits: make([]workspace.Hit, 0, 60)}
+	for i := range 60 {
+		a.findRes.Hits = append(a.findRes.Hits, workspace.Hit{
+			Path: fmt.Sprintf("internal/agent/file%02d.go", i/10), Line: i + 1,
+			Text: "\ta.railView(c, kit.GitBranch, \"源代码管理\", PanelGit)",
+		})
+	}
+	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1180, 820)
+	tt.SetScale(2)
+	tt.Frame()
+	if got := firstRow(a.findList); got != 0 {
+		t.Fatalf("a fresh list showed row %d", got)
+	}
+
+	a.findList.ScrollTo(30, ui.Start)
+	tt.Frame()
+	shown := firstRow(a.findList)
+	if shown == 0 {
+		t.Fatal("the list did not scroll")
+	}
+	if view := a.snapshotProjectView(); view.FindRow != shown {
+		t.Fatalf("the view kept row %d, want %d", view.FindRow, shown)
+	}
+
+	a.changeProject(rootB, nil)
+	a.changeProject(rootA, nil)
+	tt.Frame()
+	if got := firstRow(a.findList); got != shown {
+		t.Fatalf("the list came back at row %d, want %d", got, shown)
+	}
+}
+
+// TestSavedPanelRowComesBackOnStart covers a project the run has not shown
+// yet: with no list of its own to put back, the row state.json kept is
+// scrolled to, as near as a row can be.
+func TestSavedPanelRowComesBackOnStart(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Setenv("MYCODEX_CWD", "")
+	root := t.TempDir()
+	t.Cleanup(flushState)
+
+	a := New()
+	a.cwd, a.conn, a.page = root, ConnReady, PageChat
+	a.themeMode = "light"
+	a.projectTabs[projectKey(root)] = projectTabs{View: &projectViewState{
+		Panel: "search", LastPanel: "explorer", PanelWidth: 306, SidebarWidth: 244,
+		SidebarOpen: true, TerminalHeight: 250, TreeOpen: true, ShowHidden: true, FindRow: 20,
+	}}
+	a.prepareProjectView(root)
+	if a.panel != PanelSearch {
+		t.Fatalf("the view's panel = %v", a.panel)
+	}
+	// prepareProjectView drops the results with the project; the search
+	// this project saved runs again and brings rows back below.
+	a.findRes = workspace.Result{Query: "Panel", Files: 6, Hits: make([]workspace.Hit, 0, 60)}
+	for i := range 60 {
+		a.findRes.Hits = append(a.findRes.Hits, workspace.Hit{
+			Path: fmt.Sprintf("internal/agent/file%02d.go", i/10), Line: i + 1,
+			Text: "\ta.railView(c, kit.GitBranch, \"源代码管理\", PanelGit)",
+		})
+	}
+	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1180, 820)
+	tt.SetScale(2)
+	tt.Frame()
+	if got := firstRow(a.findList); got < 18 || got > 21 {
+		t.Fatalf("the list came back at row %d, want near 20", got)
 	}
 }

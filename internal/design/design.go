@@ -414,12 +414,19 @@ const (
 )
 
 // Motion. Beautiful UI uses 120–160ms eased transitions, with a stronger
-// ease for entrances and a gentle one for links.
+// ease for entrances and a gentle one for links. The curves are made once:
+// ui.CubicBezier returns a closure, and a row asks for one every frame it
+// draws, which allocates a closure per row per frame.
 var (
-	EaseOut       = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.CubicBezier(0, 0, .2, 1)}
-	EaseInOut     = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.CubicBezier(.4, 0, .2, 1)}
-	EaseOutStrong = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.CubicBezier(.23, 1, .32, 1)}
-	EaseLink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.CubicBezier(.16, 1, .3, 1)}
+	CurveOut    = ui.CubicBezier(0, 0, .2, 1)
+	CurveInOut  = ui.CubicBezier(.4, 0, .2, 1)
+	CurveStrong = ui.CubicBezier(.23, 1, .32, 1)
+	CurveLink   = ui.CubicBezier(.16, 1, .3, 1)
+
+	EaseOut       = ui.Animation{Duration: 150 * time.Millisecond, Ease: CurveOut}
+	EaseInOut     = ui.Animation{Duration: 150 * time.Millisecond, Ease: CurveInOut}
+	EaseOutStrong = ui.Animation{Duration: 140 * time.Millisecond, Ease: CurveStrong}
+	EaseLink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: CurveLink}
 )
 
 // Durations in milliseconds, for the older call sites.
@@ -486,12 +493,46 @@ func Shadow(e ui.Element, level int) ui.Element {
 
 var fontOnce sync.Once
 
+// themeCache keeps the theme of each mode: Theme is asked for once a frame,
+// and building it copies the whole struct each time.
+var (
+	themeCacheMu    sync.Mutex
+	themeCacheLight *ui.Theme
+	themeCacheDark  *ui.Theme
+)
+
 // Theme returns the window theme for the active mode, registering the
-// bundled Inter and JetBrains Mono faces the first time it is built.
+// bundled Inter and JetBrains Mono faces the first time it is built. The
+// theme of a mode is built once and shared: it is read while a frame
+// draws, never changed.
 func Theme() *ui.Theme {
 	fontOnce.Do(registerFonts)
+	dark := DarkMode()
+	themeCacheMu.Lock()
+	defer themeCacheMu.Unlock()
+	if cached := themeCacheFor(dark); cached != nil {
+		return cached
+	}
+	t := buildTheme(dark)
+	if dark {
+		themeCacheDark = t
+	} else {
+		themeCacheLight = t
+	}
+	return t
+}
+
+func themeCacheFor(dark bool) *ui.Theme {
+	if dark {
+		return themeCacheDark
+	}
+	return themeCacheLight
+}
+
+// buildTheme fills the base theme of a mode from the tokens.
+func buildTheme(dark bool) *ui.Theme {
 	var base *ui.Theme
-	if DarkMode() {
+	if dark {
 		base = ui.DarkTheme()
 	} else {
 		base = ui.LightTheme()
@@ -522,7 +563,7 @@ func Theme() *ui.Theme {
 	t.FontSize = SizeBase
 	t.Font = Sans
 	t.TooltipDelay = 400 * time.Millisecond
-	if DarkMode() {
+	if dark {
 		t.Selection = ui.RGBA(31, 138, 247, 0.32)
 		t.Scrollbar = ui.RGBA(255, 255, 255, 0.28)
 		t.ScrollbarStyle = ui.ScrollbarStyle{

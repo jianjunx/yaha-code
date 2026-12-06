@@ -154,6 +154,10 @@ type Item struct {
 
 	// Complete reports that the server sent the item's final form.
 	Complete bool
+
+	// stream is the growing text of a turn still streaming, kept beside the
+	// fields it fills: nil once the turn's last snapshot replaced them.
+	stream *streams
 }
 
 // ParseItem decodes one ThreadItem.
@@ -299,25 +303,75 @@ func compactJSON(raw json.RawMessage) string {
 	return string(b)
 }
 
+// stream is how a field of an item grows a delta at a time. Concatenating a
+// string copies everything before it on every delta, which a turn of n bytes
+// pays n²/2 for; a Builder grows geometrically, and its String aliases the
+// buffer, so naming the field costs nothing per delta.
+type stream struct {
+	buf strings.Builder
+	// out is the value the field held when buf last wrote it. A newer
+	// snapshot of the item sets the field from outside, and then the two
+	// differ: the buffer starts over from what the field says.
+	out string
+}
+
+func (s *stream) add(field *string, delta string) {
+	if s.out != *field {
+		s.buf.Reset()
+		s.buf.Grow(len(*field) + len(delta))
+		s.buf.WriteString(*field)
+	}
+	s.buf.WriteString(delta)
+	*field = s.buf.String()
+	s.out = *field
+}
+
+// streams are the fields an item grows while a turn streams, made the first
+// time a delta arrives: an item read from a finished turn needs none.
+type streams struct {
+	text, output    stream
+	summary, detail []*stream
+}
+
+// streamOf returns the item's buffers, making them on first use.
+func (it *Item) streamOf() *streams {
+	if it.stream == nil {
+		it.stream = &streams{}
+	}
+	return it.stream
+}
+
+// ResetStream drops the buffers a streaming turn grew. A snapshot replacing
+// the item's fields is what calls it: the next delta starts over from the
+// snapshot's text, and the old buffer, holding the reply as it was, goes.
+func (it *Item) ResetStream() { it.stream = nil }
+
 // AppendDelta appends streamed text for agent messages, plans and reasoning.
 func (it *Item) AppendDelta(kind string, delta string, summaryIndex int) {
+	s := it.streamOf()
 	switch kind {
 	case "agent":
-		it.Text += delta
+		s.text.add(&it.Text, delta)
 	case "plan":
-		it.Text += delta
+		s.text.add(&it.Text, delta)
 	case "reasoning":
 		for len(it.Summary) <= summaryIndex {
 			it.Summary = append(it.Summary, "")
 		}
-		it.Summary[summaryIndex] += delta
+		for len(s.summary) <= summaryIndex {
+			s.summary = append(s.summary, &stream{})
+		}
+		s.summary[summaryIndex].add(&it.Summary[summaryIndex], delta)
 	case "reasoningText":
 		for len(it.Detail) <= summaryIndex {
 			it.Detail = append(it.Detail, "")
 		}
-		it.Detail[summaryIndex] += delta
+		for len(s.detail) <= summaryIndex {
+			s.detail = append(s.detail, &stream{})
+		}
+		s.detail[summaryIndex].add(&it.Detail[summaryIndex], delta)
 	case "output":
-		it.Output += delta
+		s.output.add(&it.Output, delta)
 	}
 }
 

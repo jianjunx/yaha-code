@@ -12,25 +12,29 @@ import (
 
 // projectViewState is the user's work in a project, including unfinished input.
 type projectViewState struct {
-	SelectedThread                                              string
-	SidebarSearch                                               string
-	SidebarSearching                                            bool
-	Draft                                                       string
-	Attachments                                                 []Attachment
-	References                                                  []codex.UserPart
-	Panel, LastPanel                                            string
-	PanelWidth, SidebarWidth, TerminalHeight                    float32
-	SidebarOpen, TerminalOpen                                   bool
-	TreeOpen, ShowHidden                                        bool
-	SelectedPath                                                string
-	FindQuery, FindReplace                                      string
-	FindOptions                                                 workspace.SearchOptions
-	FindFiltersOpen, FindReplaceOpen                            bool
-	FindFolded                                                  map[string]bool
-	CommitDraft                                                 string
-	GitHistoryOpen                                              bool
-	GitFolded                                                   map[gitGroup]bool
-	TreeScroll, FindScroll, GitScroll, TabScroll, HistoryScroll scrollPosition
+	SelectedThread                           string
+	SidebarSearch                            string
+	SidebarSearching                         bool
+	Draft                                    string
+	Attachments                              []Attachment
+	References                               []codex.UserPart
+	Panel, LastPanel                         string
+	PanelWidth, SidebarWidth, TerminalHeight float32
+	SidebarOpen, TerminalOpen                bool
+	TreeOpen, ShowHidden                     bool
+	SelectedPath                             string
+	FindQuery, FindReplace                   string
+	FindOptions                              workspace.SearchOptions
+	FindFiltersOpen, FindReplaceOpen         bool
+	FindFolded                               map[string]bool
+	CommitDraft                              string
+	GitHistoryOpen                           bool
+	GitFolded                                map[gitGroup]bool
+	TreeScroll, TabScroll, HistoryScroll     scrollPosition
+	// FindRow, GitRow are the rows the results and the changes showed at
+	// the top: a virtual list keeps no offset to save, and its rows are
+	// other rows when the project is back.
+	FindRow, GitRow int
 }
 
 type scrollPosition struct{ X, Y float32 }
@@ -53,6 +57,10 @@ type projectRuntime struct {
 	treeEdit          *treeEdit
 	gitQuick          *gitQuick
 	pickerList        ui.ListState
+	// findList and gitList keep the place of the results and the changes
+	// as the run left them: a List's state is its place among its rows,
+	// finer than the row state.json keeps.
+	findList, gitList ui.ListState
 	pickerOpen        bool
 	pickerIndex       int
 	dollar            dollarPicker
@@ -65,6 +73,27 @@ type projectRuntime struct {
 func scrollPositionOf(state ui.ScrollState) scrollPosition { return scrollPosition{state.X, state.Y} }
 func (position scrollPosition) state() ui.ScrollState {
 	return ui.ScrollState{X: position.X, Y: position.Y}
+}
+
+// firstRow is the row a virtual list showed at its top, 0 for one that has
+// not laid its rows out yet: what state.json keeps of the place, as a list
+// saved for the run keeps it exactly.
+func firstRow(list ui.ListState) int {
+	first, last := list.Visible()
+	if last < first {
+		return 0
+	}
+	return first
+}
+
+// restoreRow puts a virtual list back at the row it showed, for a project
+// whose place the run does not have: the request waits for the next
+// layout, which clamps it to the rows the list has then.
+func restoreRow(list *ui.ListState, row int) {
+	if row <= 0 {
+		return
+	}
+	list.ScrollTo(row, ui.Start)
 }
 
 func (a *App) snapshotProjectView() *projectViewState {
@@ -81,8 +110,9 @@ func (a *App) snapshotProjectView() *projectViewState {
 		FindQuery: a.findQuery, FindReplace: a.findReplace, FindOptions: a.findOpts,
 		FindFiltersOpen: a.findFiltersOpen, FindReplaceOpen: a.findReplaceOpen, FindFolded: maps.Clone(a.findFolded),
 		CommitDraft: a.commitDraft, GitHistoryOpen: a.gitHistoryOpen, GitFolded: maps.Clone(a.gitFolded),
-		TreeScroll: scrollPositionOf(a.treeScroll), FindScroll: scrollPositionOf(a.findScroll),
-		GitScroll: scrollPositionOf(a.gitScroll), TabScroll: scrollPositionOf(a.tabScroll), HistoryScroll: scrollPositionOf(a.gitHistoryScroll),
+		TreeScroll: scrollPositionOf(a.treeScroll),
+		TabScroll:  scrollPositionOf(a.tabScroll), HistoryScroll: scrollPositionOf(a.gitHistoryScroll),
+		FindRow: firstRow(a.findList), GitRow: firstRow(a.gitList),
 	}
 }
 
@@ -105,7 +135,7 @@ func (a *App) applyProjectView(view *projectViewState) {
 		a.findFolded = make(map[string]bool)
 	}
 	a.commitDraft, a.gitHistoryOpen, a.gitFolded = view.CommitDraft, view.GitHistoryOpen, maps.Clone(view.GitFolded)
-	a.treeScroll, a.findScroll, a.gitScroll = view.TreeScroll.state(), view.FindScroll.state(), view.GitScroll.state()
+	a.treeScroll = view.TreeScroll.state()
 	a.tabScroll = view.TabScroll.state()
 	a.gitHistoryScroll = view.HistoryScroll.state()
 	a.dollars.chosen = slices.Clone(view.References)
@@ -124,6 +154,7 @@ func (a *App) stashProjectRuntime() {
 		tree: a.tree, treeErr: a.treeErr, findResult: a.findRes, git: a.git, gitWorkdir: a.gitWorkdir,
 		gitLog: a.gitLog, branches: a.branches, remotes: a.remotes, history: a.hist, historyIndex: a.hi,
 		treeEdit: edit, gitQuick: a.gitQuick, pickerOpen: a.pickerOpen, pickerIndex: a.pickerIndex, pickerList: a.pickerList,
+		findList: a.findList, gitList: a.gitList,
 		dollar: a.dollars, hookReview: a.hookReview, hookEditor: a.hookEditor, hookPanelOpen: a.hookPanelOpen, extensions: a.extensionSettings,
 	}
 }
@@ -151,6 +182,16 @@ func (a *App) prepareProjectView(path string) {
 	a.git, a.gitWorkdir = workspace.Status{Root: path}, ""
 	a.gitLog, a.branches, a.remotes = nil, nil, nil
 	a.findRes = workspace.Result{}
+	// Another project's results are other rows: the lists start afresh
+	// rather than keep a place among rows that are no longer there. A
+	// project this run has not shown before still has the row its view
+	// saved; one it has is given its list back after this.
+	a.findList, a.gitList = ui.ListState{}, ui.ListState{}
+	if view := a.projectTabs[projectKey(path)].View; view != nil {
+		restoreRow(&a.findList, view.FindRow)
+		restoreRow(&a.gitList, view.GitRow)
+	}
+	a.gitList = ui.ListState{}
 	a.treeEdit, a.gitQuick = nil, nil
 	a.gitQuickOpen = false
 	a.hookReview, a.hookEditor, a.hookPanelOpen = nil, hookEditorState{}, false
@@ -171,6 +212,9 @@ func (a *App) restoreProjectRuntime(path string, activate bool) {
 	}
 	a.tree, a.treeErr = saved.tree, saved.treeErr
 	a.findRes = saved.findResult
+	// The place the panels showed comes back with them: the rows are the
+	// same rows, so the list's own state puts them where they were.
+	a.findList, a.gitList = saved.findList, saved.gitList
 	a.git, a.gitWorkdir = saved.git, saved.gitWorkdir
 	a.gitLog, a.branches, a.remotes = saved.gitLog, saved.branches, saved.remotes
 	a.hist, a.hi = saved.history, saved.historyIndex

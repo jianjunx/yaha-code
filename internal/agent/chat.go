@@ -218,8 +218,12 @@ type chatGroup struct {
 	loading  string
 }
 
+// chatGroups folds a transcript into the rows the list shows: a message of
+// its own, or the activity of a turn behind one head. It runs every frame the
+// conversation draws, so its two slices live on the session and are reused:
+// building them anew was most of a frame's allocation in a long conversation.
 func chatGroups(s *Session) []chatGroup {
-	visible := make([]*codex.Item, 0, len(s.Items))
+	visible := s.visible[:0]
 	for _, it := range s.Items {
 		switch {
 		case len(it.AsyncQuestions) != 0:
@@ -238,7 +242,12 @@ func chatGroups(s *Session) []chatGroup {
 		visible = append(visible, it)
 	}
 
-	var rows []chatGroup
+	// One row per item at most, plus the files and waiting rows a turn may
+	// add: room for them all up front, so append never copies the rows.
+	rows := s.groups[:0]
+	if cap(rows) < len(visible)+4 || cap(rows) > 4*len(visible)+64 {
+		rows = make([]chatGroup, 0, len(visible)+4)
+	}
 	for i := 0; i < len(visible); {
 		first := visible[i]
 		end := i + 1
@@ -257,11 +266,13 @@ func chatGroups(s *Session) []chatGroup {
 		}
 		i = end
 	}
+	s.visible, s.groups = visible, rows
 	return rows
 }
 
 func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finishedTurn) []chatGroup {
-	var result, process []*codex.Item
+	var result []*codex.Item
+	process := make([]*codex.Item, 0, len(items))
 	for _, it := range items {
 		if it.Kind == codex.KindAgentMessage && it.Phase == "final_answer" {
 			result = append(result, it)

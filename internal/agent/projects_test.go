@@ -399,3 +399,47 @@ func TestEachProjectKeepsItsOwnTree(t *testing.T) {
 		t.Fatalf("coming back: %+v", a.expanded)
 	}
 }
+
+// TestSearchMatchesCaseFoldsWithoutLowercasing checks the sidebar's search
+// against the letters it is meant to match, including the ones Unicode folds
+// in both directions.
+func TestSearchMatchesCaseFoldsWithoutLowercasing(t *testing.T) {
+	for _, tc := range []struct {
+		name, query string
+		want        bool
+	}{
+		{"修复 OpenWrt 存储", "openwrt", true},
+		{"修复 OpenWrt 存储", "OPENWRT", true},
+		{"统一错误弹窗", "错误", true},
+		{"Fix the parser", "the", true},
+		{"Fix the parser", "", true},
+		{"Fix the parser", "nomatch", false},
+		{"Ångström", "ång", true},
+		{"Ärger", "ä", true},
+		{"İstanbul", "i", false}, // İ folds to itself in Unicode's simple fold
+	} {
+		info := codex.SessionInfo{Name: tc.name}
+		if got := matchSession(info, tc.query); got != tc.want {
+			t.Errorf("matchSession(%q, %q) = %v", tc.name, tc.query, got)
+		}
+	}
+}
+
+// TestChatGroupsReusesItsBuffers guards the frame path: the transcript's rows
+// are built into the session's own slices, not made anew every frame.
+func TestChatGroupsReusesItsBuffers(t *testing.T) {
+	a := New()
+	s := a.ensureSession(codex.SessionInfo{ID: "thr", CWD: "/proj/a"})
+	a.upsert(s, &codex.Item{ID: "u1", TurnID: "t1", Kind: codex.KindUserMessage, Text: "hi", Complete: true})
+	a.upsert(s, &codex.Item{ID: "a1", TurnID: "t1", Kind: codex.KindAgentMessage, Text: "there", Complete: true, Phase: "final_answer"})
+	s.finishedTurns = map[string]finishedTurn{"t1": {status: "completed"}}
+	first := chatGroups(s)
+	if len(first) == 0 {
+		t.Fatal("no rows")
+	}
+	at := &first[0]
+	again := chatGroups(s)
+	if len(again) == 0 || &again[0] != at {
+		t.Fatal("the rows were built into a new slice")
+	}
+}

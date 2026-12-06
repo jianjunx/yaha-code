@@ -3,9 +3,10 @@ package agent
 import (
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
@@ -103,7 +104,7 @@ func hoverSurface(e ui.Element, rest, hov, act ui.Color) {
 	e.Transition(ui.ElementTransition{
 		Colors:   true,
 		Duration: design.Base * time.Millisecond,
-		Ease:     ui.CubicBezier(0, 0, .2, 1),
+		Ease:     design.CurveOut,
 	})
 }
 
@@ -321,7 +322,9 @@ func (a *App) recentRow(c *ui.Context, info codex.SessionInfo) {
 
 func (a *App) groups() []projectGroup {
 	var groups []projectGroup
-	idx := map[string]int{}
+	// A few projects at most usually; the map grows where a sidebar has
+	// more, rather than reserving room for every conversation each frame.
+	idx := make(map[string]int, min(len(a.order), 32))
 	for _, id := range a.order {
 		s := a.sessions[id]
 		if s == nil || s.Info.ID == "" {
@@ -346,12 +349,22 @@ func (a *App) groups() []projectGroup {
 		}
 		groups[i].items = append(groups[i].items, id)
 	}
-	// Pinned conversations sit at the top of their project.
+	// Pinned conversations sit at the top of their project, in the order
+	// they already have: a stable partition, as the sort this once was,
+	// without its temporary slice and comparisons per frame.
 	for i := range groups {
 		items := groups[i].items
-		sort.SliceStable(items, func(x, y int) bool {
-			return a.pinned[items[x]] && !a.pinned[items[y]]
-		})
+		pinned := 0
+		for j := 0; j < len(items); j++ {
+			if !a.pinned[items[j]] {
+				continue
+			}
+			// Turn the run of unpinned rows before it one place right.
+			id := items[j]
+			copy(items[pinned+1:j+1], items[pinned:j])
+			items[pinned] = id
+			pinned++
+		}
 	}
 	// Pinned projects come first, in the order they were pinned.
 	if len(a.pinnedProjects) > 0 {
@@ -375,8 +388,53 @@ func (a *App) groups() []projectGroup {
 	return groups
 }
 
+// matchSession reports whether a conversation's name contains the search
+// text, ignoring case without building a lowercased copy of either: the
+// sidebar asks for every row on every frame while a search is typed.
 func matchSession(s interface{ DisplayName() string }, q string) bool {
-	return strings.Contains(strings.ToLower(s.DisplayName()), strings.ToLower(q))
+	return foldContains(s.DisplayName(), q)
+}
+
+// foldContains reports whether s contains q under Unicode's simple case
+// fold; both are walked rune by rune, so neither is copied.
+func foldContains(s, q string) bool {
+	if q == "" {
+		return true
+	}
+	for i := range s {
+		if foldHasPrefix(s[i:], q) {
+			return true
+		}
+	}
+	return false
+}
+
+func foldHasPrefix(s, q string) bool {
+	for _, want := range q {
+		if s == "" {
+			return false
+		}
+		r, size := utf8.DecodeRuneInString(s)
+		if !foldSame(r, want) {
+			return false
+		}
+		s = s[size:]
+	}
+	return true
+}
+
+// foldSame reports whether two runes are one letter in either case, by
+// walking the cycle Unicode's simple fold puts them in.
+func foldSame(r, want rune) bool {
+	if r == want {
+		return true
+	}
+	for f := unicode.SimpleFold(want); f != want; f = unicode.SimpleFold(f) {
+		if f == r {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) sessionRow(c *ui.Context, id string, indent float32) {

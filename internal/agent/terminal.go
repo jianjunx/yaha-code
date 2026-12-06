@@ -128,10 +128,14 @@ func (a *App) startTerm(tab *termTab, root string) {
 	term, err := terminal.New(terminal.Options{
 		Command: command,
 		Dir:     root, ShellIntegration: true,
-		Font:    terminal.Font{Family: design.Mono, Size: 13},
-		Padding: terminal.Padding{X: 10, Y: 4},
-		Cursor:  terminal.CursorBar,
-		OnExit:  func(int) { a.update(func() {}) },
+		// The plugin keeps 10MB of output above the screen by default;
+		// that is a long scrollback no one reads, times every terminal of
+		// every project still open. 4MB is some 40k lines.
+		Scrollback: 4 << 20,
+		Font:       terminal.Font{Family: design.Mono, Size: 13},
+		Padding:    terminal.Padding{X: 10, Y: 4},
+		Cursor:     terminal.CursorBar,
+		OnExit:     func(int) { a.update(func() {}) },
 	})
 	if err != nil {
 		a.setNotice("终端启动失败：" + err.Error())

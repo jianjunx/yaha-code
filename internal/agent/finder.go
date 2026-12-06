@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,9 +66,7 @@ func (a *App) findBody(c *ui.Context) {
 		})
 		kit.SoftRule(c)
 		a.findSummary(c)
-		ui.Scroll(c).TrackScroll(&a.findScroll).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(2, 4, 8, 4).Children(func() {
-			a.findResults(c)
-		})
+		a.findResults(c)
 	})
 }
 
@@ -344,7 +343,40 @@ func (a *App) findSummary(c *ui.Context) {
 	})
 }
 
-// findResults draws one group per file, collapsible by its header.
+// findRow is one line of the results: a file's head, then its hits.
+type findRow struct {
+	path string
+	line int // a head's first hit, where opening the file lands
+	hits int // a head's hits, as the tag says
+	hit  workspace.Hit
+	head bool
+}
+
+// findRowList lays the hits out by file, heads first, leaving a folded
+// file's hits out. The rows are the list's, reused every frame: a search
+// can bring hundreds of hits, and the list builds only those on screen.
+func (a *App) findRowList() []findRow {
+	rows := a.findRows[:0]
+	head, last := -1, ""
+	for _, hit := range a.findRes.Hits {
+		if hit.Path != last {
+			head = len(rows)
+			rows = append(rows, findRow{path: hit.Path, line: hit.Line, head: true})
+			last = hit.Path
+		}
+		rows[head].hits++
+		if a.findFolded[hit.Path] {
+			continue
+		}
+		rows = append(rows, findRow{hit: hit})
+	}
+	a.findRows = rows
+	return rows
+}
+
+// findResults draws the hits grouped by file, collapsible by a file's head,
+// as one virtual list: a search that brings hundreds of hits keeps the
+// frame the size of the panel rather than of the results.
 func (a *App) findResults(c *ui.Context) {
 	if len(a.findRes.Hits) == 0 {
 		if a.findRes.Query != "" && !a.findBusy {
@@ -355,62 +387,60 @@ func (a *App) findResults(c *ui.Context) {
 		}
 		return
 	}
-	type group struct {
-		path string
-		hits []workspace.Hit
-	}
-	var groups []group
-	idx := map[string]int{}
-	for _, hit := range a.findRes.Hits {
-		i, ok := idx[hit.Path]
-		if !ok {
-			i = len(groups)
-			idx[hit.Path] = i
-			groups = append(groups, group{path: hit.Path})
+	rows := a.findRowList()
+	a.findList.Key = func(i int) any {
+		if rows[i].head {
+			return "file:" + rows[i].path
 		}
-		groups[i].hits = append(groups[i].hits, hit)
+		return "hit:" + rows[i].hit.Path + ":" + strconv.Itoa(rows[i].hit.Line)
 	}
-	for _, g := range groups {
-		group := g
-		folded := a.findFolded[group.path]
-		head := ui.ButtonBase(c).Height(26).FillWidth().Radius(design.RadiusChip).
-			Padding(0, 5).Gap(5).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
-		head.Children(func() {
-			chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
-			if !folded {
-				chev.Rotate(90)
+	ui.List(c, &a.findList, len(rows), func(i int) {
+		ui.Column(c).FillWidth().Children(func() {
+			row := rows[i]
+			if row.head {
+				a.findGroupHead(c, row)
+				return
 			}
-			ui.Image(c, kit.FileGlyph(group.path)).Size(14, 14).Shrink(0)
-			ui.Text(c, group.path).Font(design.Mono).FontSize(10.6).
-				FontWeight(500).TextColor(design.Text).SingleLine().Ellipsis("…").Grow(1)
-			kit.Tag(c, fmt.Sprint(len(group.hits)), design.Ink3, design.Inset)
+			a.findHit(c, row.hit)
 		})
-		head.Tooltip(workspace.Rel(a.workdir(), group.path))
-		head.OnClick(func() { a.findFolded[group.path] = !folded })
-		head.PopoverMenu(func(m *ui.Menu) {
-			if m.Item("打开文件").Chosen() {
-				a.previewFileTab(a.absPath(group.path), group.hits[0].Line)
-			}
-			if m.Item("加入输入框").Chosen() {
-				a.mention(a.absPath(group.path))
-			}
-			if m.Item("复制路径").Chosen() {
-				if err := a.clipboard(workspace.Rel(a.workdir(), a.absPath(group.path))); err != nil {
-					a.setNotice("复制失败：" + err.Error())
-				} else {
-					a.setNotice("已复制路径")
-				}
-			}
-		})
-		if folded {
-			continue
+	}).Grow(1).FillWidth().ScrollbarStyle(design.PaneScrollbar).Padding(2, 4, 8, 4)
+}
+
+// findGroupHead is one file's row: the fold, its icon and path, and how many
+// hits it holds.
+func (a *App) findGroupHead(c *ui.Context, row findRow) {
+	path := row.path
+	folded := a.findFolded[path]
+	head := ui.ButtonBase(c).Height(26).FillWidth().Radius(design.RadiusChip).
+		Padding(0, 5).Gap(5).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+	head.Children(func() {
+		chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
+		if !folded {
+			chev.Rotate(90)
 		}
-		for _, hit := range group.hits {
-			a.findHit(c, hit)
+		ui.Image(c, kit.FileGlyph(path)).Size(14, 14).Shrink(0)
+		ui.Text(c, path).Font(design.Mono).FontSize(10.6).
+			FontWeight(500).TextColor(design.Text).SingleLine().Ellipsis("…").Grow(1)
+		kit.Tag(c, fmt.Sprint(row.hits), design.Ink3, design.Inset)
+	})
+	head.Tooltip(workspace.Rel(a.workdir(), path))
+	head.OnClick(func() { a.findFolded[path] = !folded })
+	head.PopoverMenu(func(m *ui.Menu) {
+		if m.Item("打开文件").Chosen() {
+			a.previewFileTab(a.absPath(path), row.line)
 		}
-		ui.Box(c).Height(5)
-	}
+		if m.Item("加入输入框").Chosen() {
+			a.mention(a.absPath(path))
+		}
+		if m.Item("复制路径").Chosen() {
+			if err := a.clipboard(workspace.Rel(a.workdir(), a.absPath(path))); err != nil {
+				a.setNotice("复制失败：" + err.Error())
+			} else {
+				a.setNotice("已复制路径")
+			}
+		}
+	})
 }
 
 func (a *App) findHit(c *ui.Context, h workspace.Hit) {

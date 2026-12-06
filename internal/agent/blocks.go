@@ -126,7 +126,7 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 	}
 	col := ui.Column(c).FillWidth().Padding(2, 0, 6, 0)
 	col.Transition(ui.ElementTransition{
-		Ease:     ui.CubicBezier(0, 0, .2, 1),
+		Ease:     design.CurveOut,
 		Duration: design.Base * time.Millisecond,
 		Enter:    &ui.Motion{Y: 8, Opacity: 0},
 		Exit:     &ui.Motion{},

@@ -6,6 +6,7 @@ package codex
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -169,7 +170,9 @@ func (c *Client) readLoop(r io.Reader) {
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
-		if len(strings.TrimSpace(string(line))) == 0 {
+		// A blank line says nothing; trimming its copy would cost the
+		// whole line in allocation on every message the engine sends.
+		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 		var msg rawMessage

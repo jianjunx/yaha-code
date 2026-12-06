@@ -63,7 +63,12 @@ type Session struct {
 	output   map[string]bool
 	list     ui.ListState
 	chatDock ui.Handle
-	md       markdown.Options
+	// groups and visible are the transcript's rows and the items behind
+	// them, kept from frame to frame: chatGroups rebuilds them in place, so
+	// a frame of a long conversation does not allocate them anew.
+	groups  []chatGroup
+	visible []*codex.Item
+	md      markdown.Options
 	// mdDark is the mode md was built for; a switch rebuilds the theme.
 	mdDark bool
 }
@@ -121,6 +126,7 @@ type App struct {
 	catalogs map[string]engineCatalog
 
 	archived  []codex.SessionInfo
+	recentBuf []codex.SessionInfo
 	models    []codex.Model
 	account   codex.Account
 	signedIn  bool
@@ -131,8 +137,12 @@ type App struct {
 
 	model  string
 	effort string
-	// themeMode is the appearance: "system", "light" or "dark".
-	themeMode string
+	// themeMode is the appearance: "system", "light" or "dark", and
+	// systemDark the desktop's own answer while following it, read once per
+	// change rather than once per frame.
+	themeMode       string
+	systemDark      bool
+	systemDarkKnown bool
 
 	// approvalPolicy and sandbox are the Codex permission modes the composer's
 	// chips show: whether a command asks first, and what it may touch.
@@ -216,13 +226,21 @@ type App struct {
 	focusCode string
 	// projectTabs are the strips of the projects that are not on screen,
 	// so each folder keeps its own tabs.
-	projectTabs                       map[string]projectTabs
-	projectDefaults                   projectOptions
-	projectTerminals                  map[string]projectTerminal
-	projectRuntime                    map[string]projectRuntime
-	projectGitJobs                    map[string]*projectGitJobs
-	gitEpoch                          uint64
-	treeScroll, findScroll, gitScroll ui.ScrollState
+	projectTabs      map[string]projectTabs
+	projectDefaults  projectOptions
+	projectTerminals map[string]projectTerminal
+	projectRuntime   map[string]projectRuntime
+	projectGitJobs   map[string]*projectGitJobs
+	gitEpoch         uint64
+	treeScroll       ui.ScrollState
+	// findList and findRows are the search results' list and the rows it
+	// shows, reused frame to frame: a search can bring hundreds of hits.
+	findList ui.ListState
+	findRows []findRow
+	// gitList and gitRows are the changes panel's list and its rows, for
+	// the same reason: a refactor can touch hundreds of files.
+	gitList ui.ListState
+	gitRows []gitEntry
 	// pinned threads and projects rise to the top of their list; a removed
 	// project stays out of the sidebar. All three survive a launch.
 	pinned         map[string]bool
@@ -610,10 +628,13 @@ func Run() error {
 		go capture(win)
 		// Following the system means following it while the app runs too.
 		mygo.Theme.OnUpdated(func() {
-			if a.themeMode != "system" {
-				return
-			}
-			a.update(func() { a.syncChrome() })
+			a.update(func() {
+				a.refreshSystemDark()
+				if a.themeMode != "system" {
+					return
+				}
+				a.syncChrome()
+			})
 		})
 	})
 	return mygo.App.Run()
@@ -1338,6 +1359,10 @@ func (a *App) upsert(s *Session, it *codex.Item) {
 			it.ComposerText = old.ComposerText
 		}
 		*old = *it
+		// The snapshot's text replaces what the deltas grew: let the old
+		// buffer go, so a long reply is not kept twice, and the next delta
+		// starts over from the snapshot's text.
+		old.ResetStream()
 		return
 	}
 	// The server's own copy of a message replaces the optimistic one.
@@ -1473,14 +1498,21 @@ func (a *App) dropFromOrder(id string) {
 	a.order = out
 }
 
+// debugLog is MYCODEX_DEBUG, read once: a streamed turn brings a
+// notification per delta, and looking the variable up each time is a lock
+// and a map trip in its way.
+var debugLog = os.Getenv("MYCODEX_DEBUG") != ""
+
 func (a *App) debugf(format string, args ...any) {
-	if os.Getenv("MYCODEX_DEBUG") != "" {
+	if debugLog {
 		fmt.Fprintf(os.Stderr, "[app] "+format+"\n", args...)
 	}
 }
 
 func (a *App) onNotify(method string, params json.RawMessage) {
-	a.debugf("notify %s %s", method, truncateJSON(params))
+	if debugLog {
+		a.debugf("notify %s %s", method, truncateJSON(params))
+	}
 	var base struct {
 		ThreadID string `json:"threadId"`
 		TurnID   string `json:"turnId"`
@@ -2094,7 +2126,7 @@ func (a *App) view(c *ui.Context) {
 		c.Root().Background(design.Surface)
 	}
 	bar := c.TitleBar()
-	if os.Getenv("MYCODEX_DEBUG") != "" {
+	if debugLog {
 		a.mu.Lock()
 		if !a.dbg {
 			a.dbg = true

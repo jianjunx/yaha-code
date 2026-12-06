@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -260,7 +261,9 @@ func (p *sessionProc) read(c *Client) {
 	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
-		if len(strings.TrimSpace(string(line))) == 0 {
+		// A blank line says nothing; trimming its copy would cost the
+		// whole line in allocation on every message the engine sends.
+		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 		var ev event

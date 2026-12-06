@@ -410,7 +410,10 @@ func (a *App) forgetThread(id string) {
 // first, with the archived ones only when asked for. A limit of zero keeps
 // them all, so the row can count what it does not show.
 func (a *App) recentThreads(limit int) []codex.SessionInfo {
-	var all []codex.SessionInfo
+	// The list is copied and sorted every frame the sidebar draws; its
+	// buffer is the app's, reused. The result is only good until the next
+	// call, which is all the sidebar asks of it.
+	all := a.recentBuf[:0]
 	for _, id := range a.order {
 		if s := a.sessions[id]; s != nil && s.Info.ID != "" {
 			all = append(all, s.Info)
@@ -422,6 +425,7 @@ func (a *App) recentThreads(limit int) []codex.SessionInfo {
 	sort.SliceStable(all, func(i, j int) bool {
 		return all[i].UpdatedAt.After(all[j].UpdatedAt)
 	})
+	a.recentBuf = all
 	if limit > 0 && len(all) > limit {
 		all = all[:limit]
 	}

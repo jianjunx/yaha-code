@@ -85,6 +85,21 @@ func TestMessageChipsInUserBubble(t *testing.T) {
 	}
 }
 
+// Plain prose has no reference syntax in it, and the scan asks the bytes
+// before it runs the regexes: what a pasted address looks like in either
+// case still has to be found.
+func TestMessageChipsSkipPlainProse(t *testing.T) {
+	if chips := messageChips("把这一段的双向绑定改成显式赋值，顺手补一个测试。", nil); len(chips) != 0 {
+		t.Fatalf("plain prose made %+v", chips)
+	}
+	for _, text := range []string{"see HTTP://example.com now", "see WWW.example.com now"} {
+		chips := messageChips(text, nil)
+		if len(chips) != 1 || chips[0].kind != "link" {
+			t.Fatalf("%q made %+v", text, chips)
+		}
+	}
+}
+
 func TestConversationMarkdownLinkOpensPreview(t *testing.T) {
 	a := New()
 	root := t.TempDir()
