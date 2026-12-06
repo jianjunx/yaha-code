@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 	"time"
 
+	mygo "github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"my-codex/internal/agentapi"
@@ -241,6 +243,25 @@ func (a *App) applyEngineInfo(kind agentapi.Kind, models []codex.Model, account 
 		a.model = cfg.Model
 	}
 	a.effort = a.selectedEffort()
+}
+
+// engineMenuIcons are the engine logos as menu images, made once per engine:
+// a menu icon is pixels by the time a menu opens, so making one per open
+// would redraw the SVG on every press. A template image takes the item's own
+// text color — the logo is as inked as the name beside it — and the
+// highlight's color while the item is chosen.
+var engineMenuIcons sync.Map // agentapi.Kind → ui.MenuIcon
+
+func menuEngineIcon(kind agentapi.Kind) ui.MenuIcon {
+	if icon, ok := engineMenuIcons.Load(kind); ok {
+		return icon.(ui.MenuIcon)
+	}
+	made, err := mygo.NewMenuIconSVG(engineIcon(kind), true)
+	if err != nil {
+		return nil
+	}
+	engineMenuIcons.Store(kind, made)
+	return made
 }
 
 // engineIcon is the logo of an engine, for the places that name it: the

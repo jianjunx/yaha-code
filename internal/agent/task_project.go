@@ -85,18 +85,17 @@ func (a *App) taskAgentChip(c *ui.Context) {
 	if a.agentReady(a.agent) {
 		label = agentLabel(a.agent)
 	}
-	tint := design.Ink3
-	if a.agent == agentapi.KindClaude {
-		tint = kit.ClaudeMark
-	}
-	b := a.taskContextButtonTint(c, engineIcon(a.agent), tint, label, "选择 Agent")
+	// The logo is as inked as the name beside it, like every other engine
+	// mark in the window: the shape says which engine, the color says
+	// nothing extra.
+	b := a.taskContextButtonTint(c, engineIcon(a.agent), design.Ink, label, "选择 Agent")
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
 			if !a.agentReady(kind) {
 				m.Item(agentLabel(kind) + "（未安装）").Disabled(true)
 				continue
 			}
-			if m.Item(agentLabel(kind)).Checked(a.agent == kind).Chosen() {
+			if m.Item(agentLabel(kind)).Icon(menuEngineIcon(kind)).Checked(a.agent == kind).Chosen() {
 				a.selectAgent(kind)
 			}
 		}

@@ -116,6 +116,24 @@ func TestAgentChipSwitchesEngine(t *testing.T) {
 	if !tt.HasText("Claude Code") {
 		t.Fatalf("the picker should list Claude Code: %v", tt.Texts())
 	}
+	if dir := os.Getenv("MYCODEX_AGENT_RENDER"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, theme := range []string{"light", "dark"} {
+			a.themeMode = theme
+			tt.Frame()
+			img := ui.Render(a.view, 1000, 760, 1)
+			f, err := os.Create(filepath.Join(dir, "agent-menu-"+theme+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, img); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+		}
+	}
 	if err := tt.Click("Claude Code"); err != nil {
 		t.Fatalf("pick Claude Code: %v", err)
 	}
@@ -455,5 +473,19 @@ func TestCatalogItemsDoNotRepeatNames(t *testing.T) {
 	}
 	if seen["ponytail:ponytail"] != "skill" || seen["doctor"] != "command" {
 		t.Fatalf("seen = %+v", seen)
+	}
+}
+
+// The agent menu names each engine with its logo, styled as a template image
+// so it takes the item's own text color, and made once rather than per open.
+func TestAgentMenuCarriesEngineLogos(t *testing.T) {
+	for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+		icon := menuEngineIcon(kind)
+		if icon == nil || icon.PlatformMenuIcon() == nil {
+			t.Fatalf("%s has no menu icon", kind)
+		}
+		if again := menuEngineIcon(kind); again != icon {
+			t.Fatalf("%s was rebuilt instead of reused", kind)
+		}
 	}
 }
