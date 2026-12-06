@@ -564,7 +564,28 @@ func humanDuration(d time.Duration) string {
 		return fmt.Sprintf("%dms", d.Milliseconds())
 	case d < time.Minute:
 		return trimZero(fmt.Sprintf("%.1fs", d.Seconds()))
-	default:
+	case d < time.Hour:
 		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+	default:
+		return fmt.Sprintf("%dd%02dh", int(d.Hours())/24, int(d.Hours())%24)
+	}
+}
+
+// spanText is how long something took in the unit a person would say it in:
+// seconds under a minute, minutes under an hour, hours under a day, and days
+// past that. A turn left open overnight should not read as "1439分…".
+func spanText(d time.Duration) string {
+	seconds := max(1, int(d.Round(time.Second)/time.Second))
+	switch {
+	case seconds < 60:
+		return fmt.Sprintf("%d秒", seconds)
+	case seconds < 3600:
+		return fmt.Sprintf("%d分%02d秒", seconds/60, seconds%60)
+	case seconds < 86400:
+		return fmt.Sprintf("%d小时%02d分", seconds/3600, seconds%3600/60)
+	default:
+		return fmt.Sprintf("%d天%d小时", seconds/86400, seconds%86400/3600)
 	}
 }

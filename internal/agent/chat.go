@@ -311,12 +311,7 @@ func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
 			background = ui.Transparent
 			label = "本轮过程"
 			if group.duration > 0 {
-				seconds := max(1, int(group.duration.Round(time.Second)/time.Second))
-				if seconds >= 60 {
-					label = fmt.Sprintf("用时 %d分%02d秒", seconds/60, seconds%60)
-				} else {
-					label = fmt.Sprintf("用时 %d秒", seconds)
-				}
+				label = "用时 " + spanText(group.duration)
 			}
 		}
 		hoverSurface(head, background, design.Hover, design.Hover2)

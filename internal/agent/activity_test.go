@@ -210,3 +210,37 @@ func TestRestoredRunningCommandStaysVisible(t *testing.T) {
 		t.Fatalf("running snapshot was hidden: %+v", rows)
 	}
 }
+
+// The duration shown with a turn climbs its units: seconds, minutes, hours,
+// and days — a long turn should not read as hundreds of minutes.
+func TestTurnDurationClimbsItsUnits(t *testing.T) {
+	for _, tc := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{42 * time.Second, "42秒"},
+		{4*time.Minute + 32*time.Second, "4分32秒"},
+		{59*time.Minute + 59*time.Second, "59分59秒"},
+		{time.Hour, "1小时00分"},
+		{696*time.Minute + 42*time.Second, "11小时36分"},
+		{24*time.Hour - time.Second, "23小时59分"},
+		{24 * time.Hour, "1天0小时"},
+		{50*time.Hour + 30*time.Minute, "2天2小时"},
+	} {
+		if got := spanText(tc.d); got != tc.want {
+			t.Fatalf("spanText(%s) = %q, want %q", tc.d, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{90 * time.Second, "1m30s"},
+		{2 * time.Hour, "2h00m"},
+		{30 * time.Hour, "1d06h"},
+	} {
+		if got := humanDuration(tc.d); got != tc.want {
+			t.Fatalf("humanDuration(%s) = %q, want %q", tc.d, got, tc.want)
+		}
+	}
+}
