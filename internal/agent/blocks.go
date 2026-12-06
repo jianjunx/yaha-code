@@ -477,9 +477,9 @@ func (a *App) taskList(c *ui.Context, s *Session) {
 						case "completed":
 							ui.Icon(c, kit.Check).FontSize(12).TextColor(design.Green)
 						case "inprogress":
-							kit.StatusDot(c, design.Accent, true)
+							kit.StatusMark(c, kit.CircleDot, 12, design.Accent, true)
 						default:
-							ui.Box(c).Size(7, 7).Radius(999).Border(1, design.LineStrong)
+							ui.Icon(c, kit.Circle).FontSize(12).TextColor(design.Faint)
 						}
 						ui.Text(c, st.Step).FontSize(12.2).TextColor(design.Ink).Grow(1).SingleLine().Ellipsis("…")
 						kit.StatusTag(c, tag, kind)

@@ -71,6 +71,7 @@ var (
 	Pin           = icon(`<path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/>`)
 	Globe         = icon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.7 2.6 2.7 15.4 0 18M12 3c-2.7 2.6-2.7 15.4 0 18"/>`)
 	Code          = icon(`<path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>`)
+	Circle        = icon(`<circle cx="12" cy="12" r="8.6"/>`)
 	CircleDot     = icon(`<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/>`)
 	Book          = icon(`<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"/>`)
 	Command       = icon(`<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>`)

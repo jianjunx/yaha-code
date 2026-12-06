@@ -719,11 +719,10 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		hoverSurface(btn, ui.Transparent, design.Hover, design.Hover2)
 	}
 	btn.Children(func() {
-		color := design.Ink3
 		ink := design.Ink2
 		weight := 450
 		if active {
-			color, ink, weight = design.AccentInk, design.AccentInk, 600
+			ink, weight = design.AccentInk, 600
 		}
 		// The mark keeps its lane whatever it shows, so the pointer turning
 		// it into the close button does not widen the tab and shove the
@@ -738,16 +737,17 @@ func (a *App) tabItem(c *ui.Context, i int) {
 				return
 			}
 			switch {
-			case t.Kind == TabThread && t.S != nil && t.S.Active:
-				kit.StatusDot(c, design.Accent, true)
 			case t.Kind == TabFile:
 				ui.Image(c, kit.FileGlyph(filepath.Base(t.Path))).Size(14, 14).Shrink(0)
 			default:
-				markColor := color
-				if t.Kind == TabThread && t.S != nil && agentapi.Kind(t.S.Info.Agent) == agentapi.KindClaude {
-					markColor = kit.ClaudeMark
+				busy := t.Kind == TabThread && t.S != nil && t.S.Active
+				// Same ink as the tab's title, accent and breathing while the
+				// conversation runs: the icon is the status.
+				tint := ink
+				if busy {
+					tint = design.Accent
 				}
-				ui.Icon(c, t.icon()).FontSize(13).TextColor(markColor)
+				kit.StatusMark(c, t.icon(), 13, tint, busy)
 			}
 		})
 		name := ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(ink).

@@ -232,6 +232,9 @@ func TestConversationTitlesMarkTheirEngine(t *testing.T) {
 		if err := os.MkdirAll(out, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// One row running, so the shot shows the state the icon carries.
+		a.sessions["claude-1"].Active = true
+		tt.Frame()
 		for _, theme := range []string{"light", "dark"} {
 			a.themeMode = theme
 			img := ui.Render(a.view, 1180, 860, 1)

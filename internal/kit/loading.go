@@ -27,6 +27,20 @@ func Flow(e ui.Element) ui.Element {
 	})
 }
 
+// StatusMark is the icon that carries a row's state: the color it is given
+// when the row is idle — the same ink as its text — and a slow breath while
+// something is running. It replaces the separate dot, so the mark that names
+// the row is the mark that says how it is doing.
+func StatusMark(c *ui.Context, ic *ui.SVG, size float32, color ui.Color, busy bool) ui.Element {
+	e := ui.Icon(c, ic).FontSize(size).TextColor(color)
+	if !busy || c.Preferences().ReduceMotion {
+		return e
+	}
+	p := e.Loop("pulse", 1100*time.Millisecond, ui.EaseInOut)
+	e.Opacity(0.45 + 0.55*(1-abs(2*p-1)))
+	return e
+}
+
 // LoadingState shows a pixel grid, text shimmer and elapsed time.
 func LoadingState(c *ui.Context, label string, started time.Time) {
 	loadingState(c, label, started, false)

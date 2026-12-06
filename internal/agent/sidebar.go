@@ -397,9 +397,6 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 	}
 	hoverSurface(b, rest, design.Hover, design.Hover2)
 	b.Children(func() {
-		if s.Active {
-			kit.StatusDot(c, design.Accent, true).Absolute().Left(maxf(0, indent-19)).Top(12)
-		}
 		weight := 400
 		color := design.Ink
 		if active {
@@ -410,11 +407,14 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		// by two engines says which one a row will run on.
 		if kind := agentapi.Kind(s.Info.Agent); kind != agentapi.KindNone {
 			tip := agentLabel(kind) + " 会话"
-			tint := design.Ink3
-			if kind == agentapi.KindClaude {
-				tint = kit.ClaudeMark
+			// The engine's mark wears the title's own ink, and turns accent
+			// and breathes while this conversation is running: no separate
+			// dot, and no second thing to read.
+			tint, busy := color, s.Active
+			if busy {
+				tint = design.Accent
 			}
-			ui.Icon(c, engineIcon(kind)).FontSize(14).TextColor(tint).Shrink(0).Label(tip).Tooltip(tip)
+			kit.StatusMark(c, engineIcon(kind), 14, tint, busy).Shrink(0).Label(tip).Tooltip(tip)
 		}
 		ui.Text(c, s.Info.DisplayName()).FontSize(13.5).FontWeight(weight).TextColor(color).
 			SingleLine().Ellipsis("…").Grow(1)
@@ -497,7 +497,7 @@ func (a *App) sidebarFooter(c *ui.Context) {
 			col := ui.Column(c).Gap(2).Padding(2, 6, 4, 6)
 			col.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(999).Background(design.Red)
+					ui.Icon(c, kit.Alert).FontSize(11).TextColor(design.Red)
 					ui.Text(c, "未连接 Agent").FontSize(11.5).TextColor(design.Text)
 				})
 				ui.Text(c, shortErr(a.errText)).FontSize(10.5).TextColor(design.Muted).MaxLines(2)
