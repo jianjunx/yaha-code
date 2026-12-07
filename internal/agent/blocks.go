@@ -137,6 +137,13 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 	}
 	anchor := ui.Local(col, "conversation-anchor", func() messageAnchor { return messageAnchor{} })
 	options := *a.mdOptions(s)
+	theme := *options.Theme
+	width := a.contentWidth(c)
+	bodyWidth := width - 2*minf(28, width*.045)
+	// Let a prose column use most of the reading width while keeping space
+	// for a short label column. The renderer scrolls wider tables sideways.
+	theme.TableMaxColumn = maxf(12, bodyWidth*.8/theme.FontSize)
+	options.Theme = &theme
 	options.Anchor, options.AnchorVersion = anchor.slug, anchor.version
 	services := c.Services()
 	cwd := s.Info.CWD

@@ -554,3 +554,25 @@ func TestDollarPickerTab(t *testing.T) {
 		t.Fatal("edited mention still bound")
 	}
 }
+
+func TestConversationTableUsesAvailableWidth(t *testing.T) {
+	a := New()
+	a.collapsed = true
+	s := a.ensureSession(codex.SessionInfo{ID: "table"})
+	message := &codex.Item{
+		Complete: true,
+		Text: "| 模块 | 检查结果 |\n| --- | --- |\n| 搜索 | " +
+			strings.Repeat("长内容应该利用对话可用的宽度。", 7) + " |",
+	}
+	tt := ui.NewTester(func(c *ui.Context) { a.agentRow(c, s, message) }, 480, 360)
+	narrow, ok := tt.Find("检查结果")
+	if !ok {
+		t.Fatal("missing table header")
+	}
+	tt.SetSize(780, 360)
+	tt.Frame()
+	wide, ok := tt.Find("检查结果")
+	if !ok || wide.W < narrow.W+140 {
+		t.Fatalf("table column did not grow with the pane: narrow=%+v wide=%+v", narrow, wide)
+	}
+}
