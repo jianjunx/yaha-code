@@ -32,8 +32,11 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 			AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			kit.IconButtonSized(c, kit.PanelLeft, 26, 16, design.Ink2, "收起侧栏", a.toggleSidebar).Label("收起侧栏")
 		})
-		ui.Row(c).Height(36).PaddingX(14).Margin(0, 0, 6, 0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Yaha！").FontSize(17).FontWeight(600).TextColor(design.Ink)
+		ui.Row(c).Height(36).PaddingX(14).Gap(8).Margin(0, 0, 10, 0).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Width(24).Height(24).Radius(7).Background(design.Accent).Center().Children(func() {
+				ui.Icon(c, kit.Terminal).FontSize(16).TextColor(design.OnAccent)
+			})
+			ui.Text(c, "Yaha！").FontSize(16).FontWeight(600).TextColor(design.Ink)
 		})
 		a.sideActions(c)
 
@@ -77,8 +80,8 @@ func (a *App) searchField(c *ui.Context) {
 func (a *App) sideActions(c *ui.Context) {
 	ui.Column(c).PaddingX(8).Gap(1).Children(func() {
 		newBtn := ui.ButtonBase(c).Height(32).PaddingX(8).Gap(8).Radius(design.RadiusControl).
-			FillWidth().Cursor(ui.CursorPointer).Background(design.Field)
-		hoverSurface(newBtn, design.Field, design.Hover2, design.Hover2)
+			FillWidth().Cursor(ui.CursorPointer).Border(1, design.LineStrong)
+		hoverSurface(newBtn, design.Surface, design.Hover, design.Hover2)
 		newBtn.Children(func() {
 			ui.Icon(c, kit.Plus).FontSize(13.5).TextColor(design.Accent)
 			ui.Text(c, "新建任务").FontSize(12.5).FontWeight(500).TextColor(design.Ink).Grow(1)

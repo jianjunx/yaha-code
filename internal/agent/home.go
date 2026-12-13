@@ -18,13 +18,13 @@ import (
 
 // home lines up the project, prompt and shortcuts on one reading column.
 func (a *App) home(c *ui.Context) {
-	ui.Column(c).Fill().Background(design.Page).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Fill().Background(design.Surface).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 		width := a.contentWidth(c)
 		ui.Column(c).Width(width).PaddingX(minf(28, width*.045)).Margin(0, 0, 32, 0).Children(func() {
 			if a.conn == ConnFailed {
 				a.errorBanner(c)
 			}
-			ui.Text(c, "开始新任务").FontSize(30).FontWeight(600).TextColor(design.Ink).Margin(0, 0, 18, 0)
+			ui.Text(c, "开始新任务").AlignSelf(ui.Center).FontSize(28).FontWeight(600).TextColor(design.Ink).Margin(0, 0, 24, 0)
 			a.taskProjectBar(c)
 			a.composer(c)
 			a.homeHints(c)
@@ -36,10 +36,10 @@ func (a *App) homeHints(c *ui.Context) {
 	hint := func(key, label string) {
 		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 			kit.Key(c, key)
-			ui.Text(c, label).FontSize(11.5).TextColor(design.Ink2)
+			ui.Text(c, label).FontSize(12).TextColor(design.Ink3)
 		})
 	}
-	ui.Row(c).Wrap().Gap(12).Margin(14, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Wrap().Justify(ui.Center).Gap(18).Margin(18, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 		hint("@", "引用文件")
 		hint("$", "引用技能")
 		hint("/", "命令")
@@ -119,6 +119,7 @@ func (a *App) composer(c *ui.Context) {
 	}
 	outer := ui.Column(c).Key("composer:"+projectKey(a.cwd)).Radius(design.RadiusCard).
 		Border(1, design.LineStrong).Background(design.Surface).Clip()
+	outer = design.Shadow(outer, 2)
 	a.prepareComposer()
 	if paths := outer.DroppedFiles(); len(paths) > 0 {
 		for _, path := range paths {
@@ -331,7 +332,7 @@ func (a *App) permissionChip(c *ui.Context) {
 		Radius(design.RadiusChip).Cursor(ui.CursorPointer)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(11.5).TextColor(design.Ink2).SingleLine()
+		ui.Text(c, label).FontSize(12).TextColor(design.Ink3).SingleLine()
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
 	b.Label("权限模式").PopoverMenuButton(func(m *ui.Menu) {

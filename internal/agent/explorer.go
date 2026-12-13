@@ -732,24 +732,27 @@ func (a *App) editRow(c *ui.Context, depth int, glyph *ui.SVG) {
 	}
 	row := ui.Row(c).Key("tree-edit:"+edit.kind+":"+edit.target).Height(treeRowH).
 		FillWidth().Padding(0, 6, 0, 10).AlignItems(ui.Center).Justify(ui.Start)
-	if edit.kind == "rename" {
-		filledInput(row)
+	filledInput(row)
+	placeholder := ""
+	switch edit.kind {
+	case "file":
+		glyph = kit.FileGlyph(edit.name)
+		placeholder = "文件名"
+	case "dir":
+		glyph = kit.FolderGlyph(edit.name, false)
+		placeholder = "文件夹名"
 	}
 	row.Children(func() {
 		a.guides(c, depth)
 		a.chevron(c, false, false)
-		if glyph != nil {
-			ui.Image(c, glyph).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
-		} else {
-			ui.Box(c).Width(panelFileIconSize).Shrink(0)
-		}
+		ui.Image(c, glyph).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
 		ui.Box(c).Width(6)
-		var field ui.Element
-		if edit.kind == "rename" {
-			field = ui.TextInputBase(c, &edit.name).Bind(&edit.field)
-		} else {
-			field = ui.TextInput(c, &edit.name).Radius(design.RadiusChip).
-				Background(design.Surface).Border(1, design.Accent).PaddingX(6)
+		field := ui.TextInputBase(c, &edit.name).Bind(&edit.field)
+		if edit.kind != "rename" {
+			field.Placeholder(placeholder).PlaceholderColor(design.Ink3)
+			if field.Focused() {
+				row.Background(design.AccentTint)
+			}
 		}
 		field.FontSize(12.3).Height(22).Grow(1).TextColor(design.Text)
 		// Named for assistive technology, and for the tests that read the

@@ -66,7 +66,7 @@ func (a *App) refreshTaskGit() {
 }
 
 func (a *App) taskProjectBar(c *ui.Context) {
-	composerContextBar(c).Height(36).Padding(0, 7, 4, 7).Children(func() {
+	composerContextBar(c).Background(design.Field).Height(36).Padding(0, 7, 4, 7).Children(func() {
 		project := a.taskContextButton(c, kit.Folder, filepath.Base(a.cwd), "选择项目")
 		project.OnClick(func() {
 			a.taskProjectOpen = !a.taskProjectOpen
