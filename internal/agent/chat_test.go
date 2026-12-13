@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -574,5 +575,100 @@ func TestConversationTableUsesAvailableWidth(t *testing.T) {
 	wide, ok := tt.Find("检查结果")
 	if !ok || wide.W < narrow.W+140 {
 		t.Fatalf("table column did not grow with the pane: narrow=%+v wide=%+v", narrow, wide)
+	}
+}
+func TestReplyImages(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test image.png")
+	var buf bytes.Buffer
+	picture := image.NewRGBA(image.Rect(0, 0, 1280, 640))
+	blue := color.RGBA{R: 50, G: 100, B: 180, A: 255}
+	draw.Draw(picture, picture.Bounds(), image.NewUniform(blue), image.Point{}, draw.Src)
+	if err := png.Encode(&buf, picture); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		item  *codex.Item
+		label string
+	}{
+		{"mixed", &codex.Item{ID: "reply", Kind: codex.KindAgentMessage, Text: "效果如下\n![预览](test%20image.png)\n说明文字", Complete: true}, "预览"},
+		{"stream", &codex.Item{ID: "reply", Kind: codex.KindAgentMessage, Text: "![截图](<" + path + ">)"}, "截图"},
+		{"embedded", &codex.Item{ID: "reply", Kind: codex.KindAgentMessage, Text: "![嵌入](data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()) + ")", Complete: true}, "嵌入"},
+		{"generated", codex.ParseItem([]byte(fmt.Sprintf(`{"type":"imageGeneration","id":"img","status":"completed","savedPath":%q}`, path))), "生成的图片"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := New()
+			s := a.ensureSession(codex.SessionInfo{ID: "chat", CWD: dir})
+			a.current = s
+			s.Items = []*codex.Item{tc.item}
+			if tc.item.Complete {
+				s.finishedTurns = map[string]finishedTurn{"": {status: "completed"}}
+			}
+			tt := ui.NewTester(a.chat, 740, 620)
+			for deadline := time.Now().Add(time.Second); ; {
+				tt.Advance(50 * time.Millisecond)
+				if r, ok := tt.Find(tc.label); ok && r.W == 360 && r.X+r.W <= 740 && math.Abs(float64(r.W/r.H-2)) < 0.05 &&
+					tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+r.H/2)) == blue {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("image missing or distorted: %v", tt.Texts())
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if tc.name == "mixed" && (!tt.HasText("效果如下") || !tt.HasText("说明文字")) {
+				t.Fatalf("lost prose: %v", tt.Texts())
+			}
+			if err := tt.Click(tc.label); err != nil || a.imagePreview == nil {
+				t.Fatalf("preview: %v", err)
+			}
+		})
+	}
+}
+
+func TestMissingReplyImage(t *testing.T) {
+	a := New()
+	s := a.ensureSession(codex.SessionInfo{ID: "images", CWD: t.TempDir()})
+	a.current = s
+	s.Items = []*codex.Item{{ID: "missing", Kind: codex.KindAgentMessage, Text: "![截图](lost.png)", Complete: true}}
+	tt := ui.NewTester(a.chat, 740, 620)
+	for deadline := time.Now().Add(time.Second); !tt.HasText("截图 · 图片不可用"); {
+		if time.Now().After(deadline) {
+			t.Fatal(tt.Texts())
+		}
+		time.Sleep(5 * time.Millisecond)
+		tt.Frame()
+	}
+}
+
+func TestReplyImageBounds(t *testing.T) {
+	for _, tc := range []struct {
+		w, h         int
+		wantW, wantH float32
+	}{{400, 1200, 80, 240}, {48, 32, 48, 32}} {
+		var data bytes.Buffer
+		if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, tc.w, tc.h))); err != nil {
+			t.Fatal(err)
+		}
+		source := messageAttachment{name: "测试图", url: "data:image/png;base64," + base64.StdEncoding.EncodeToString(data.Bytes())}
+		a := New()
+		tt := ui.NewTester(func(c *ui.Context) { a.replyImage(c, source) }, 700, 500)
+		for deadline := time.Now().Add(time.Second); ; {
+			tt.Frame()
+			if r, ok := tt.Find(source.name); ok {
+				if r.W != tc.wantW || r.H != tc.wantH {
+					t.Fatalf("%dx%d: got %+v", tc.w, tc.h, r)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(tt.Texts())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 }

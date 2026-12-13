@@ -236,6 +236,10 @@ func chatGroups(s *Session) []chatGroup {
 			if strings.TrimSpace(it.Text) == "" && len(it.Inputs) == 0 && len(it.Replies) == 0 {
 				continue
 			}
+		case it.Kind == codex.KindImageGeneration:
+			if it.Text == "" && it.Result == "" {
+				continue
+			}
 		case !activityItem(it.Kind):
 			continue
 		}
@@ -290,7 +294,7 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 		}
 	}
 	for _, it := range items {
-		if it.Kind == codex.KindUserMessage {
+		if it.Kind == codex.KindUserMessage || it.Kind == codex.KindImageGeneration {
 			rows = append(rows, chatGroup{key: it.ID, items: []*codex.Item{it}})
 		} else if !appliedFileChange(it) && !slices.Contains(result, it) {
 			process = append(process, it)
@@ -361,6 +365,8 @@ func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
 func (a *App) chatRow(c *ui.Context, s *Session, it *codex.Item) {
 	ui.Column(c).FillWidth().Children(func() {
 		switch it.Kind {
+		case codex.KindImageGeneration:
+			a.replyImage(c, messageAttachment{path: it.Text, url: it.Result, name: "生成的图片"})
 		case codex.KindUserMessage:
 			a.userRow(c, s, it)
 		case codex.KindAgentMessage:

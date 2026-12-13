@@ -108,8 +108,8 @@ func (a *App) imagePreviewDialog(c *ui.Context) {
 		}
 	}
 	winW, winH := c.Size()
-	width, height := minf(winW-48, 1000), minf(winH-48, 740)
-	stageW, stageH := width-24, height-100
+	width, height := minf(winW-40, 1280), minf(winH-32, 960)
+	stageW, stageH := width, height-96
 	w, h := ui.ImageSize(bitmap)
 	fit := minf((stageW-24)/w, (stageH-24)/h)
 	imageW, imageH := w*fit, h*fit
@@ -120,35 +120,85 @@ func (a *App) imagePreviewDialog(c *ui.Context) {
 	}
 	closePreview := func() { a.imagePreview = nil }
 	panel := ui.DialogBase(c, &p.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(scrimColor())
-		panel.Size(width, height).Radius(design.RadiusWindow).Background(design.Surface).
-			Border(1, design.LineStrong).Label("图片预览").Clip()
-		design.Shadow(panel, 4)
-		ui.Column(c).Fill().PaddingX(11).Children(func() {
-			ui.Row(c).Height(49).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, kit.FileImage).FontSize(15).TextColor(design.Ink3)
-				ui.Text(c, p.title).FontSize(13).FontWeight(600).TextColor(design.Ink).SingleLine().Ellipsis("…").Grow(1)
-				kit.IconButtonSized(c, kit.X, 28, 14, design.Ink2, "关闭预览", closePreview).Label("关闭预览")
+		// Only the controls have a surface. Keep the conversation visible
+		// through the same scrim on both sides of the image.
+		opacity := float32(.74)
+		if design.DarkMode() {
+			opacity = .56
+		}
+		backdrop.Background(ui.RGBA(10, 13, 19, opacity))
+		panel.Size(width, height).Background(ui.Transparent).Label("图片预览")
+		ink := ui.Hex("#f5f6f8")
+		controls := ui.RGBA(24, 27, 34, .84)
+		edge := ui.RGBA(255, 255, 255, .15)
+		control := func(icon *ui.SVG, label string, action func()) ui.Element {
+			b := ui.ButtonBase(c).Size(32, 32).Radius(16).Center().Label(label).Tooltip(label).Cursor(ui.CursorPointer)
+			hoverSurface(b, ui.Transparent, ui.RGBA(255, 255, 255, .13), ui.RGBA(255, 255, 255, .2))
+			b.Children(func() { ui.Icon(c, icon).FontSize(15).TextColor(ink) })
+			return b.OnClick(action)
+		}
+		ui.Column(c).Fill().Children(func() {
+			ui.Row(c).Height(48).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, kit.FileImage).FontSize(16).TextColor(ink)
+				ui.Text(c, p.title).FontSize(13).FontWeight(500).TextColor(ink).SingleLine().Ellipsis("…").Grow(1)
+				ui.Box(c).Radius(17).Border(1, edge).Background(controls).Children(func() {
+					control(kit.X, "关闭预览", closePreview)
+				})
 			})
 			ui.ScrollBoth(c).TrackScroll(&p.scroll).Size(stageW, stageH).ScrollbarStyle(design.PaneScrollbar).
-				Radius(design.RadiusCard).Background(design.Inset).Clip().Children(func() {
+				Background(ui.Transparent).Clip().Children(func() {
 				ui.Box(c).Size(maxf(stageW, imageW*p.zoom+24), maxf(stageH, imageH*p.zoom+24)).
 					Center().Children(func() {
 					ui.Image(c, bitmap).Size(imageW*p.zoom, imageH*p.zoom).Shrink(0).
-						Fit(ui.Contain).Radius(3).Clip().Label("预览图片")
+						Fit(ui.Contain).Radius(6).Clip().Label("预览图片")
 				})
 			})
-			ui.Row(c).Height(49).FillWidth().Gap(5).Center().Children(func() {
-				kit.IconButtonSized(c, kit.Minus, 30, 14, design.Ink2, "缩小", func() { setZoom(p.zoom - .25) }).
-					Label("缩小").Disabled(p.zoom <= .25)
-				kit.QuietButton(c, fmt.Sprintf("%.0f%%", p.zoom*100), func() { setZoom(1) }).
-					Width(60).Label("适合窗口").Tooltip("恢复适合窗口尺寸")
-				kit.IconButtonSized(c, kit.Plus, 30, 14, design.Ink2, "放大", func() { setZoom(p.zoom + .25) }).
-					Label("放大").Disabled(p.zoom >= 4)
+			ui.Row(c).Height(48).FillWidth().Center().Children(func() {
+				ui.Row(c).Padding(3, 5).Gap(3).AlignItems(ui.Center).Radius(20).Background(controls).Border(1, edge).
+					Shadow(0, 3, 10, -2, ui.RGBA(0, 0, 0, .24)).Children(func() {
+					control(kit.Minus, "缩小", func() { setZoom(p.zoom - .25) }).Disabled(p.zoom <= .25)
+					reset := ui.ButtonBase(c).Size(60, 30).Center().Radius(10).Label("适合窗口").Tooltip("恢复适合窗口尺寸").Cursor(ui.CursorPointer)
+					hoverSurface(reset, ui.Transparent, ui.RGBA(255, 255, 255, .13), ui.RGBA(255, 255, 255, .2))
+					reset.OnClick(func() { setZoom(1) }).Children(func() {
+						ui.Text(c, fmt.Sprintf("%.0f%%", p.zoom*100)).Font(design.Mono).FontSize(12).TextColor(ink)
+					})
+					control(kit.Plus, "放大", func() { setZoom(p.zoom + .25) }).Disabled(p.zoom >= 4)
+				})
 			})
 		})
 	})
 	if panel.Dismissed() {
 		closePreview()
 	}
+}
+
+// replyImage shares the attachment decoder and preview, but keeps the whole
+// image visible at its native aspect ratio within the conversation column.
+func (a *App) replyImage(c *ui.Context, source messageAttachment) {
+	cell := ui.Column(c).FillWidth().Margin(4, 0)
+	load := ui.Local(cell, "reply-image", func() *imageLoad { return nil })
+	services := c.Services()
+	if *load == nil || (*load).path != source.path || (*load).url != source.url {
+		*load = &imageLoad{path: source.path, url: source.url}
+		(*load).start(services, 1536)
+	}
+	result := (*load).result.Load()
+	cell.Children(func() {
+		if result == nil || result.bitmap == nil {
+			label := "正在读取图片…"
+			if result != nil {
+				label = source.name + " · 图片不可用"
+			}
+			ui.Text(c, label).FontSize(12).TextColor(design.Muted)
+			return
+		}
+		bitmap := result.bitmap
+		w, h := ui.ImageSize(bitmap)
+		// Bound portrait screenshots as well as wide images, without enlarging small ones.
+		scale := minf(1, minf(360/w, 240/h))
+		button := ui.ButtonBase(c).AlignSelf(ui.Start).Width(w * scale).MaxWidthPercent(100).AspectRatio(w / h).
+			Radius(design.RadiusControl).Clip().Label(source.name).Cursor(ui.CursorPointer)
+		button.OnClick(func() { a.openImagePreview(services, source, bitmap) })
+		button.Children(func() { ui.Image(c, bitmap).Fill().Fit(ui.Contain) })
+	})
 }

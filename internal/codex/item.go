@@ -253,6 +253,19 @@ func ParseItem(raw json.RawMessage) *Item {
 		}
 		_ = json.Unmarshal(raw, &v)
 		it.Text = v.Query
+	case KindImageGeneration:
+		var v struct {
+			Status, SavedPath, Result string
+		}
+		_ = json.Unmarshal(raw, &v)
+		it.Status, it.Text = v.Status, v.SavedPath
+		// Older servers returned the encoded image instead of a saved path.
+		if v.Result != "" {
+			it.Result = v.Result
+			if !strings.HasPrefix(it.Result, "data:") {
+				it.Result = "data:image/png;base64," + it.Result
+			}
+		}
 	case KindImageView:
 		var v struct {
 			Path string `json:"path"`

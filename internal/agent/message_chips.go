@@ -229,6 +229,11 @@ func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, 
 		return false
 	}
 	in := d.Inlines(i)
+	type illustration struct {
+		at     int
+		source messageAttachment
+	}
+	var images []illustration
 	var runs []messageRun
 	hasChip := false
 	var appendInlines func(int, int, ui.Span) bool
@@ -268,6 +273,28 @@ func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, 
 				if !appendInlines(k+1, n.Next, nested) {
 					return false
 				}
+			case parser.Image:
+				if n.Pending {
+					return false
+				}
+				label := parser.PlainText(in[k+1 : n.Next])
+				if label == "" {
+					label = "图片"
+				}
+				source := messageAttachment{name: label}
+				if strings.HasPrefix(n.Dest, "data:image/") {
+					source.url = n.Dest
+				} else if messageLinkKind(n.Dest) == "link" {
+					// Remote images stay opt-in, like other external links.
+					chip := composerChip{end: len(label), kind: "link", target: n.Dest, label: label}
+					runs = append(runs, messageRuns(label, []composerChip{chip}, style)...)
+					hasChip = true
+					k = n.Next
+					continue
+				} else {
+					source.path, _ = conversationFile(cwd, strings.TrimPrefix(n.Dest, "sandbox:"))
+				}
+				images = append(images, illustration{len(runs), source})
 			case parser.Link:
 				kind := messageLinkKind(n.Dest)
 				if n.Pending || kind == "" {
@@ -284,9 +311,31 @@ func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, 
 		}
 		return true
 	}
-	if !appendInlines(0, len(in), ui.Span{}) || !hasChip {
+	if !appendInlines(0, len(in), ui.Span{}) || (!hasChip && len(images) == 0) {
 		return false
 	}
-	a.drawMessageRuns(c, cwd, runs)
+	if len(images) == 0 {
+		a.drawMessageRuns(c, cwd, runs)
+		return true
+	}
+	drawText := func(part []messageRun) {
+		for len(part) > 0 && strings.TrimSpace(part[0].span.Text) == "" {
+			part = part[1:]
+		}
+		for len(part) > 0 && strings.TrimSpace(part[len(part)-1].span.Text) == "" {
+			part = part[:len(part)-1]
+		}
+		if len(part) > 0 {
+			a.drawMessageRuns(c, cwd, part)
+		}
+	}
+	start := 0
+	for index, img := range images {
+		drawText(runs[start:img.at])
+		c.Key(index)
+		a.replyImage(c, img.source)
+		start = img.at
+	}
+	drawText(runs[start:])
 	return true
 }
