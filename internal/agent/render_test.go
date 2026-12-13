@@ -26,6 +26,8 @@ func TestRenderScreens(t *testing.T) {
 		t.Skip("set MYCODEX_RENDER=/some/dir to write PNGs")
 	}
 	a := New()
+	a.collapsed = false
+	a.sideW = defaultSidebarWidth
 	a.cwd = "/Users/jj/Documents/projects/my-codex"
 	a.conn = ConnReady
 	a.account = codex.Account{Type: "chatgpt", Email: "liuwei99120@gmail.com", PlanType: "pro"}

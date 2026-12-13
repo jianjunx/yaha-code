@@ -22,7 +22,7 @@ func (a *App) mdTheme() *markdown.Theme {
 		CodeFont:            design.Mono,
 		FontSize:            14,
 		LineHeight:          1.67,
-		CodeLineHeight:      1.4,
+		CodeLineHeight:      1.55,
 		Text:                design.Ink,
 		Muted:               design.Ink2,
 		Link:                design.AccentInk,
@@ -31,7 +31,7 @@ func (a *App) mdTheme() *markdown.Theme {
 		LinkWeight:          500,
 		Code:                design.CodeInk,
 		CodeBackground:      design.Inset,
-		CodeSize:            0.875,
+		CodeSize:            0.90,
 		Rule:                design.Line,
 		QuoteBar:            design.LineStrong,
 		QuoteText:           design.Ink2,
@@ -42,11 +42,11 @@ func (a *App) mdTheme() *markdown.Theme {
 		CodeBlockPadding:    0.9,
 		TableBorder:         design.Line,
 		TableHeader:         design.Inset,
-		TableStripe:         design.Surface,
+		TableStripe:         design.SurfaceHi,
 		TableCellPadding:    [2]float32{0.7, 0.45},
 		Mark:                design.Accent.Alpha(0.22),
 		Checkbox:            design.Accent,
-		BlockSpacing:        0.88,
+		BlockSpacing:        1.0,
 	}
 }
 
@@ -85,7 +85,7 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 		if msg.text == "" && len(msg.replies) == 0 && len(files) == 0 {
 			return
 		}
-		bubble := ui.Column(c).Key("message-bubble").MaxWidthPercent(82).Shrink(1).Padding(8, 14).Radius(design.RadiusCard).
+		bubble := ui.Column(c).Key("message-bubble").MaxWidthPercent(82).Shrink(1).Padding(10, 16).Radius(14, 14, 5, 14).
 			Background(design.Bubble).Label("用户消息")
 		bubble.Transition(ui.ElementTransition{
 			Animation: &design.EaseOutStrong,
@@ -124,7 +124,7 @@ func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
 	if strings.TrimSpace(it.Text) == "" {
 		return
 	}
-	col := ui.Column(c).FillWidth().Padding(2, 0, 6, 0)
+	col := ui.Column(c).FillWidth().Padding(4, 0, 8, 0)
 	col.Transition(ui.ElementTransition{
 		Ease:     design.CurveOut,
 		Duration: design.Base * time.Millisecond,
@@ -228,20 +228,20 @@ func (a *App) thinkingRow(c *ui.Context, s *Session, it *codex.Item) {
 	})
 }
 
-// compactChip is the Tool Chips primitive: a white hairline chip sized to
+// compactChip is the Tool Chips primitive: a hairline chip sized to
 // its content, with a monospaced label, an optional muted meta pill, and a
 // trailing status slot. Chips hug their text so a run of tool calls reads as
 // a paragraph of actions rather than a column of bars.
 func compactChip(c *ui.Context, ic *ui.SVG, label, detail string, trailing func()) ui.Element {
 	b := ui.Row(c).Height(26).PaddingX(8).Gap(6).Radius(design.RadiusChip).
 		Background(design.Surface).AlignItems(ui.Center).AlignSelf(ui.Start).MaxWidthPercent(100)
-	b = design.Shadow(b, 1)
-	hoverSurface(b, design.Surface, design.Surface, design.Hover)
+	b.Border(1, design.Line)
+	hoverSurface(b, design.Inset, design.Hover, design.Hover2)
 	b.Children(func() {
 		if ic != nil {
 			ui.Icon(c, ic).FontSize(11.5).TextColor(design.Ink3)
 		}
-		ui.Text(c, label).Font(design.Mono).FontSize(11).TextColor(design.Ink).
+		ui.Text(c, label).Font(design.Mono).FontSize(11.8).TextColor(design.Ink).
 			SingleLine().Ellipsis("…").Shrink(1)
 		if detail != "" {
 			kit.Meta(c, detail)
@@ -301,8 +301,8 @@ func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
 				Border(1, design.Line).Clip().Padding(10, 12)
 			out.Children(func() {
 				ui.Scroll(c).MaxHeight(260).Children(func() {
-					ui.Text(c, strings.TrimRight(it.Output, "\n")).Font(design.Mono).FontSize(11.2).
-						TextColor(design.Ink2).LineHeight(1.6).Selectable().NoWrap()
+					ui.Text(c, strings.TrimRight(it.Output, "\n")).Font(design.Mono).FontSize(12).
+						TextColor(design.Ink).LineHeight(1.6).Selectable().NoWrap()
 				})
 			})
 		}

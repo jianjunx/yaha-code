@@ -312,8 +312,14 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 
 func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
 	open := s.thinking[group.key]
+	failed := 0
+	for _, item := range group.items {
+		if item.Kind == codex.KindCommand && item.Status == "failed" {
+			failed++
+		}
+	}
 	ui.Column(c).Gap(4).FillWidth().Children(func() {
-		head := ui.ButtonBase(c).Height(26).PaddingX(8).Gap(7).AlignSelf(ui.Start).
+		head := ui.ButtonBase(c).Height(28).PaddingX(8).Gap(7).AlignSelf(ui.Start).MaxWidthPercent(100).
 			Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 		background := design.Inset
 		label := fmt.Sprintf("思考与工具 · %d 项", len(group.items))
@@ -329,9 +335,12 @@ func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
 		head.Label(label).AccessSelected(open).OnClick(func() { s.thinking[group.key] = !open })
 		head.Children(func() {
 			if !group.finished {
-				ui.Icon(c, kit.Sparkle).FontSize(11.5).TextColor(design.Ink3)
+				ui.Icon(c, kit.Sparkle).FontSize(13).TextColor(design.AccentInk)
 			}
-			ui.Text(c, label).FontSize(11.5).TextColor(design.Muted)
+			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.Ink2).SingleLine().Ellipsis("…").Shrink(1)
+			if failed > 0 {
+				ui.Text(c, fmt.Sprintf("%d 条命令失败", failed)).FontSize(11.5).TextColor(design.RedInk).SingleLine()
+			}
 
 			chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
 			if open {
@@ -339,7 +348,7 @@ func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
 			}
 		})
 		if open {
-			ui.Column(c).Margin(3, 0, 4, 11).Padding(1, 0, 2, 11).Gap(6).
+			ui.Column(c).Margin(3, 0, 4, 14).Padding(1, 0, 2, 12).Gap(8).
 				BorderWidth(0, 0, 0, 1).BorderColor(design.LineStrong).Children(func() {
 				for _, item := range group.items {
 					ui.Column(c).Key(item.ID).FillWidth().Children(func() { a.chatRow(c, s, item) })

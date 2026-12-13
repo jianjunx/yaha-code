@@ -30,12 +30,13 @@ func TestLiveCommandsFoldWithoutHidingCommentary(t *testing.T) {
 		item("third", codex.KindCommand, "Previous third command", true),
 		item("comment-two", codex.KindAgentMessage, "Second progress paragraph", true), running,
 	}
+	s.Items[1].Status = "failed"
 	rows := chatGroups(s)
 	if len(rows) != 6 || !rows[1].fold || len(rows[1].items) != 2 || rows[2].fold || !rows[3].fold || rows[4].fold || rows[5].fold {
 		t.Fatalf("incorrect live grouping: %+v", rows)
 	}
 	tt := ui.NewTester(a.chat, 740, 800)
-	for _, text := range []string{"First progress paragraph", "Second progress paragraph", "Current command"} {
+	for _, text := range []string{"1 条命令失败", "First progress paragraph", "Second progress paragraph", "Current command"} {
 		if !tt.HasText(text) {
 			t.Fatalf("missing %s: %v", text, tt.Texts())
 		}

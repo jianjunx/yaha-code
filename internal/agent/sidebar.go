@@ -147,8 +147,8 @@ func (a *App) sessionList(c *ui.Context) {
 			if !folded {
 				folder = kit.FolderOpen
 			}
-			ui.Icon(c, folder).Width(folderWidth).Shrink(0).FontSize(13.5).TextColor(design.Ink3)
-			ui.Text(c, group.name).FontSize(12).FontWeight(500).TextColor(design.Ink2).
+			ui.Icon(c, folder).Width(folderWidth).Shrink(0).FontSize(14).TextColor(design.Ink3)
+			ui.Text(c, group.name).FontSize(12.5).FontWeight(600).TextColor(design.Ink).
 				SingleLine().Ellipsis("…").Grow(1)
 			if pinned {
 				ui.Icon(c, kit.Pin).FontSize(10.5).TextColor(design.Ink3)
@@ -450,17 +450,19 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		return
 	}
 	active := a.current == s
-	b := ui.ButtonBase(c).Key("session:"+id).Height(32).Radius(design.RadiusChip).FillWidth().
+	b := ui.ButtonBase(c).Key("session:"+id).Height(30).Radius(design.RadiusControl).FillWidth().
 		Padding(0, 7, 0, indent).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-	rest := ui.Transparent
 	if active {
-		rest = design.AccentTint
+		// Reserve the marker inside the existing indent so titles stay aligned.
+		b.Padding(0, 7, 0, indent-9).Background(design.AccentTint)
+	} else {
+		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	}
-	hoverSurface(b, rest, design.Hover, design.Hover2)
 	b.Children(func() {
 		weight := 400
 		color := design.Ink
 		if active {
+			ui.Box(c).Width(3).Height(14).Radius(2).Background(design.Accent).Shrink(0)
 			weight = 600
 			color = design.AccentInk
 		}
@@ -477,7 +479,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 			}
 			kit.StatusMark(c, engineIcon(kind), 14, tint, busy).Shrink(0).Label(tip).Tooltip(tip)
 		}
-		ui.Text(c, s.Info.DisplayName()).FontSize(13.5).FontWeight(weight).TextColor(color).
+		ui.Text(c, s.Info.DisplayName()).FontSize(13).FontWeight(weight).TextColor(color).
 			SingleLine().Ellipsis("…").Grow(1)
 		// The row's right end is the conversation's own: a pin, and the
 		// menu. Keep the menu anchor mounted while the pointer is over the menu.
