@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ClientInfo identifies this client in the initialize handshake.
@@ -589,8 +590,14 @@ func (s SessionInfo) DisplayName() string {
 		return "New session"
 	}
 	p = strings.ReplaceAll(p, "\n", " ")
-	if len(p) > 60 {
-		p = p[:60] + "…"
+	const previewBytes = 60
+	if len(p) > previewBytes {
+		// Native confirmation dialogs require valid UTF-8.
+		end := previewBytes
+		for end > 0 && !utf8.RuneStart(p[end]) {
+			end--
+		}
+		p = p[:end] + "…"
 	}
 	return p
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
 	"my-codex/internal/workspace"
@@ -135,5 +136,17 @@ func TestUsageNotificationKeepsOtherWindow(t *testing.T) {
 	a.onNotify("account/rateLimits/updated", json.RawMessage(`{"rateLimits":{"primary":{"usedPercent":33,"windowDurationMins":300}}}`))
 	if a.usage.Primary == nil || a.usage.Primary.UsedPercent != 33 || a.usage.Secondary == nil || a.usage.Secondary.UsedPercent != 41 {
 		t.Fatalf("sparse update lost usage: %+v", a.usage)
+	}
+}
+
+func TestEngineReadyRefreshesCodexUsage(t *testing.T) {
+	for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+		a := New()
+		a.conn, a.agent, a.cli = ConnReady, kind, stubEngine{kind: kind}
+		a.applyEngineInfo(kind, nil, codex.Account{}, true, codex.Config{})
+		// Without a window, the asynchronous completion cannot clear usageBusy.
+		if a.usageBusy != (kind == agentapi.KindCodex) || a.usageOpen {
+			t.Fatalf("%s: busy=%v open=%v", kind, a.usageBusy, a.usageOpen)
+		}
 	}
 }

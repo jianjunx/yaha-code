@@ -229,6 +229,9 @@ func (a *App) refreshAgentInfo(kind agentapi.Kind) {
 func (a *App) applyEngineInfo(kind agentapi.Kind, models []codex.Model, account codex.Account, signedIn bool, cfg codex.Config) {
 	a.models, a.account, a.signedIn = models, account, signedIn
 	a.usage, a.usageErr, a.usageBusy = codex.RateLimits{}, "", false
+	if kind == agentapi.KindCodex {
+		a.refreshUsage()
+	}
 
 	valid := slices.ContainsFunc(models, func(m codex.Model) bool { return m.Model == a.model })
 	if !valid {
