@@ -129,11 +129,11 @@ func TestAutoSaveValuesNormalize(t *testing.T) {
 // TestOffAutoSaveWritesNothing: the default keeps the file untouched
 // until ⌘S.
 func TestOffAutoSaveWritesNothing(t *testing.T) {
-	a, _, path := settingsApp(t, editorBody)
+	a, tt, path := settingsApp(t, editorBody)
 	a.autoSave = "off"
 	a.tabs[0].Ed.Buffer.Edit(editor.Edit{Start: 0, End: len(editorBody), Text: "package edited\n"})
-	a.autoSaveTick()
-	a.autoSaveTick()
+	tt.Frame()
+	tt.Frame()
 	time.Sleep(50 * time.Millisecond)
 	got, err := os.ReadFile(path)
 	if err != nil {
@@ -144,33 +144,30 @@ func TestOffAutoSaveWritesNothing(t *testing.T) {
 	}
 }
 
-// TestTimedAutoSaveWritesAfterTheWait: a keystroke starts the clock, the
-// wait runs it down, and the next frame after it writes the file. The
-// wait is the shortest one the sheet offers — a second — so the test
-// stays honest about what a user picks.
+// Advance only the UI clock after typing. No mouse event or forced frame
+// should be needed to write the file.
 func TestTimedAutoSaveWritesAfterTheWait(t *testing.T) {
-	a, _, path := settingsApp(t, editorBody)
+	a, tt, path := settingsApp(t, editorBody)
 	a.setAutoSave("delay")
 	a.setAutoSaveDelay(1000)
-	const edited = "package edited\n"
-	a.tabs[0].Ed.Buffer.Edit(editor.Edit{Start: 0, End: len(editorBody), Text: edited})
-	a.autoSaveTick()
-	a.autoSaveTick()
-	// Still inside the wait: nothing on disk yet.
-	time.Sleep(50 * time.Millisecond)
-	a.autoSaveTick()
-	if got, _ := os.ReadFile(path); string(got) == edited {
-		t.Fatal("the file was saved before the wait ran out")
+	buf := a.tabs[0].Ed.Buffer
+	buf.Edit(editor.Edit{Start: 0, End: len(editorBody), Text: "package edit"})
+	tt.Frame()
+	tt.Advance(600 * time.Millisecond)
+	buf.Edit(editor.Edit{Start: 12, End: 12, Text: "ed\n"})
+	tt.Frame()
+	tt.Advance(999 * time.Millisecond)
+	if got, err := os.ReadFile(path); err != nil || string(got) != editorBody {
+		t.Fatalf("file changed before the last edit's deadline: %q, %v", got, err)
 	}
-	time.Sleep(1100 * time.Millisecond)
-	a.autoSaveTick()
-	waitForFile(t, path, edited)
+	tt.Advance(time.Millisecond)
+	waitForFile(t, path, "package edited\n")
 }
 
 // TestFocusAutoSaveWritesWhenTheKeyboardLeaves: switching tabs is the
 // editor losing the keyboard for good, so the focus mode writes there.
 func TestFocusAutoSaveWritesWhenTheKeyboardLeaves(t *testing.T) {
-	a, _, path := settingsApp(t, editorBody)
+	a, tt, path := settingsApp(t, editorBody)
 	dir := filepath.Dir(path)
 	other := filepath.Join(dir, "other.go")
 	if err := os.WriteFile(other, []byte("package other\n"), 0o644); err != nil {
@@ -182,7 +179,7 @@ func TestFocusAutoSaveWritesWhenTheKeyboardLeaves(t *testing.T) {
 	const edited = "package edited\n"
 	a.tabs[0].Ed.Buffer.Edit(editor.Edit{Start: 0, End: len(editorBody), Text: edited})
 	// The tab is dirty and still on screen: no save yet.
-	a.autoSaveTick()
+	tt.Frame()
 	if got, _ := os.ReadFile(path); string(got) == edited {
 		t.Fatal("the file was saved while its editor still had the keyboard")
 	}

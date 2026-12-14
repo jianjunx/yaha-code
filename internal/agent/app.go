@@ -168,9 +168,10 @@ type App struct {
 	// when it last changed, and autoSaveFocus whether the editor held the
 	// keyboard then: together they say when a save is due, in O(1) a
 	// frame, without an edit callback the editor does not have.
-	autoSaveSeen  uint64
-	autoSaveAt    time.Time
-	autoSaveFocus bool
+	autoSaveEditor *editor.State
+	autoSaveSeen   uint64
+	autoSaveAt     time.Time
+	autoSaveFocus  bool
 
 	// The composer keeps inline references in the draft and pasted images separately.
 	composition     composerBuffer
@@ -2062,7 +2063,7 @@ func (a *App) view(c *ui.Context) {
 	if t := a.activeTab(); t != nil && t.Temp && t.dirty() {
 		a.pinTab(a.tabIndex)
 	}
-	a.autoSaveTick()
+	a.autoSaveTick(c)
 	// The settings sheet owns the keyboard while it is up: Escape leaves
 	// it, ⌘, opens it from anywhere and closes it again. Everything else
 	// stands down, so a stray ⌘N does not start a task behind the sheet.

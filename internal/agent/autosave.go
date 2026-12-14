@@ -1,6 +1,10 @@
 package agent
 
-import "time"
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // Auto-save writes a file's text back without being asked. The choice is
 // the user's: off, when the editor loses the keyboard, or a moment after
@@ -13,7 +17,7 @@ func (a *App) setAutoSave(mode string) {
 	a.autoSave = normalizeAutoSave(mode)
 	// A new mode starts its clock over: a delay left over from the old
 	// one would save at once.
-	a.autoSaveAt = time.Time{}
+	a.autoSaveEditor = nil
 	a.saveState()
 }
 
@@ -21,27 +25,29 @@ func (a *App) setAutoSave(mode string) {
 // keystroke.
 func (a *App) setAutoSaveDelay(ms int) {
 	a.autoSaveDelay = normalizeAutoSaveDelay(ms)
-	a.autoSaveAt = time.Time{}
+	a.autoSaveEditor = nil
 	a.saveState()
 }
 
 // autoSaveTick is the frame's look at whether a save is due. It reads
 // the tab on screen: the editor's focus, and the version of its buffer.
-func (a *App) autoSaveTick() {
+func (a *App) autoSaveTick(c *ui.Context) {
 	if a.autoSave == "off" {
 		a.autoSaveFocus = false
 		return
 	}
 	t := a.activeTab()
 	if t == nil || t.Kind != TabFile || t.Ed == nil || t.Ed.Buffer == nil {
+		a.autoSaveEditor = nil
 		a.autoSaveFocus = false
 		return
 	}
 	v := t.Ed.Buffer.Version()
-	if v != a.autoSaveSeen {
+	if t.Ed != a.autoSaveEditor || v != a.autoSaveSeen {
+		a.autoSaveEditor = t.Ed
 		// The text moved: the wait, if any, starts from now.
 		a.autoSaveSeen = v
-		a.autoSaveAt = time.Now()
+		a.autoSaveAt = c.Now()
 	}
 	focused := t.Ed.Focused()
 	switch {
@@ -50,9 +56,15 @@ func (a *App) autoSaveTick() {
 	case a.autoSave == "focus" && a.autoSaveFocus && !focused:
 		// The keyboard left the editor: the moment 失焦时 waits for.
 		a.saveFile(t.key(), nil)
-	case a.autoSave == "delay" && !a.autoSaveAt.IsZero() &&
-		time.Since(a.autoSaveAt) >= time.Duration(a.autoSaveDelay)*time.Millisecond:
-		a.saveFile(t.key(), nil)
+	case a.autoSave == "delay" && !a.autoSaveAt.IsZero():
+		remaining := time.Duration(a.autoSaveDelay)*time.Millisecond - c.Now().Sub(a.autoSaveAt)
+		if remaining > 0 {
+			c.After(remaining)
+		} else {
+			// Only submit once while the asynchronous write is in flight.
+			a.autoSaveAt = time.Time{}
+			a.saveFile(t.key(), nil)
+		}
 	}
 	a.autoSaveFocus = focused
 }
