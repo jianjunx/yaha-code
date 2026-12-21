@@ -32,6 +32,21 @@ func TestReadDir(t *testing.T) {
 	}
 }
 
+func TestReadDirHidesGitDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(dir, ".gitignore"), "build/")
+	entries, err := ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name != ".gitignore" || !entries[0].Hidden {
+		t.Fatalf("unexpected tree entries: %+v", entries)
+	}
+}
+
 func TestSearchFindsLines(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "one.go"), "package one\nfunc hello() {}\n")

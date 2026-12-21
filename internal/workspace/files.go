@@ -52,6 +52,9 @@ func ReadDir(dir string) ([]Entry, error) {
 				}
 			}
 		}
+		if e.Dir && name == ".git" {
+			continue
+		}
 		out = append(out, e)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
