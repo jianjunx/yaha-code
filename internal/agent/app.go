@@ -295,6 +295,8 @@ type App struct {
 	treeEpoch        uint64
 	watchRoot        string
 	watchCancel      context.CancelFunc
+	watchContext     context.Context
+	fetchScheduled   bool
 	expanded         map[string]bool
 	findQuery        string
 	findOpts         workspace.SearchOptions
@@ -1605,6 +1607,10 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			}
 		}
 		s.finishTurn(turn.ID, turn.Status, turn.Duration)
+		if root := a.workdir(); filepath.IsAbs(root) && inside(root, s.Info.CWD) {
+			a.refreshWorkspaceFiles()
+			a.refreshGit()
+		}
 		s.Info.UpdatedAt = time.Now()
 		a.touch(s.Info.ID)
 	case "agent/catalog":
@@ -1637,14 +1643,8 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		}
 		a.upsert(s, it)
 		if it != nil && it.Complete {
-			if it.Kind == codex.KindCommand {
-				cwd := it.CWD
-				if cwd == "" {
-					cwd = s.Info.CWD
-				}
-				if root := a.workdir(); filepath.IsAbs(root) && inside(root, cwd) {
-					a.refreshGit()
-				}
+			if it.Kind == codex.KindCommand || it.Kind == codex.KindFileChange {
+				a.refreshAgentChanges(s.Info.CWD, it)
 			}
 			a.queueAsyncForm(s, it)
 			if it.Kind == codex.KindUserMessage {

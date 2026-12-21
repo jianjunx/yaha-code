@@ -211,6 +211,7 @@ func (a *App) restoreProjectRuntime(path string, activate bool) {
 		}
 	}
 	a.tree, a.treeErr = saved.tree, saved.treeErr
+	a.refreshWorkspaceFiles()
 	a.findRes = saved.findResult
 	// The place the panels showed comes back with them: the rows are the
 	// same rows, so the list's own state puts them where they were.

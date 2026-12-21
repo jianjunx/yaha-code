@@ -316,3 +316,4 @@ internal/workspace        目录、搜索、Git 的只读封装，不依赖 UI
   永远和标签栏在同一个项目里；每个项目的标签单独存，切回来接着看
 - 外观切换不动组件代码：`design.SetMode` 在 `view()` 最前面换 token，markdown 主题按模式重建，
   窗口底色与 AppKit 外观同步，系统换肤时也会跟着重画
+

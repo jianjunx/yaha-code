@@ -61,6 +61,7 @@ func (a *App) readGit(full bool) {
 			}
 			a.gitWorkdir = root
 			a.git = st
+			a.checkUpstream()
 			if full {
 				a.gitLog = log
 				a.branches = branches
@@ -737,6 +738,8 @@ func (a *App) commitButton(c *ui.Context) {
 		label := "提交"
 		if n := len(a.git.Staged); n > 0 {
 			label = fmt.Sprintf("提交（%d）", n)
+		} else if a.git.Dirty() {
+			label = fmt.Sprintf("全部暂存并提交（%d）", len(a.git.Changed)+len(a.git.Untracked))
 		}
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(fg)
 	})
@@ -749,8 +752,7 @@ func (a *App) commitButton(c *ui.Context) {
 }
 
 // canCommit reports whether the box has what a commit needs: somewhere
-// to put the message, and something to record — staged, or stageable once
-// the box has asked.
+// to put the message, and something to record — staged, or ready to stage.
 func (a *App) canCommit() bool {
 	return a.git.Repo && a.git.Dirty() && strings.TrimSpace(a.commitDraft) != "" && !a.gitBusy
 }
@@ -766,21 +768,7 @@ func (a *App) commit() {
 	msg := strings.TrimSpace(a.commitDraft)
 	a.gitBusy = true
 	go func() {
-		// Nothing in the index: an editor asks whether the changes it can
-		// see should be staged and committed together, rather than
-		// refusing the button the user just pressed.
 		if len(st.Staged) == 0 {
-			if !a.askStageAll(st) {
-				a.update(func() {
-					jobs.commit = false
-					if root != a.workdir() {
-						return
-					}
-					a.gitBusy = false
-					a.refreshGit()
-				})
-				return
-			}
 			stageCtx, stageCancel := context.WithTimeout(context.Background(), 60*time.Second)
 			err := workspace.StageAll(stageCtx, st)
 			stageCancel()
@@ -819,20 +807,4 @@ func (a *App) commit() {
 			a.refreshGit()
 		})
 	}()
-}
-
-// askStageAll is the question the commit box asks when the index is empty
-// but the working tree is not, with the count of what it would record.
-func (a *App) askStageAll(st workspace.Status) bool {
-	n := len(st.Changed) + len(st.Untracked)
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Type:          mygo.MessageInfo,
-		Title:         "没有已暂存的改动",
-		Message:       "要把这些改动全部暂存并提交吗？",
-		Detail:        fmt.Sprintf("%d 个文件会被暂存，然后一起提交。", n),
-		Buttons:       []string{"取消", "全部暂存并提交"},
-		DefaultButton: 1,
-		CancelButton:  0,
-	})
-	return err == nil && res.Button == 1
 }

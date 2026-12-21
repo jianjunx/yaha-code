@@ -53,7 +53,8 @@ type Tab struct {
 	// was loaded with, or the one its last save wrote. An editor past it
 	// means the tab is dirty. It is not persisted — a launch reloads every
 	// file from disk.
-	saved uint64
+	saved    uint64
+	fileRead *fileRead
 
 	// Ed is a file's source, the code editor's state kept across frames.
 	Ed *editor.State

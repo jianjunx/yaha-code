@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"my-codex/internal/codex"
+	"my-codex/internal/workspace"
 )
 
 func ignoreWorkspacePath(path string, isDir bool) bool {
@@ -42,6 +45,8 @@ func (a *App) ensureWorkspaceWatch(root string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.watchCancel = cancel
+	a.watchContext = ctx
+	a.fetchScheduled = false
 	go func() {
 		// Linked worktrees keep their Git metadata outside the visible project.
 		cmd := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
@@ -103,10 +108,91 @@ func (a *App) watchWorkspacePath(ctx context.Context, root, path string, gitOnly
 	}
 }
 
+// Local filesystem events cannot report changes on the server. Fetch only
+// the configured upstream remote and leave the index and worktree alone.
+func (a *App) checkUpstream() {
+	ctx, st := a.watchContext, a.git
+	if ctx == nil || ctx.Err() != nil || a.panel != PanelGit || a.gitWorkdir != a.workdir() ||
+		!st.Repo || st.Upstream == "" || a.gitRemoteBusy || a.fetchScheduled {
+		return
+	}
+	a.fetchScheduled = true
+	time.AfterFunc(time.Minute, func() {
+		if ctx.Err() == nil {
+			a.update(func() {
+				if ctx.Err() == nil {
+					a.fetchScheduled = false
+					a.checkUpstream()
+				}
+			})
+		}
+	})
+	go func() {
+		timeout, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		err := workspace.FetchUpstream(timeout, st.Root)
+		a.update(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				a.refreshGit()
+			}
+		})
+	}()
+}
+
+func (a *App) refreshAgentChanges(cwd string, it *codex.Item) {
+	if it.CWD != "" {
+		cwd = it.CWD
+	}
+	root := a.workdir()
+	if !filepath.IsAbs(root) || !inside(root, cwd) {
+		return
+	}
+	if it.Kind == codex.KindCommand {
+		// Commands have no path list. The watcher reports writes and the
+		// end of the turn reconciles any missed filesystem notifications.
+		a.refreshGit()
+		return
+	}
+	var events []mygo.FileEvent
+	for _, change := range it.Changes {
+		path := change.Path
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		if rel, err := filepath.Rel(root, path); err == nil && inside(root, path) {
+			events = append(events, mygo.FileEvent{Op: mygo.FileHint, Path: rel})
+		}
+	}
+	if len(events) == 0 {
+		events = []mygo.FileEvent{{Op: mygo.FileHint, Path: ".", IsDir: true}}
+	}
+	a.applyWorkspaceHints(events)
+}
+
+func (a *App) refreshWorkspaceFiles() {
+	for dir := range a.tree {
+		a.reloadDir(dir)
+	}
+	for dir := range a.treeBusy {
+		if _, ok := a.tree[dir]; !ok {
+			a.reloadDir(dir)
+		}
+	}
+	for i := range a.tabs {
+		if t := &a.tabs[i]; t.Kind == TabFile && inside(a.workdir(), t.Path) {
+			a.loadFile(t)
+		}
+	}
+}
+
 // Hints name directories, so reread only matching cached folders, never the full tree.
 func (a *App) applyWorkspaceHints(events []mygo.FileEvent) {
 	root := a.workdir()
 	dirs := map[string]bool{}
+	files := map[int]bool{}
 	fullGit := false
 	for _, event := range events {
 		relative := filepath.ToSlash(filepath.Clean(event.Path))
@@ -119,6 +205,16 @@ func (a *App) applyWorkspaceHints(events []mygo.FileEvent) {
 			continue
 		}
 		changed := filepath.Join(root, relative)
+		for i := range a.tabs {
+			if t := &a.tabs[i]; t.Kind == TabFile && inside(changed, t.Path) {
+				files[i] = true
+			}
+		}
+		for dir := range a.treeBusy {
+			if dir == filepath.Dir(changed) || inside(changed, dir) {
+				dirs[dir] = true
+			}
+		}
 		if _, loaded := a.tree[filepath.Dir(changed)]; loaded {
 			dirs[filepath.Dir(changed)] = true
 		}
@@ -130,6 +226,9 @@ func (a *App) applyWorkspaceHints(events []mygo.FileEvent) {
 		if changed == filepath.Join(root, ".codex") || relative == "." {
 			a.hookReview = nil
 		}
+	}
+	for i := range files {
+		a.loadFile(&a.tabs[i])
 	}
 	for dir := range dirs {
 		a.reloadDir(dir)

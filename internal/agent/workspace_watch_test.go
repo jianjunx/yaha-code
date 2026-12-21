@@ -90,3 +90,42 @@ func TestFileContentChangesDoNotInvalidateFilenameIndex(t *testing.T) {
 		t.Fatal("rename did not invalidate filename catalog")
 	}
 }
+
+func TestAgentFileChangeRefreshesTreeAndCleanEditors(t *testing.T) {
+	a := New()
+	a.cwd = t.TempDir()
+	a.gitBusy = true
+	a.treeBusy[a.cwd] = true
+	a.ensureSession(codex.SessionInfo{ID: "thread", CWD: a.cwd})
+	for _, name := range []string{"clean.md", "dirty.md"} {
+		path := filepath.Join(a.cwd, name)
+		ed := a.codeState(path, 0, false, "old")
+		a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: path, Ed: ed, saved: ed.Buffer.Version()})
+	}
+	clean, dirty := &a.tabs[len(a.tabs)-2], &a.tabs[len(a.tabs)-1]
+	dirty.Ed.Buffer.Set("unsaved")
+	a.onNotify("item/completed", json.RawMessage(`{"threadId":"thread","item":{"id":"change","type":"fileChange","status":"completed","changes":[{"path":"clean.md","kind":"update"}]}}`))
+	first := clean.fileRead
+	if !a.treePending[a.cwd] || first == nil || dirty.fileRead != nil {
+		t.Fatal("missing reload or dirty editor reloaded")
+	}
+	a.applyWorkspaceHints([]mygo.FileEvent{{Path: "."}})
+	latest := clean.fileRead
+	if latest == nil || latest == first {
+		t.Fatal("missing newer request")
+	}
+	a.finishFileRead(first, "stale error", nil, nil, "")
+	if clean.Err != "" {
+		t.Fatal("stale result applied")
+	}
+	a.finishFileRead(latest, "", a.codeState(clean.Path, 0, false, "new"), nil, "new")
+	if clean.Body != "new" || clean.Ed.Buffer.String() != "new" || clean.dirty() {
+		t.Fatal("preview or editor stale")
+	}
+	a.applyWorkspaceHints([]mygo.FileEvent{{Path: "clean.md"}})
+	clean.Ed.Buffer.Set("typing")
+	a.finishFileRead(clean.fileRead, "", a.codeState(clean.Path, 0, false, "external"), nil, "external")
+	if clean.Ed.Buffer.String() != "typing" || dirty.Ed.Buffer.String() != "unsaved" {
+		t.Fatal("edits lost")
+	}
+}

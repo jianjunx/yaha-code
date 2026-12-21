@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -201,6 +202,7 @@ func TestCommitBoxTakesUnstagedChanges(t *testing.T) {
 // buttons, so a plain click opens them; a context menu would answer only
 // the secondary button and leave them looking dead.
 func TestPromptChipOpensOnAClick(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
 	a := New()
 	a.cwd = t.TempDir()
 	a.conn = ConnReady
@@ -433,6 +435,50 @@ func TestGitHistoryStaysAtBottomAndCapsHeight(t *testing.T) {
 		}
 		if err := tt.Click("最近提交"); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestCommitWithoutPromptHonorsIndex(t *testing.T) {
+	t.Setenv("GIT_AUTHOR_NAME", "test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	for _, staged := range []bool{false, true} {
+		dir := gitRepoWithBranch(t)
+		for _, name := range []string{"one", "two"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if staged {
+			if err := exec.Command("git", "-C", dir, "add", "one").Run(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a, tt := gitPanelApp(t, dir)
+		a.commitDraft = "direct commit"
+		tt.Frame()
+		if err := tt.Click("提交"); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			out, err := exec.Command("git", "-C", dir, "ls-tree", "--name-only", "HEAD").Output()
+			if err == nil && len(out) > 0 {
+				want := "one\ntwo\n"
+				if staged {
+					want = "one\n"
+				}
+				if string(out) != want {
+					t.Fatalf("staged=%v got %q", staged, out)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("commit did not finish")
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
 }

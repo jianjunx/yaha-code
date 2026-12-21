@@ -585,6 +585,15 @@ func Fetch(ctx context.Context, root string) (string, error) {
 	return gitOutput(ctx, root, "fetch", "--all", "--prune")
 }
 
+// FetchUpstream follows Git's current branch configuration. Background
+// checks must not prompt for credentials or overwrite a manual FETCH_HEAD.
+func FetchUpstream(ctx context.Context, root string) error {
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "-c", "credential.interactive=false",
+		"fetch", "--quiet", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never")
+	return cmd.Run()
+}
+
 // CreateBranch starts a branch at HEAD and switches to it, which is what
 // "new branch" means in an editor: the work you do next belongs to it.
 func CreateBranch(ctx context.Context, root, name string) error {

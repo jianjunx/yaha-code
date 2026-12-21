@@ -449,3 +449,21 @@ func TestDiscardAbortsBeforeChangingFilesWhenTrackingChanges(t *testing.T) {
 		t.Fatal("discard modified the index before confirmation")
 	}
 }
+
+func TestFetchUpstreamUpdatesDivergenceWithoutPulling(t *testing.T) {
+	remote := gitRepo(t)
+	dir := t.TempDir()
+	gitRun(t, dir, "clone", "-q", remote, ".")
+	writeFiles(t, remote, 1)
+	commitAll(t, remote, "upstream")
+	ctx := context.Background()
+	if err := FetchUpstream(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if st := ReadStatus(ctx, dir); st.Behind != 1 || st.Ahead != 0 || st.Dirty() {
+		t.Fatalf("unexpected local status %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "src")); !os.IsNotExist(err) {
+		t.Fatal("fetch changed working tree")
+	}
+}

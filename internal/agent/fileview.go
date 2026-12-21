@@ -104,18 +104,57 @@ func (a *App) codeTheme() *editor.Theme {
 	return a.codeColors
 }
 
-// loadFile reads a file for its tab: text, an image, or a refusal for a
-// binary or an oversized one.
+// Each request belongs to one opening of a file. A newer hint, a reopened
+// tab or an edit (even if subsequently saved) invalidates a pending read.
+type fileRead struct {
+	key   string
+	saved uint64
+}
+
+func (a *App) finishFileRead(r *fileRead, msg string, ed *editor.State, img ui.ImageSource, body string) {
+	t := a.tabByKey(r.key)
+	if t == nil || t.fileRead != r || t.dirty() || t.saved != r.saved {
+		return
+	}
+	t.fileRead = nil
+	t.Loading, t.Err = false, msg
+	if ed == nil && msg == "" {
+		return
+	} // unchanged
+	if ed != nil && t.Ed != nil {
+		first, _ := t.Ed.VisibleLines()
+		ed.ScrollTo(first)
+	}
+	t.Ed, t.Image, t.Body = ed, img, body
+	if ed != nil {
+		t.saved = ed.Buffer.Version()
+		a.revealLine(t)
+	}
+}
+
 func (a *App) loadFile(t *Tab) {
-	key, path, line, wrap := t.key(), t.Path, t.Line, t.Wrap
+	if t.dirty() {
+		return
+	}
+	path, line, wrap := t.Path, t.Line, t.Wrap
+	r := &fileRead{key: t.key(), saved: t.saved}
+	t.fileRead = r
+	var previous editor.Snapshot
+	compare := t.Ed != nil && t.Ed.Buffer != nil && !t.Loading && t.Err == ""
+	if compare {
+		previous = t.Ed.Buffer.Snapshot()
+	}
 	go func() {
+		finish := func(msg string, ed *editor.State, img ui.ImageSource, body string) {
+			a.update(func() { a.finishFileRead(r, msg, ed, img, body) })
+		}
 		info, err := os.Stat(path)
 		if err != nil {
-			a.failTab(key, err.Error())
+			finish(err.Error(), nil, nil, "")
 			return
 		}
-		if info.IsDir() {
-			a.failTab(key, "这是一个文件夹")
+		if !info.Mode().IsRegular() {
+			finish("不是普通文件", nil, nil, "")
 			return
 		}
 		limit := int64(maxTextFile)
@@ -123,12 +162,16 @@ func (a *App) loadFile(t *Tab) {
 			limit = maxImageFile
 		}
 		if info.Size() > limit {
-			a.failTab(key, "文件太大，没在标签里打开")
+			finish("文件太大，没在标签里打开", nil, nil, "")
 			return
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			a.failTab(key, err.Error())
+			finish(err.Error(), nil, nil, "")
+			return
+		}
+		if compare && previous.String() == string(data) {
+			finish("", nil, nil, "")
 			return
 		}
 		var img ui.ImageSource
@@ -137,46 +180,17 @@ func (a *App) loadFile(t *Tab) {
 				img = decoded
 			}
 		}
-		binary := img == nil && bytes.IndexByte(data, 0) >= 0
-		var ed *editor.State
-		if !binary {
-			// Built off the frame: the editor keeps its own scroll,
-			// selections and folds from the first frame on.
-			ed = a.codeState(path, line, wrap, string(data))
-		}
-		a.update(func() {
-			i := a.tabAt(key)
-			if i < 0 {
-				return
-			}
-			tab := &a.tabs[i]
-			tab.Loading = false
-			tab.Image = img
-			if binary {
-				tab.Err = "二进制文件，没有可显示的内容"
-				return
-			}
-			// The editor keeps the text for the source view; only a
-			// Markdown preview needs a second copy to render from.
-			if isMarkdownPath(path) {
-				tab.Body = string(data)
-			}
-			tab.Ed = ed
-			tab.saved = ed.Buffer.Version()
-			a.revealLine(tab)
-		})
-	}()
-}
-
-func (a *App) failTab(key, msg string) {
-	a.update(func() {
-		i := a.tabAt(key)
-		if i < 0 {
+		if img == nil && bytes.IndexByte(data, 0) >= 0 {
+			finish("二进制文件，没有可显示的内容", nil, nil, "")
 			return
 		}
-		a.tabs[i].Loading = false
-		a.tabs[i].Err = msg
-	})
+		body := string(data)
+		ed := a.codeState(path, line, wrap, body)
+		if !isMarkdownPath(path) {
+			body = ""
+		}
+		finish("", ed, img, body)
+	}()
 }
 
 // loadDiff reads a changed file's patch and both sides of it for its tab.
