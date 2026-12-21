@@ -33,6 +33,28 @@ func gitRepo(t *testing.T) string {
 	return dir
 }
 
+func TestReadBranchesNewestFirst(t *testing.T) {
+	t.Setenv("GIT_COMMITTER_DATE", "2025-01-01T00:00:00Z")
+	dir := gitRepo(t)
+	gitRun(t, dir, "switch", "-c", "z-new")
+	t.Setenv("GIT_COMMITTER_DATE", "2025-01-02T00:00:00Z")
+	gitRun(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com",
+		"commit", "--allow-empty", "-m", "second")
+	gitRun(t, dir, "branch", "a-old", "main")
+	gitRun(t, dir, "update-ref", "refs/remotes/origin/main", "main")
+	gitRun(t, dir, "update-ref", "refs/remotes/origin/z-new", "z-new")
+	gitRun(t, dir, "switch", "main")
+
+	list, err := ReadBranches(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(list.Local, ",") != "z-new,a-old,main" ||
+		strings.Join(list.Remote, ",") != "origin/z-new,origin/main" {
+		t.Fatalf("unexpected branch order: local=%v remote=%v", list.Local, list.Remote)
+	}
+}
+
 // TestBranchOpsMoveTheHead is the panel's branch card, without the panel:
 // a new branch is created and checked out, renamed, and another one is
 // removed only once nothing needs it.

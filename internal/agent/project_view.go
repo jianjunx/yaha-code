@@ -52,6 +52,7 @@ type projectRuntime struct {
 	gitWorkdir        string
 	gitLog            []workspace.CommitEntry
 	branches, remotes []string
+	branchTips        map[string]workspace.CommitEntry
 	history           []string
 	historyIndex      int
 	treeEdit          *treeEdit
@@ -152,7 +153,7 @@ func (a *App) stashProjectRuntime() {
 	a.projectRuntime[projectKey(a.cwd)] = projectRuntime{
 		tabs: slices.Clone(a.tabs), tabIndex: a.tabIndex, page: a.page, current: a.current, lastThread: a.lastThread,
 		tree: a.tree, treeErr: a.treeErr, findResult: a.findRes, git: a.git, gitWorkdir: a.gitWorkdir,
-		gitLog: a.gitLog, branches: a.branches, remotes: a.remotes, history: a.hist, historyIndex: a.hi,
+		gitLog: a.gitLog, branches: a.branches, branchTips: a.branchTips, remotes: a.remotes, history: a.hist, historyIndex: a.hi,
 		treeEdit: edit, gitQuick: a.gitQuick, pickerOpen: a.pickerOpen, pickerIndex: a.pickerIndex, pickerList: a.pickerList,
 		findList: a.findList, gitList: a.gitList,
 		dollar: a.dollars, hookReview: a.hookReview, hookEditor: a.hookEditor, hookPanelOpen: a.hookPanelOpen, extensions: a.extensionSettings,
@@ -180,6 +181,7 @@ func (a *App) prepareProjectView(path string) {
 	a.pickerList = ui.ListState{}
 	a.hist, a.hi = nil, -1
 	a.git, a.gitWorkdir = workspace.Status{Root: path}, ""
+	a.branchTips = nil
 	a.gitLog, a.branches, a.remotes = nil, nil, nil
 	a.findRes = workspace.Result{}
 	// Another project's results are other rows: the lists start afresh
@@ -217,6 +219,7 @@ func (a *App) restoreProjectRuntime(path string, activate bool) {
 	// same rows, so the list's own state puts them where they were.
 	a.findList, a.gitList = saved.findList, saved.gitList
 	a.git, a.gitWorkdir = saved.git, saved.gitWorkdir
+	a.branchTips = saved.branchTips
 	a.gitLog, a.branches, a.remotes = saved.gitLog, saved.branches, saved.remotes
 	a.hist, a.hi = saved.history, saved.historyIndex
 	a.treeEdit, a.gitQuick = saved.treeEdit, saved.gitQuick

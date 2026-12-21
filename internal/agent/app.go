@@ -325,6 +325,7 @@ type App struct {
 	gitQuickOpen     bool
 	branchAnchor     ui.Handle
 	branches         []string
+	branchTips       map[string]workspace.CommitEntry
 	// remotes is what the picker adds under the local branches: the
 	// remote-tracking refs, "origin/main" and the like, which switching to
 	// brings down as a local branch.

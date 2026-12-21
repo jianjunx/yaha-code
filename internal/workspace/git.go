@@ -441,38 +441,52 @@ func Show(ctx context.Context, root, hash string) (string, error) {
 		"--pretty=format:", "--patch", hash)
 }
 
-// Branches lists the local branch names.
-func Branches(ctx context.Context, root string) ([]string, error) {
-	out, err := gitOutput(ctx, root, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, line := range strings.Split(out, "\n") {
-		if s := strings.TrimSpace(line); s != "" {
-			names = append(names, s)
-		}
-	}
-	return names, nil
+// BranchList holds names and their tip commits from the same ref scan.
+type BranchList struct {
+	Local, Remote []string
+	Tips          map[string]CommitEntry
 }
 
-// RemoteBranches lists the remote-tracking branches by the name Git uses
-// for them, "origin/main", less the symbolic "<remote>/HEAD": that one is a
-// pointer to a pointer, not a branch anyone can leave the tree on.
-func RemoteBranches(ctx context.Context, root string) ([]string, error) {
-	out, err := gitOutput(ctx, root, "for-each-ref", "--format=%(refname:short)", "refs/remotes")
+func ReadBranches(ctx context.Context, root string) (BranchList, error) {
+	const format = "--format=%(refname)%00%(refname:short)%00%(objectname:short)%00%(objectname)%00%(authorname)%00%(committerdate:unix)%00%(subject)"
+	// Git uses the last sort key first. Break timestamp ties by ref name.
+	out, err := gitOutput(ctx, root, "for-each-ref", "--sort=refname", "--sort=-committerdate",
+		format, "refs/heads", "refs/remotes")
 	if err != nil {
-		return nil, err
+		return BranchList{}, err
 	}
-	var names []string
+	list := BranchList{Tips: make(map[string]CommitEntry)}
 	for _, line := range strings.Split(out, "\n") {
-		name := strings.TrimSpace(line)
-		if name == "" || strings.HasSuffix(name, "/HEAD") {
+		f := strings.SplitN(line, "\x00", 7)
+		if len(f) != 7 {
 			continue
 		}
-		names = append(names, name)
+		name := f[1]
+		if strings.HasPrefix(f[0], "refs/remotes/") {
+			if strings.HasSuffix(name, "/HEAD") {
+				continue
+			}
+			list.Remote = append(list.Remote, name)
+		} else {
+			list.Local = append(list.Local, name)
+		}
+		tip := CommitEntry{Short: f[2], Hash: f[3], Author: f[4], Subject: f[6]}
+		if sec, err := strconv.ParseInt(f[5], 10, 64); err == nil {
+			tip.When = time.Unix(sec, 0)
+		}
+		list.Tips[name] = tip
 	}
-	return names, nil
+	return list, nil
+}
+
+func Branches(ctx context.Context, root string) ([]string, error) {
+	list, err := ReadBranches(ctx, root)
+	return list.Local, err
+}
+
+func RemoteBranches(ctx context.Context, root string) ([]string, error) {
+	list, err := ReadBranches(ctx, root)
+	return list.Remote, err
 }
 
 // CheckoutRemote brings a remote branch into the working tree as a local

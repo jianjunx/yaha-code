@@ -348,17 +348,16 @@ func (a *App) loadBranches() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		branches, err := workspace.Branches(ctx, root)
+		refs, err := workspace.ReadBranches(ctx, root)
 		if err != nil {
 			return
 		}
-		remotes, _ := workspace.RemoteBranches(ctx, root)
+
 		a.update(func() {
 			if project != a.workdir() {
 				return
 			}
-			a.branches = branches
-			a.remotes = remotes
+			a.branches, a.remotes, a.branchTips = refs.Local, refs.Remote, refs.Tips
 		})
 	}()
 }
@@ -511,12 +510,10 @@ func (a *App) gitQuickCard(c *ui.Context) {
 		a.closeGitQuick()
 		return
 	}
-	w := a.panelW - 16
-	if w < 260 {
-		w = 260
-	}
+	w := a.panelWidth(c) - 16
 	ui.PopoverBase(c, anchor, &a.gitQuickOpen, func(panel ui.Element) {
-		panel.Width(w).Radius(design.RadiusCard).Clip().
+		panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).
+			Width(w).Radius(design.RadiusCard).Clip().
 			Background(design.Surface).Border(1, design.Line)
 		panel = design.Shadow(panel, 4)
 		panel.Children(func() {
@@ -527,8 +524,8 @@ func (a *App) gitQuickCard(c *ui.Context) {
 				a.gitQuickHeader(c)
 				kit.Hairline(c)
 			}
-			ui.Column(c).Padding(8).Gap(5).Children(func() {
-				a.gitQuickField(c)
+			ui.Column(c).PaddingY(8).Gap(5).Children(func() {
+				ui.Column(c).PaddingX(8).Children(func() { a.gitQuickField(c) })
 				if q.picks() {
 					a.gitQuickList(c)
 				}
@@ -608,7 +605,7 @@ func (a *App) gitQuickList(c *ui.Context) {
 	actions := q.verb == "checkout" && strings.TrimSpace(q.value) == ""
 	if len(items) == 0 && !actions {
 		ui.Text(c, "没有匹配的分支").FontSize(11).TextColor(design.Faint).
-			PaddingX(2).PaddingY(5)
+			PaddingX(10).PaddingY(5)
 		return
 	}
 	if q.sel >= len(items) {
@@ -628,13 +625,17 @@ func (a *App) gitQuickList(c *ui.Context) {
 		}
 	}
 	ui.Scroll(c).MaxHeight(240).Children(func() {
-		ui.Column(c).Gap(1).Children(func() {
+		ui.Column(c).PaddingX(8).Gap(1).Children(func() {
 			if actions {
 				a.gitQuickAction(c, kit.Plus, "创建分支", "new", false)
 				a.gitQuickAction(c, kit.GitBranch, "合并…", "merge", len(a.branches) < 2)
 				if len(items) > 0 {
 					kit.Hairline(c)
 				}
+			}
+			nameInk, selectedInk := ui.Hex("#141922"), ui.Hex("#104689")
+			if design.DarkMode() {
+				nameInk, selectedInk = ui.Hex("#f6f8fa"), ui.Hex("#c4e1ff")
 			}
 			remoteHead := false
 			for i, it := range items {
@@ -644,56 +645,54 @@ func (a *App) gitQuickList(c *ui.Context) {
 					ui.Text(c, "远程").FontSize(9.5).FontWeight(600).
 						TextColor(design.Faint).PaddingX(6).PaddingY(3)
 				}
-				row := ui.ButtonBase(c).Height(24).FillWidth().PaddingX(6).Gap(6).
+				tip, details := a.branchTips[it.name]
+				height := float32(24)
+				if details {
+					height = 42
+				}
+				row := ui.ButtonBase(c).Height(height).FillWidth().PaddingX(6).
 					Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-				on := i == q.sel
-				if on {
+				color := nameInk
+				if i == q.sel {
 					row.Background(design.AccentTint)
+					color = selectedInk
 				} else {
 					hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
 				}
+				summary := ""
+				if details {
+					summary = tip.Author + " • " + tip.Short + " • " + tip.Subject
+					row.Tooltip(summary)
+				}
 				row.Children(func() {
-					color := design.Text
-					if on {
-						color = design.AccentInk
-					}
-					if it.create {
-						ui.Icon(c, kit.Plus).FontSize(10.5).TextColor(design.Faint)
-						ui.Text(c, "创建分支 "+it.name).Font(design.Mono).FontSize(11).
-							TextColor(color).SingleLine().Ellipsis("…").Grow(1)
-						return
-					}
-					ui.Icon(c, kit.GitBranch).FontSize(10.5).TextColor(design.Faint)
-					// The remote's name carries its owner: "origin/" is the
-					// part that is not the branch, so it steps back.
-					if it.remote {
-						if i := strings.Index(it.name, "/"); i >= 0 {
-							ui.Row(c).Gap(0).AlignItems(ui.Center).Grow(1).Children(func() {
-								ui.Text(c, it.name[:i+1]).Font(design.Mono).FontSize(11).
-									TextColor(design.Faint).Shrink(0)
-								ui.Text(c, it.name[i+1:]).Font(design.Mono).FontSize(11).
-									TextColor(color).SingleLine().Ellipsis("…").Grow(1)
-							})
-							a.gitQuickRowTail(c, it.name)
-							return
+					ui.Column(c).FillWidth().Gap(3).Children(func() {
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+							icon, name := kit.GitBranch, it.name
+							if it.create {
+								icon, name = kit.Plus, "创建分支 "+name
+							}
+							ui.Icon(c, icon).FontSize(10.5).TextColor(color).Shrink(0)
+							ui.Text(c, name).Font(design.Mono).FontSize(11).FontWeight(600).TextColor(color).
+								SingleLine().Ellipsis("…").Shrink(1)
+							if details {
+								ui.Text(c, relativeTime(tip.When)).FontSize(10).TextColor(design.Ink3).Shrink(0)
+							}
+							if !it.remote && it.name == a.git.Branch {
+								ui.Box(c).Grow(1)
+								ui.Text(c, "当前").FontSize(9.5).TextColor(design.Faint).Shrink(0)
+							}
+						})
+						if details {
+							ui.Text(c, summary).FontSize(10.5).TextColor(design.Ink3).
+								FillWidth().SingleLine().Ellipsis("…")
 						}
-					}
-					ui.Text(c, it.name).Font(design.Mono).FontSize(11).
-						TextColor(color).SingleLine().Ellipsis("…").Grow(1)
-					a.gitQuickRowTail(c, it.name)
+					})
 				})
 				row.Label(it.name)
 				row.OnClick(func() { a.gitQuickAct(q.verb, it) })
 			}
 		})
 	})
-}
-
-// gitQuickRowTail marks the row where the tree already is.
-func (a *App) gitQuickRowTail(c *ui.Context, name string) {
-	if name == a.git.Branch {
-		ui.Text(c, "当前").FontSize(9.5).TextColor(design.Faint)
-	}
 }
 
 func (a *App) gitQuickHint(c *ui.Context) {
@@ -711,7 +710,7 @@ func (a *App) gitQuickHint(c *ui.Context) {
 	case "delete":
 		hint = "↵ 删除选中的分支"
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).PaddingX(2).Children(func() {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).PaddingX(10).Children(func() {
 		ui.Text(c, hint).FontSize(10).TextColor(design.Faint).Grow(1)
 		kit.Key(c, "esc")
 	})

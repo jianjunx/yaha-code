@@ -41,12 +41,10 @@ func (a *App) readGit(full bool) {
 		defer cancel()
 		st := workspace.ReadStatus(ctx, root)
 		var log []workspace.CommitEntry
-		var branches []string
-		var remotes []string
+		var refs workspace.BranchList
 		if st.Repo && full {
 			log, _ = workspace.Log(ctx, st.Root, 15)
-			branches, _ = workspace.Branches(ctx, st.Root)
-			remotes, _ = workspace.RemoteBranches(ctx, st.Root)
+			refs, _ = workspace.ReadBranches(ctx, st.Root)
 		}
 		a.update(func() {
 			if epoch != a.gitEpoch {
@@ -64,8 +62,7 @@ func (a *App) readGit(full bool) {
 			a.checkUpstream()
 			if full {
 				a.gitLog = log
-				a.branches = branches
-				a.remotes = remotes
+				a.branches, a.remotes, a.branchTips = refs.Local, refs.Remote, refs.Tips
 			}
 			a.markChanges()
 			if a.gitPending {

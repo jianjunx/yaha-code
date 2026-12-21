@@ -49,8 +49,11 @@ func gitPanelApp(t *testing.T, dir string) (*App, *ui.Tester) {
 	a.themeMode = "light"
 	a.panel = PanelGit
 	a.git = workspace.ReadStatus(ctx, dir)
-	a.branches, _ = workspace.Branches(ctx, dir)
-	a.remotes, _ = workspace.RemoteBranches(ctx, dir)
+	refs, err := workspace.ReadBranches(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.branches, a.remotes, a.branchTips = refs.Local, refs.Remote, refs.Tips
 	a.gitLog, _ = workspace.Log(ctx, a.git.Root, 5)
 	tt := ui.NewTester(a.view, 1180, 820)
 	tt.Frame()
@@ -77,6 +80,47 @@ func TestBranchRowOpensThePicker(t *testing.T) {
 	}
 	if got := len(a.gitQuickItems(a.gitQuick)); got != 2 {
 		t.Fatalf("the picker lists %d branches, want both", got)
+	}
+}
+
+func renderBranchPicker(t *testing.T, tt *ui.Tester, file string) {
+	t.Helper()
+	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := pngEncode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestBranchPickerShowsCommitDetails(t *testing.T) {
+	dir := gitRepoWithRemote(t)
+	if out, err := exec.Command("git", "-C", dir, "-c", "user.name=张三", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "更新分支列表").CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v: %s", err, out)
+	}
+	a, tt := gitPanelApp(t, dir)
+	if err := tt.Click("切换分支"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	renderBranchPicker(t, tt, "branch-picker.png")
+	if os.Getenv("MYCODEX_RENDER") != "" {
+		a.themeMode = "dark"
+		tt.Frame()
+		renderBranchPicker(t, tt, "branch-picker-dark.png")
+	}
+	for _, name := range []string{"feature/jj1127", "origin/topic"} {
+		tip := a.branchTips[name]
+		if tip.When.IsZero() || tip.Short == "" || !tt.HasText(relativeTime(tip.When)) || !tt.HasText(tip.Author+" • "+tip.Short+" • "+tip.Subject) {
+			t.Fatalf("missing details for %s: %+v", name, tip)
+		}
+	}
+	if a.branchTips["feature/jj1127"].Subject != "更新分支列表" || a.branchTips["origin/topic"].Subject != "first" {
+		t.Fatal("wrong branch tips")
 	}
 }
 
@@ -112,9 +156,14 @@ func TestBranchPickerActions(t *testing.T) {
 
 func TestBranchPickerActionsScrollWithBranches(t *testing.T) {
 	a, tt := gitPanelApp(t, gitRepoWithBranch(t))
+	a.panelW = panelMin
+	a.git.Ahead = 1
 	for i := 0; i < 20; i++ {
-		a.branches = append(a.branches, fmt.Sprintf("topic-%d", i))
+		name := fmt.Sprintf("topic-%d", i)
+		a.branches = append(a.branches, name)
+		a.branchTips[name] = a.branchTips["main"]
 	}
+	tt.Frame()
 	if err := tt.Click("切换分支"); err != nil {
 		t.Fatal(err)
 	}
@@ -123,8 +172,13 @@ func TestBranchPickerActionsScrollWithBranches(t *testing.T) {
 	if !ok {
 		t.Fatal("missing create action")
 	}
+	anchor, found := tt.Find("切换分支")
+	if !found || row.X < anchor.X || row.X+row.W > anchor.X+panelMin {
+		t.Fatalf("branch list outside narrow panel: anchor=%v row=%v", anchor, row)
+	}
 	tt.Scroll(row.X+10, row.Y+10, 0, 150)
 	tt.Frame()
+	renderBranchPicker(t, tt, "branch-scroll.png")
 	if after, visible := tt.Find("创建分支"); visible && after.H > 0 && after.Y >= row.Y {
 		t.Fatalf("create action stayed pinned: %v -> %v", row, after)
 	}
