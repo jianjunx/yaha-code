@@ -80,6 +80,56 @@ func TestBranchRowOpensThePicker(t *testing.T) {
 	}
 }
 
+func TestBranchPickerActions(t *testing.T) {
+	a, tt := gitPanelApp(t, gitRepoWithBranch(t))
+	for _, action := range []struct{ label, verb string }{{"创建分支", "new"}, {"合并…", "merge"}} {
+		if err := tt.Click("切换分支"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		create, ok := tt.Find("创建分支")
+		merge, found := tt.Find("合并…")
+		branch, visible := tt.Find("main")
+		if !ok || !found || !visible || create.Y >= merge.Y || merge.Y >= branch.Y {
+			t.Fatal("expected create and merge above the branches")
+		}
+		if err := tt.Click(action.label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if a.gitQuick == nil || a.gitQuick.verb != action.verb {
+			t.Fatalf("%s opened %v", action.label, a.gitQuick)
+		}
+		tt.Type("test")
+		tt.Frame()
+		if a.gitQuick.value != "test" {
+			t.Fatal("branch field did not receive focus")
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+	}
+}
+
+func TestBranchPickerActionsScrollWithBranches(t *testing.T) {
+	a, tt := gitPanelApp(t, gitRepoWithBranch(t))
+	for i := 0; i < 20; i++ {
+		a.branches = append(a.branches, fmt.Sprintf("topic-%d", i))
+	}
+	if err := tt.Click("切换分支"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	row, ok := tt.Find("创建分支")
+	if !ok {
+		t.Fatal("missing create action")
+	}
+	tt.Scroll(row.X+10, row.Y+10, 0, 150)
+	tt.Frame()
+	if after, visible := tt.Find("创建分支"); visible && after.H > 0 && after.Y >= row.Y {
+		t.Fatalf("create action stayed pinned: %v -> %v", row, after)
+	}
+}
+
 func TestBranchPickerClosesWhenBranchRowDisappears(t *testing.T) {
 	a, tt := gitPanelApp(t, gitRepoWithBranch(t))
 	if err := tt.Click("切换分支"); err != nil {

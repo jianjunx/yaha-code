@@ -549,12 +549,33 @@ func (a *App) gitQuickHeader(c *ui.Context) {
 	})
 }
 
+func (a *App) gitQuickAction(c *ui.Context, icon *ui.SVG, label, verb string, disabled bool) {
+	c.Key("git-quick-action:" + verb)
+	row := ui.ButtonBase(c).Height(24).FillWidth().PaddingX(6).Gap(6).
+		Radius(design.RadiusChip).Justify(ui.Start).AlignItems(ui.Center).Label(label).Disabled(disabled)
+	color := design.Text
+	if disabled {
+		color = design.Faint
+	} else {
+		row.Cursor(ui.CursorPointer)
+		hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
+	}
+	row.Children(func() {
+		ui.Icon(c, icon).FontSize(10.5).TextColor(color)
+		ui.Text(c, label).FontSize(11.5).TextColor(color)
+	})
+	row.OnClick(func() { a.openGitQuick(verb) })
+}
+
 func (a *App) gitQuickField(c *ui.Context) {
 	q := a.gitQuick
+	c.Key("git-quick-field:" + q.verb)
 	f := ui.TextInputBase(c, &q.value).FontSize(11.5).Height(26).PaddingX(7).
 		Radius(design.RadiusControl).Background(design.Field).Border(1, design.LineStrong).
 		TextColor(design.Text).PlaceholderColor(design.Ink3).FillWidth()
-	if q.picks() {
+	if q.verb == "merge" {
+		f.Placeholder("筛选本地分支…")
+	} else if q.picks() {
 		f.Placeholder("筛选本地与远程分支…")
 	} else {
 		f.Placeholder("分支名")
@@ -584,7 +605,8 @@ func (a *App) gitQuickField(c *ui.Context) {
 func (a *App) gitQuickList(c *ui.Context) {
 	q := a.gitQuick
 	items := a.gitQuickItems(q)
-	if len(items) == 0 {
+	actions := q.verb == "checkout" && strings.TrimSpace(q.value) == ""
+	if len(items) == 0 && !actions {
 		ui.Text(c, "没有匹配的分支").FontSize(11).TextColor(design.Faint).
 			PaddingX(2).PaddingY(5)
 		return
@@ -597,7 +619,7 @@ func (a *App) gitQuickList(c *ui.Context) {
 	}
 	// The current branch is where the keyboard already is: the highlight
 	// starts on the first other one, so ↵ goes somewhere.
-	if q.verb == "checkout" && q.sel == 0 && items[0].name == a.git.Branch {
+	if q.verb == "checkout" && q.sel == 0 && len(items) > 0 && items[0].name == a.git.Branch {
 		for i, it := range items {
 			if it.name != a.git.Branch {
 				q.sel = i
@@ -607,6 +629,13 @@ func (a *App) gitQuickList(c *ui.Context) {
 	}
 	ui.Scroll(c).MaxHeight(240).Children(func() {
 		ui.Column(c).Gap(1).Children(func() {
+			if actions {
+				a.gitQuickAction(c, kit.Plus, "创建分支", "new", false)
+				a.gitQuickAction(c, kit.GitBranch, "合并…", "merge", len(a.branches) < 2)
+				if len(items) > 0 {
+					kit.Hairline(c)
+				}
+			}
 			remoteHead := false
 			for i, it := range items {
 				i, it := i, it
