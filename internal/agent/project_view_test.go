@@ -28,8 +28,24 @@ func TestNewProjectUsesSafePermissionsAfterRestart(t *testing.T) {
 	}
 	restarted.changeProject(rootB, nil)
 	opts := restarted.turnOptions(nil)
-	if opts.Sandbox != "workspace-write" || opts.Approval != "on-request" {
-		t.Fatalf("new project inherited permissions: sandbox=%q approval=%q", opts.Sandbox, opts.Approval)
+	if opts.Sandbox != "workspace-write" || opts.Approval != "on-request" || opts.Reviewer != "auto_review" {
+		t.Fatalf("unexpected new project permissions: %+v", opts)
+	}
+}
+
+func TestProjectReviewerDefaults(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct{ sandbox, saved, want string }{
+		{"workspace-write", "", "auto_review"},
+		{"workspace-write", "user", "user"},
+		{"read-only", "", ""},
+	} {
+		opts := &projectOptions{Approval: "on-request", Sandbox: tc.sandbox, Reviewer: tc.saved}
+		a := &App{projectTabs: map[string]projectTabs{projectKey(root): {Options: opts}}}
+		a.restoreProjectOptions(root)
+		if a.approvalReviewer != tc.want {
+			t.Fatalf("%+v: got reviewer %q, want %q", tc, a.approvalReviewer, tc.want)
+		}
 	}
 }
 

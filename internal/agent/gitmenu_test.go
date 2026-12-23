@@ -314,6 +314,9 @@ func TestPromptChipOpensOnAClick(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 820)
 	tt.Frame()
 	tt.Frame()
+	if !tt.HasText("帮我批准") || a.turnOptions(nil).Reviewer != "auto_review" {
+		t.Fatal("Codex should default to automatic review")
+	}
 	if err := tt.Click("权限模式"); err != nil {
 		t.Fatalf("clicking the chip: %v", err)
 	}
@@ -321,6 +324,16 @@ func TestPromptChipOpensOnAClick(t *testing.T) {
 	if menu := tt.Menu(); len(menu) == 0 {
 		t.Fatal("the chip opened no menu on a left click")
 	}
+	if err := tt.Click("请求批准"); err != nil {
+		t.Fatal(err)
+	}
+	if a.approvalReviewer != "user" {
+		t.Fatal("manual approval was not selected")
+	}
+	if err := tt.Click("权限模式"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("帮我批准"); err != nil {
 		t.Fatal(err)
 	}

@@ -150,6 +150,13 @@ func (a *App) currentProjectOptions() *projectOptions {
 	return &projectOptions{Model: a.model, Effort: a.effort, Approval: a.approvalPolicy, Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Agent: string(a.agent), ClaudeMode: a.claudeMode}
 }
 
+// Older projects left the reviewer empty until a permission was explicitly picked.
+func (a *App) defaultApprovalReviewer() {
+	if a.approvalReviewer == "" && a.approvalPolicy == "on-request" && a.sandbox == "workspace-write" {
+		a.approvalReviewer = "auto_review"
+	}
+}
+
 func (a *App) restoreProjectOptions(path string) {
 	options := a.projectDefaults
 	if saved, ok := a.projectTabs[projectKey(path)]; ok && saved.Options != nil {
@@ -157,6 +164,7 @@ func (a *App) restoreProjectOptions(path string) {
 	}
 	a.model, a.effort = options.Model, options.Effort
 	a.approvalPolicy, a.approvalReviewer, a.sandbox = options.Approval, options.Reviewer, options.Sandbox
+	a.defaultApprovalReviewer()
 	if options.Agent != "" {
 		a.agent = agentapi.Kind(options.Agent)
 	}

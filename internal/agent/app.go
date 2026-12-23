@@ -411,6 +411,7 @@ func New() *App {
 		sideW:          defaultSidebarWidth,
 		panelW:         306,
 	}
+	app.defaultApprovalReviewer()
 	app.projectDefaults = *app.currentProjectOptions()
 	st := loadState()
 	if st.Workspace != "" {
@@ -500,6 +501,7 @@ func New() *App {
 		if st.Sandbox != "" {
 			app.sandbox = st.Sandbox
 		}
+		app.defaultApprovalReviewer()
 	}
 	if id := os.Getenv("MYCODEX_OPEN"); id != "" {
 		app.lastThread = id
