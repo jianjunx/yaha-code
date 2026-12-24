@@ -121,11 +121,8 @@ func (t Tab) icon() *ui.SVG {
 		// The strip's icon is the engine that answers: a conversation from
 		// either engine opens on the tab as itself.
 		if t.S != nil {
-			switch agentapi.Kind(t.S.Info.Agent) {
-			case agentapi.KindClaude:
-				return kit.Claude
-			case agentapi.KindCodex:
-				return kit.Codex
+			if t.S.Info.Agent != "" {
+				return engineIcon(agentapi.Kind(t.S.Info.Agent))
 			}
 		}
 		return kit.Chat
@@ -341,6 +338,12 @@ func (a *App) activateTab(i int) {
 		a.current = t.S
 		a.page = PageChat
 		if t.S != nil {
+			if cli := a.backendForSession(t.S); cli != nil && cli.Kind() != a.agent {
+				a.switchEngine(cli.Kind())
+			}
+			if t.S.Info.Agent == string(agentapi.KindDeepSeek) && t.S.Info.ID != "" {
+				a.models, a.model, a.effort = t.S.sessionModels, t.S.sessionChoice.Model, t.S.sessionChoice.Effort
+			}
 			a.lastThread = t.S.Info.ID
 			a.syncWorkspace()
 			if len(t.S.Items) == 0 && !t.S.Loading {

@@ -170,6 +170,7 @@ func (a *App) prepareProjectView(path string) {
 	a.gitCheckoutBusy, a.gitRemoteBusy = jobs.checkout, jobs.remote
 	a.focusCode, a.focusComposer = "", false
 	a.taskProjectOpen = false
+	a.agentPickerOpen = false
 	a.taskProjectQuery = ""
 	a.mentionIndex.invalidate()
 	a.mentionRoot, a.mentionQuery, a.mentionFiles = "", "", nil

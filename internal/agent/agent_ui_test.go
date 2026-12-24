@@ -342,12 +342,15 @@ func TestAgentChipMarksMissingEngine(t *testing.T) {
 	if err := tt.Click("选择 Agent"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Codex（未安装）") {
-		t.Fatalf("a missing engine should say so, not offer itself: %v", tt.Texts())
+	if _, ok := tt.Find("Codex"); !ok || tt.HasText("（未安装）") {
+		t.Fatalf("expected plain engine names: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("安装Codex"); !ok {
+		t.Fatalf("missing install action: %v", tt.Texts())
 	}
 }
 
-func TestMissingEnginesNameBoth(t *testing.T) {
+func TestMissingEnginesListInstallCommands(t *testing.T) {
 	a := New()
 	a.collapsed = true
 	a.conn = ConnFailed
@@ -357,7 +360,7 @@ func TestMissingEnginesNameBoth(t *testing.T) {
 	tt := ui.NewTester(a.home, 1000, 820)
 	tt.Frame()
 	tt.Frame()
-	for _, want := range []string{"安装 Codex 或 Claude Code 后即可开始", "npm install -g @openai/codex", "npm install -g @anthropic-ai/claude-code"} {
+	for _, want := range []string{"安装一个 Agent 后即可开始", "npm install -g @deepseek-ai/dsh", "npm install -g @openai/codex", "npm install -g @anthropic-ai/claude-code"} {
 		if !tt.HasText(want) {
 			t.Fatalf("install guide missing %q: %v", want, tt.Texts())
 		}
@@ -476,16 +479,123 @@ func TestCatalogItemsDoNotRepeatNames(t *testing.T) {
 	}
 }
 
-// The agent menu names each engine with its logo, styled as a template image
-// so it takes the item's own text color, and made once rather than per open.
-func TestAgentMenuCarriesEngineLogos(t *testing.T) {
-	for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
-		icon := menuEngineIcon(kind)
-		if icon == nil || icon.PlatformMenuIcon() == nil {
-			t.Fatalf("%s has no menu icon", kind)
+func TestDeepSeekPickerAndRouting(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	a := New()
+	a.themeMode = "light"
+	a.collapsed = true
+	a.conn = ConnReady
+	for _, k := range engineKinds {
+		a.backends[k] = stubEngine{k}
+	}
+	a.agent = agentapi.KindCodex
+	a.cli = a.backends[a.agent]
+	tt := ui.NewTester(a.home, 1000, 760)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click("选择 Agent"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("DeepSeek Harness"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.cli.Kind() != agentapi.KindDeepSeek || !tt.HasText("DSH 权限") || tt.HasText("帮我批准") {
+		t.Fatal(tt.Texts())
+	}
+	if dir := os.Getenv("MYCODEX_AGENT_RENDER"); dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
 		}
-		if again := menuEngineIcon(kind); again != icon {
-			t.Fatalf("%s was rebuilt instead of reused", kind)
+		f, err := os.Create(filepath.Join(dir, "agent-deepseek.png"))
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer f.Close()
+		if err = png.Encode(f, ui.Render(a.view, 1000, 760, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := a.ensureSession(codex.SessionInfo{ID: "dsh:1", Agent: "deepseek"})
+	s.Active = true
+	s.TurnID = "running"
+	a.current = s
+	a.draft = "next"
+	a.send()
+	if a.draft != "next" {
+		t.Fatal("lost draft during a running prompt")
+	}
+	delete(a.backends, agentapi.KindDeepSeek)
+	a.cli = a.backends[agentapi.KindCodex]
+	if a.backendForSession(s) != nil {
+		t.Fatal("misrouted missing engine")
+	}
+}
+
+func TestAgentInstallRows(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	a := New()
+	a.collapsed = true
+	a.conn = ConnReady
+	a.agent = agentapi.KindCodex
+	for _, k := range []agentapi.Kind{agentapi.KindClaude, agentapi.KindCodex} {
+		a.backends[k] = stubEngine{k}
+	}
+	a.cli = a.backends[a.agent]
+	u := a.updateFor(agentapi.KindClaude)
+	u.current, u.latest = "2.1.0", "2.2.0"
+	tt := ui.NewTester(a.home, 1000, 680)
+	tt.Frame()
+	if err := tt.Click("选择 Agent"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, label := range []string{"安装DeepSeek Harness", "升级Claude Code"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("missing %s %v", label, tt.Texts())
+		}
+	}
+	if tt.HasText("DeepSeek Harness：npm install -g @deepseek-ai/dsh") {
+		t.Fatal("unexpected command footer")
+	}
+	snapshot := func(name string) {
+		if dir := os.Getenv("MYCODEX_AGENT_RENDER"); dir != "" {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Create(filepath.Join(dir, name+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err = png.Encode(f, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	snapshot("agent-install")
+	dsh := a.updateFor(agentapi.KindDeepSeek)
+	dsh.busy = true
+	tt.Frame()
+	tt.Frame()
+	_, stillButton := tt.Find("安装DeepSeek Harness")
+	if _, ok := tt.Find("正在安装DeepSeek Harness"); !ok || stillButton {
+		t.Fatal(tt.Texts())
+	}
+	snapshot("agent-install-busy")
+	u.restart = true
+	dsh.busy = false
+	a.backends[agentapi.KindDeepSeek] = stubEngine{agentapi.KindDeepSeek}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("重启生效") || tt.HasText("升级") || tt.HasText("安装") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("DeepSeek Harness"); err != nil {
+		t.Fatal(err)
+	}
+	if a.agent != agentapi.KindDeepSeek || a.agentPickerOpen {
+		t.Fatal("newly installed engine not selectable")
 	}
 }

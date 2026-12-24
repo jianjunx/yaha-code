@@ -122,7 +122,7 @@ func (a *App) railCard(c *ui.Context) {
 		ui.Spacer(c).Grow(1)
 		ui.Box(c).Width(18).Height(1).Background(design.Line).Margin(0, 0, 7, 0)
 		a.railAction(c, kit.Terminal, "终端  ⌃`", a.termOpen, a.toggleTerminal)
-		if a.agent != agentapi.KindClaude {
+		if a.agent == agentapi.KindCodex {
 			a.usageButton(c)
 		}
 		a.railAction(c, kit.Settings, shortcutLabel("设置  ⌘,"), a.settingsOpen, a.toggleSettings)

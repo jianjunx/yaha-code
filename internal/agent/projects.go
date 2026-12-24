@@ -166,7 +166,21 @@ func (a *App) restoreProjectOptions(path string) {
 	a.approvalPolicy, a.approvalReviewer, a.sandbox = options.Approval, options.Reviewer, options.Sandbox
 	a.defaultApprovalReviewer()
 	if options.Agent != "" {
-		a.agent = agentapi.Kind(options.Agent)
+		want := agentapi.Kind(options.Agent)
+		if len(a.backends) == 0 {
+			a.agent = want
+		} else {
+			kind := pickAgent(want, a.backends)
+			if a.agent != kind || a.cli != a.backends[kind] {
+				a.agent, a.cli = kind, a.backends[kind]
+				a.models = nil
+				a.account, a.signedIn, a.usage = codex.Account{}, false, codex.RateLimits{}
+				a.refreshAgentInfo(kind)
+			}
+			if kind != want {
+				a.model, a.effort = "", ""
+			}
+		}
 	}
 	if options.ClaudeMode != "" {
 		a.claudeMode = options.ClaudeMode
@@ -320,6 +334,10 @@ func (a *App) archiveProject(g projectGroup) {
 	if len(ids) == 0 || a.cli == nil {
 		return
 	}
+	owners := map[string]agentapi.Backend{}
+	for _, id := range ids {
+		owners[id] = a.backendForSession(a.sessions[id])
+	}
 	go func() {
 		res, err := mygo.Dialog.Message(mygo.MessageOptions{
 			Type:               mygo.MessageWarning,
@@ -338,7 +356,7 @@ func (a *App) archiveProject(g projectGroup) {
 		defer cancel()
 		var done []string
 		for _, id := range ids {
-			if err := a.cli.ArchiveThread(ctx, id, true); err == nil {
+			if cli := owners[id]; cli != nil && cli.ArchiveThread(ctx, id, true) == nil {
 				done = append(done, id)
 			}
 		}
@@ -360,16 +378,33 @@ func (a *App) archiveProject(g projectGroup) {
 
 // deleteThread removes a conversation for good, after asking.
 func (a *App) deleteThread(id, name string) {
-	if a.cli == nil {
+	var cli agentapi.Backend
+	if s := a.sessions[id]; s != nil {
+		cli = a.backendForSession(s)
+	}
+	for _, info := range a.archived {
+		if info.ID == id {
+			cli = a.backendForSession(&Session{Info: info})
+			break
+		}
+	}
+	if cli == nil {
+		return
+	}
+	action, detail := "永久删除", "对话和它的记录会从 "+cli.Label()+" 里删掉，不能恢复。"
+	if cli.Kind() == agentapi.KindDeepSeek {
+		action, detail = "移除本地记录", "只移除 Yaha Code 中的历史，DeepSeek Harness 仍保留原会话。"
+	}
+	if id == "" {
 		return
 	}
 	go func() {
 		res, err := mygo.Dialog.Message(mygo.MessageOptions{
 			Type:               mygo.MessageWarning,
-			Title:              "永久删除任务",
-			Message:            "永久删除「" + name + "」？",
-			Detail:             "对话和它的记录会从 Codex 里删掉，不能恢复。",
-			Buttons:            []string{"取消", "永久删除"},
+			Title:              action + "任务",
+			Message:            action + "「" + name + "」？",
+			Detail:             detail,
+			Buttons:            []string{"取消", action},
 			DefaultButton:      0,
 			CancelButton:       0,
 			DestructiveButtons: []int{1},
@@ -379,13 +414,13 @@ func (a *App) deleteThread(id, name string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		if err := a.cli.DeleteThread(ctx, id); err != nil {
+		if err := cli.DeleteThread(ctx, id); err != nil {
 			a.update(func() { a.setNotice("删除失败：" + shortErr(err.Error())) })
 			return
 		}
 		a.update(func() {
 			a.forgetThread(id)
-			a.setNotice("已永久删除「" + name + "」")
+			a.setNotice("已" + action + "「" + name + "」")
 		})
 	}()
 }

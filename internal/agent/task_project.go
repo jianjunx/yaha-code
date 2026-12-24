@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"my-codex/internal/agentapi"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
@@ -79,7 +78,7 @@ func (a *App) taskProjectBar(c *ui.Context) {
 
 // taskAgentChip picks the engine the task runs on. It sits after the project
 // because, like the project, it is a choice about the task rather than about
-// the conversation: the two engines share one window and one sidebar.
+// the conversation: all engines share one window and one sidebar.
 func (a *App) taskAgentChip(c *ui.Context) {
 	label := "选择 Agent"
 	if a.agentReady(a.agent) {
@@ -89,29 +88,24 @@ func (a *App) taskAgentChip(c *ui.Context) {
 	// mark in the window: the shape says which engine, the color says
 	// nothing extra.
 	b := a.taskContextButtonTint(c, engineIcon(a.agent), design.Ink, label, "选择 Agent")
-	b.PopoverMenuButton(func(m *ui.Menu) {
-		for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
-			if !a.agentReady(kind) {
-				m.Item(agentLabel(kind) + "（未安装）").Disabled(true)
-				continue
-			}
-			if m.Item(agentLabel(kind)).Icon(menuEngineIcon(kind)).Checked(a.agent == kind).Chosen() {
-				a.selectAgent(kind)
-			}
+	b.OnClick(func() {
+		a.agentPickerOpen = !a.agentPickerOpen
+		if a.agentPickerOpen {
+			a.checkEngineUpdates()
 		}
-		if !a.agentReady(agentapi.KindCodex) || !a.agentReady(agentapi.KindClaude) {
-			m.Separator()
-			if !a.agentReady(agentapi.KindCodex) {
-				m.Item("Codex：npm install -g @openai/codex").Disabled(true)
+	})
+	ui.PopoverBase(c, b, &a.agentPickerOpen, func(panel ui.Element) {
+		panel.AttachTo(b, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 6, 0).
+			Width(320).MaxWidthPercent(94).Padding(5).Radius(design.RadiusCard).
+			Background(design.Surface).Border(1, design.LineStrong)
+		design.Shadow(panel, 3)
+		ui.Column(c).FillWidth().Gap(1).Children(func() {
+			for _, kind := range engineKinds {
+				c.Key(string(kind))
+				a.engineRow(c, kind)
 			}
-			if !a.agentReady(agentapi.KindClaude) {
-				m.Item("Claude Code：npm install -g @anthropic-ai/claude-code").Disabled(true)
-			}
-		}
-	}, ui.PopoverMenuButtonOptions{At: ui.AnchorTopStart, Self: ui.AnchorBottomStart})
-	if !a.agentReady(agentapi.KindCodex) && !a.agentReady(agentapi.KindClaude) {
-		b.Disabled(true).Tooltip("未检测到 Codex 或 Claude Code")
-	}
+		})
+	})
 }
 
 func (a *App) composerBranchChip(c *ui.Context) {

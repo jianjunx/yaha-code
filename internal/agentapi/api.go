@@ -1,7 +1,6 @@
 // Package agentapi is the seam between the window and an agent engine.
-// Codex speaks its app-server protocol and Claude Code its stream-json one;
-// both are narrowed to this one session API so the page, the strip and the
-// composer do not care which one is answering.
+// The adapters normalize Codex app-server, Claude Code stream-json and
+// DeepSeek Harness ACP traffic into a common session API.
 package agentapi
 
 import (
@@ -15,13 +14,14 @@ import (
 type Kind string
 
 const (
-	KindNone   Kind = ""
-	KindCodex  Kind = "codex"
-	KindClaude Kind = "claude"
+	KindNone     Kind = ""
+	KindCodex    Kind = "codex"
+	KindClaude   Kind = "claude"
+	KindDeepSeek Kind = "deepseek"
 )
 
 // Backend is what a conversation needs from an engine. The methods mirror
-// codex.Client so the Codex engine is served by a thin adapter, and a second
+// codex.Client so the Codex engine is served by a thin adapter, and any other
 // engine only has to speak the same shape.
 type Backend interface {
 	Kind() Kind

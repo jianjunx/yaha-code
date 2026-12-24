@@ -41,14 +41,16 @@ func (a *App) homeHints(c *ui.Context) {
 	}
 	ui.Row(c).Wrap().Justify(ui.Center).Gap(18).Margin(18, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 		hint("@", "引用文件")
-		hint("$", "引用技能")
+		if a.agent != agentapi.KindDeepSeek {
+			hint("$", "引用技能")
+		}
 		hint("/", "命令")
 		hint(shortcutLabel("⌘K"), "搜索任务")
 	})
 }
 
 // errorBanner explains a failed connection and offers a retry. When no
-// engine is installed at all, it names both, since either one starts the app.
+// engine is installed, show setup instructions for all supported engines.
 func (a *App) errorBanner(c *ui.Context) {
 	services := c.Services()
 	title, retry := "无法连接 "+agentLabel(a.agent), "重试"
@@ -56,7 +58,7 @@ func (a *App) errorBanner(c *ui.Context) {
 		title = "无法连接 Agent"
 	}
 	if a.engineMissing {
-		title, retry = "安装 Codex 或 Claude Code 后即可开始", "已安装，重新检测"
+		title, retry = "安装一个 Agent 后即可开始", "已安装，重新检测"
 	}
 	card := ui.Column(c).Padding(12, 14).Radius(design.RadiusCard).Background(design.RedTint).
 		Border(1, design.RedLine).FillWidth().Margin(0, 0, 18, 0).Gap(5)
@@ -76,7 +78,7 @@ func (a *App) errorBanner(c *ui.Context) {
 			ui.Text(c, a.errText).FontSize(11.5).TextColor(design.Muted).MaxLines(3).Selectable()
 			return
 		}
-		ui.Text(c, "未找到 Codex 内置引擎或 Codex CLI，也未找到 Claude Code CLI。装好任意一个即可开始，两个都有时默认用 Codex。").FontSize(11.5).TextColor(design.Muted)
+		ui.Text(c, "未检测到可用引擎。任选一个安装，默认优先使用 Codex。").FontSize(11.5).TextColor(design.Muted)
 		ui.Text(c, "Codex（需要 Node.js / npm）").FontSize(11.5).FontWeight(600).TextColor(design.Text)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "npm install -g @openai/codex").Font(design.Mono).FontSize(11.5).TextColor(design.Text).Selectable().Grow(1)
@@ -88,8 +90,16 @@ func (a *App) errorBanner(c *ui.Context) {
 			ui.Text(c, "npm install -g @anthropic-ai/claude-code").Font(design.Mono).FontSize(11.5).TextColor(design.Text).Selectable().Grow(1)
 			kit.QuietButton(c, "复制安装命令", func() { services.WriteClipboard("npm install -g @anthropic-ai/claude-code") })
 		})
-		ui.Text(c, "运行 claude，按提示登录 Claude 账号。装好后回到这里，点击「已安装，重新检测」。").FontSize(11.5).TextColor(design.Text).Selectable()
+		ui.Text(c, "运行 claude，按提示登录 Claude 账号。").FontSize(11.5).TextColor(design.Text).Selectable()
+		ui.Text(c, "DeepSeek Harness（需要 Node.js / npm）").FontSize(11.5).FontWeight(600).TextColor(design.Text)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			const install = "npm install -g @deepseek-ai/dsh"
+			ui.Text(c, install).Font(design.Mono).FontSize(11.5).TextColor(design.Text).Selectable().Grow(1)
+			kit.QuietButton(c, "复制安装命令", func() { services.WriteClipboard(install) })
+		})
+		ui.Text(c, "配置 DSH 的 acp profile 或 DEEPSEEK_API_KEY 后重新检测。").FontSize(11.5).TextColor(design.Text).Selectable()
 		ui.Row(c).Gap(10).Children(func() {
+			kit.QuietButton(c, "DeepSeek 安装指南", func() { services.OpenURL("https://github.com/deepseek-ai/deepseek-harness") })
 			kit.QuietButton(c, "Codex 安装指南", func() { services.OpenURL("https://developers.openai.com/codex/cli") })
 			kit.QuietButton(c, "Claude Code 安装指南", func() { services.OpenURL("https://docs.claude.com/en/docs/claude-code/setup") })
 		})
@@ -312,7 +322,11 @@ func (a *App) attachmentNotes() string {
 }
 
 func (a *App) permissionChip(c *ui.Context) {
-	// The two engines ask differently: Codex has a policy pair, Claude Code
+	if a.agent == agentapi.KindDeepSeek {
+		ui.Text(c, "DSH 权限").FontSize(12).TextColor(design.Ink3).Tooltip("权限由 DeepSeek Harness 的 acp 配置管理")
+		return
+	}
+	// Engines ask differently: Codex has a policy pair, Claude Code
 	// has its own enum, so the chip says what the picked engine will do.
 	label := "自定义权限"
 	if a.agent == agentapi.KindClaude {
@@ -394,7 +408,19 @@ func (a *App) modelChip(c *ui.Context) {
 	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
 	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Text(c, modelLabel(a.model)+" "+a.effortLabel(a.selectedEffort())).FontSize(11.5).TextColor(design.Ink2).SingleLine()
+		label := modelLabel(a.model)
+		if a.agent == agentapi.KindDeepSeek {
+			label = "DSH 默认模型"
+			if a.current != nil && a.current.Info.ID != "" {
+				label = "DSH 会话模型"
+			}
+			for _, m := range a.models {
+				if m.Model == a.model {
+					label = m.DisplayName
+				}
+			}
+		}
+		ui.Text(c, strings.TrimSpace(label+" "+a.effortLabel(a.selectedEffort()))).FontSize(11.5).TextColor(design.Ink2).SingleLine()
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
 	b.Label("选择模型")
@@ -421,6 +447,13 @@ func (a *App) modelChip(c *ui.Context) {
 				a.effort = a.selectedEffort()
 				a.saveState()
 			}
+		}
+		if a.agent == agentapi.KindDeepSeek && len(a.models) == 0 {
+			m.Item("首次发送后读取 DSH 模型列表").Disabled(true)
+			return
+		}
+		if opts, _ := a.modelEfforts(); len(opts) < 2 {
+			return
 		}
 		if len(a.models) > 0 {
 			m.Separator()
@@ -518,6 +551,10 @@ func modelLabel(id string) string {
 func (a *App) modelEfforts() ([]string, string) {
 	options := []string{"low", "medium", "high", "xhigh", "max"}
 	defaultEffort := "medium"
+	if a.agent == agentapi.KindDeepSeek {
+		options = nil
+		defaultEffort = ""
+	}
 	for _, model := range a.models {
 		if model.Model != a.model || len(model.Efforts) == 0 {
 			continue
@@ -532,6 +569,9 @@ func (a *App) modelEfforts() ([]string, string) {
 		}
 		defaultEffort = model.DefaultEffort
 		break
+	}
+	if len(options) == 0 {
+		return nil, ""
 	}
 	selected := a.effort
 	if selected == "minimal" && !slices.Contains(options, selected) && slices.Contains(options, "low") {
@@ -557,7 +597,10 @@ func (a *App) selectedEffort() string {
 // effortLabel names the picked effort. The two engines share the ladder's
 // names, but Claude Code stops at "max", where Codex says Ultra.
 func (a *App) effortLabel(v string) string {
-	if a.agent == agentapi.KindClaude && v == "max" {
+	if a.agent == agentapi.KindDeepSeek && v == "off" {
+		return "关闭"
+	}
+	if (a.agent == agentapi.KindClaude || a.agent == agentapi.KindDeepSeek) && v == "max" {
 		return "最高"
 	}
 	return effortLabel(v)

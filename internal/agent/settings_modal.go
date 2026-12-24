@@ -373,6 +373,10 @@ func autoSaveHint(v string) string {
 func (a *App) agentSettings(c *ui.Context) {
 	settingsCard(c, kit.CPU, "模型", nil, func() {
 		if len(a.models) == 0 {
+			if a.agent == agentapi.KindDeepSeek {
+				ui.Text(c, "首次发送使用 DSH 配置的默认模型，之后可选择该会话提供的模型。").FontSize(12).TextColor(design.Ink2)
+				return
+			}
 			ui.Text(c, "正在读取 "+agentLabel(a.agent)+" 的模型列表…").
 				FontSize(11.8).TextColor(design.Ink2)
 			return
@@ -407,6 +411,10 @@ func (a *App) agentSettings(c *ui.Context) {
 		})
 	})
 	settingsCard(c, kit.Corner, "权限", nil, func() {
+		if a.agent == agentapi.KindDeepSeek {
+			ui.Text(c, "权限由 DeepSeek Harness 的 acp 配置管理。收到审批请求时，可单次允许或拒绝。").FontSize(12).TextColor(design.Ink2)
+			return
+		}
 		// Claude Code's modes do not split into a policy and a sandbox,
 		// so its card is one list of the modes the CLI actually has.
 		if a.agent == agentapi.KindClaude {
@@ -467,7 +475,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 			ui.Text(c, "Yaha Code").FontSize(13).FontWeight(600).TextColor(design.Ink)
 			kit.Tag(c, "v"+appVersion, design.Ink2, design.Inset)
 		})
-		ui.Text(c, "Yaha Code 是 Codex 与 Claude Code 的桌面客户端：界面是 MyGo 原生 UI，引擎是 codex app-server 或 Claude Code CLI，中间没有浏览器。").
+		ui.Text(c, "Yaha Code 使用 MyGo 原生界面，支持 Codex、Claude Code 和 DeepSeek Harness。").
 			FontSize(11.8).TextColor(design.Ink2)
 		if a.signedIn && a.account.Email != "" {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(2, 0, 0, 0).Children(func() {

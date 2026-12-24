@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
@@ -169,6 +170,10 @@ func (x *extensionSettings) read(ctx context.Context, cli *codex.Client, root st
 }
 
 func (a *App) extensionsPage(c *ui.Context) {
+	if a.agent == agentapi.KindDeepSeek {
+		ui.Text(c, "请在 DeepSeek Harness 的 acp 配置中管理扩展。").FontSize(12).TextColor(design.Ink2)
+		return
+	}
 	// Claude Code keeps its own plugins, MCP servers and skills: there is no
 	// Codex config API to drive, so this page reports the session instead.
 	if a.claudeSession() {

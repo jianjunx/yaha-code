@@ -43,17 +43,19 @@ const (
 
 // Session is one Codex thread, open in the window.
 type Session struct {
-	Info       codex.SessionInfo
-	Items      []*codex.Item
-	index      map[string]*codex.Item
-	Active     bool
-	TurnID     string
-	Usage      codex.TokenUsage
-	Plan       []codex.TurnPlanStep
-	planOpen   bool
-	Err        string
-	Loading    bool
-	WriterBusy bool
+	Info          codex.SessionInfo
+	sessionModels []codex.Model
+	sessionChoice engineChoice
+	Items         []*codex.Item
+	index         map[string]*codex.Item
+	Active        bool
+	TurnID        string
+	Usage         codex.TokenUsage
+	Plan          []codex.TurnPlanStep
+	planOpen      bool
+	Err           string
+	Loading       bool
+	WriterBusy    bool
 
 	finishedTurns map[string]finishedTurn
 	answeredForms map[string]bool
@@ -109,11 +111,12 @@ type App struct {
 	// cli is the engine the composer talks to: the one the new-task picker
 	// selected, or the one the open conversation belongs to. backends holds
 	// every engine that started, so a thread from either opens in its own.
-	cli       agentapi.Backend
-	backends  map[agentapi.Kind]agentapi.Backend
-	engineErr map[agentapi.Kind]error
-	agent     agentapi.Kind
-	conn      Conn
+	cli             agentapi.Backend
+	backends        map[agentapi.Kind]agentapi.Backend
+	engineUpdates   map[agentapi.Kind]*engineUpdate
+	agentPickerOpen bool
+	agent           agentapi.Kind
+	conn            Conn
 
 	page Page
 	cwd  string
@@ -647,33 +650,26 @@ func Run() error {
 }
 
 // connect starts every engine this machine has, then loads the threads and
-// models of the one the new-task picker selected. Codex is preferred; Claude
-// Code stands in when it is the only one installed.
+// models of the one the new-task picker selected.
 func (a *App) connect() {
+	dir, want := a.cwd, a.agent
 	go func() {
 		type engine struct {
 			kind    agentapi.Kind
 			backend agentapi.Backend
 			err     error
 		}
-		results := make(chan engine, 2)
-		for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+		results := make(chan engine, len(engineKinds))
+		for _, kind := range engineKinds {
 			go func(k agentapi.Kind) {
-				var backend agentapi.Backend
-				var err error
-				switch k {
-				case agentapi.KindCodex:
-					backend, err = startCodex(a.cwd)
-				default:
-					backend, err = startClaude(a.cwd)
-				}
+				backend, err := a.startEngine(k, dir, enginePath(k))
 				results <- engine{kind: k, backend: backend, err: err}
 			}(kind)
 		}
 
 		ready := map[agentapi.Kind]agentapi.Backend{}
 		failures := map[agentapi.Kind]error{}
-		for i := 0; i < 2; i++ {
+		for range engineKinds {
 			r := <-results
 			if r.err != nil || r.backend == nil {
 				kind := r.kind
@@ -683,29 +679,14 @@ func (a *App) connect() {
 				failures[kind] = r.err
 				continue
 			}
-			cli := r.backend
-			cli.SetHooks(func(method string, params json.RawMessage) {
-				a.update(func() { a.onNotify(method, params) })
-			}, func(req codex.ServerRequest) {
-				kind := r.kind
-				a.update(func() { a.onRequestFrom(kind, req) })
-			}, func(line string) { fmt.Fprintln(os.Stderr, line) })
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-			err := cli.Initialize(ctx, codex.ClientInfo{Name: "yaha_code", Title: "Yaha Code"})
-			cancel()
-			if err != nil {
-				failures[r.kind] = err
-				_ = cli.Close()
-				continue
-			}
-			ready[r.kind] = cli
+			ready[r.kind] = r.backend
 		}
 
-		// The engine the composer was left with, else Codex, else Claude.
-		active := pickAgent(a.agent, ready)
+		// The engine the composer was left with, else the first available engine.
+		active := pickAgent(want, ready)
 		if active == agentapi.KindNone {
 			errText := "没有可用的 Agent 引擎"
-			for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+			for _, kind := range engineKinds {
 				if err := failures[kind]; err != nil {
 					errText = agentLabel(kind) + "：" + err.Error()
 					break
@@ -768,13 +749,16 @@ func (a *App) connect() {
 			a.backends = ready
 			a.conn = ConnReady
 			a.hookReview = nil
+			if active != a.agent {
+				a.model, a.effort = "", ""
+			}
 			a.agent = active
 			a.cli = ready[active]
 
 			// Threads from every engine share the sidebar; each one remembers
 			// which engine can open it.
 			a.archived = nil
-			for _, kind := range []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude} {
+			for _, kind := range engineKinds {
 				l, ok := listings[kind]
 				if !ok {
 					continue
@@ -908,6 +892,7 @@ func (a *App) newThread() {
 func (a *App) resetThread() {
 	a.composition = composerBuffer{}
 	a.taskProjectOpen = false
+	a.agentPickerOpen = false
 	a.current = nil
 	a.lastThread = ""
 	a.tabIndex = -1
@@ -1194,7 +1179,12 @@ func (a *App) recentDirs() []string {
 func (a *App) send() {
 	a.restoreComposerSkills()
 	text := strings.TrimSpace(a.draft)
-	s, cli := a.current, a.cli
+	s := a.current
+	cli := a.backendForSession(s)
+	if s != nil && s.Active && cli != nil && cli.Kind() == agentapi.KindDeepSeek {
+		a.setNotice("DeepSeek 正在执行，草稿已保留。完成后可继续发送。")
+		return
+	}
 	if cli == nil || a.gitCheckoutBusy || text == "" && !hasDetachedAttachments(a.attachments) ||
 		s != nil && (s.Loading || s.WriterBusy || s.Active && s.TurnID == "") {
 		return
@@ -1396,10 +1386,13 @@ func (a *App) interruptTurn(s *Session) {
 	if s == nil || s.WriterBusy || !s.Active || s.Info.ID == "" || cli == nil {
 		return
 	}
+	id, tid := s.Info.ID, s.TurnID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_ = cli.InterruptTurn(ctx, s.Info.ID, s.TurnID)
+		if err := cli.InterruptTurn(ctx, id, tid); err != nil {
+			a.update(func() { a.setNotice("停止失败：" + err.Error()) })
+		}
 	}()
 }
 
@@ -1616,6 +1609,20 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		}
 		s.Info.UpdatedAt = time.Now()
 		a.touch(s.Info.ID)
+	case "agent/models":
+		if s == nil || s.Info.Agent != string(agentapi.KindDeepSeek) {
+			return
+		}
+		var p struct {
+			Models        []codex.Model
+			Model, Effort string
+		}
+		if json.Unmarshal(params, &p) == nil {
+			s.sessionModels, s.sessionChoice = p.Models, engineChoice{Model: p.Model, Effort: p.Effort}
+			if a.current == s && a.agent == agentapi.KindDeepSeek {
+				a.models, a.model, a.effort = p.Models, p.Model, p.Effort
+			}
+		}
 	case "agent/catalog":
 		var p struct {
 			ThreadID string        `json:"threadId"`
@@ -1863,7 +1870,11 @@ func (a *App) onRequestFrom(kind agentapi.Kind, req codex.ServerRequest) {
 		_ = json.Unmarshal(req.Params, &p)
 		ap.Kind = "permissions"
 		ap.Title = "请求额外权限"
-		ap.Reason = p.Reason
+		if kind == agentapi.KindDeepSeek {
+			ap.Detail = p.Reason
+		} else {
+			ap.Reason = p.Reason
+		}
 		ap.CWD = p.CWD
 		ap.Decisions = []string{"accept", "decline"}
 	case "item/tool/requestUserInput":
@@ -1978,7 +1989,7 @@ func (a *App) answer(ap *Approval, value string) {
 		}
 		result = reply
 	}
-	if cli.Kind() == agentapi.KindClaude {
+	if cli.Kind() == agentapi.KindClaude || cli.Kind() == agentapi.KindDeepSeek {
 		// An approval goes across as a decision word: the Codex-shaped
 		// payloads for permissions carry none, and a payload the engine
 		// cannot read is a refusal. A question is different — its tool is

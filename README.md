@@ -1,9 +1,8 @@
 # Yaha Code
 
-一个用 **MyGo 原生 UI**（Go，无 webview）写的 Codex 桌面客户端。核心不是重新实现一个
-agent，而是把本机的 `codex app-server` 当作引擎，通过 stdio 上的 JSON-RPC 与它对话，
-再把 Codex 的会话原样画出来：流式的回答、思考过程、命令执行、文件改动 diff、计划、
-审批、token 统计，都是 app-server 直接给的事件。
+Yaha Code 是用 **MyGo 原生 UI** 编写的桌面编程助手。可在新任务页选择本机的
+Codex、Claude Code 或 DeepSeek Harness。每个会话由创建它的引擎继续处理，消息、
+工具调用和审批共用同一套界面。
 
 界面按 Beautiful UI 的气质手写：克制的调色板、hairline 边框、短促的动效，没有一层网页。
 
@@ -220,17 +219,59 @@ go tool mygo dev     # 开发：改 .go 文件会重新构建并重启
 go tool mygo build   # 打包：build/darwin-arm64/Yaha Code.app 与 dmg
 ```
 
-需要本机已登录的 Codex 引擎。macOS 自动优先使用 `/Applications/ChatGPT.app` 或
+安装并配置至少一个引擎。新任务优先使用项目上次选择的引擎，若不可用，依次尝试 Codex、Claude Code 和 DeepSeek Harness。
+
+在 macOS 上，打开「开始新任务」的 Agent 菜单，点击未安装引擎右侧的「安装」。需要本机提供 Node.js 和 npm。安装期间可以关闭菜单，完成后即可选择该引擎。首次使用仍需要按引擎要求登录或配置凭证。
+
+Yaha Code 会复用本机已安装的 CLI。点击「安装」时使用当前 npm 环境执行全局安装，终端和应用可共享同一份程序。全局命令位于 `$(npm prefix -g)/bin`，该目录需在终端 PATH 中。使用 nvm 时，全局安装属于当前 Node.js 环境。
+
+打开菜单时，应用会在后台比较本机 CLI 与 npm 的 `latest` 版本，检查成功后缓存 30 分钟。「升级」会更新全局 CLI，原生安装的 Claude Code 使用 `claude update`。重启应用后使用新版本。ChatGPT 内置的 Codex 由 ChatGPT 管理，跳过版本检查和升级提示。通过 `CODEX_PATH`、`CLAUDE_PATH` 或 `DSH_PATH` 指定的引擎由用户自行管理。
+
+仅当全局安装或升级权限不足时，应用才会回退到用户配置目录的 `yaha-code/engines/`，并提示此次安装仅供应用使用。应用不会自动执行 sudo 或更改 shell 配置。
+
+### Codex
+
+没有指定路径时，macOS 优先使用 `/Applications/ChatGPT.app` 或
 `~/Applications/ChatGPT.app` 自带的引擎，无需另外安装终端命令；没有时再查找 PATH、
 登录 shell 和编辑器缓存的 Codex CLI。都找不到时，首页会显示 CLI 安装命令、
 ChatGPT 账号登录步骤、官方安装指南和「已安装，重新检测」按钮，无需重启应用。
 显式传入的路径及环境变量 `CODEX_PATH` 优先于自动查找。
+
+### Claude Code
+
+安装并登录 `claude`，可通过 `CLAUDE_PATH` 指定可执行文件。
+
+### DeepSeek Harness
+
+已联调 [DSH 0.3.0-rc.4 的 ACP profile](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/acp/acp/README.md)。
+该版本需要 Node.js `^24.22.3 || >=26.13.1`。
+
+也可以通过终端手动安装。
+
+```sh
+npm install -g @deepseek-ai/dsh@0.3.0-rc.4
+dsh --version
+```
+
+在 DSH 的 `acp` 配置中设置模型和凭证，或让启动 Yaha Code 的进程继承
+`DEEPSEEK_API_KEY`。如自动检测不到 CLI，可设置 `DSH_PATH` 为 `dsh` 的绝对路径。
+从 Finder 启动的应用可能无法读取终端导出的环境变量。
+
+- 在「开始新任务」选择 DeepSeek Harness。首次发送时启动 `dsh --profile acp`，
+  读取会话支持的模型和推理强度。图片输入取决于握手返回的能力。
+- 工具权限由 DSH 配置决定。客户端响应 DSH 发起的单次审批。可同时运行多个会话，
+  同一会话正在执行时可停止任务，或保留草稿等结束后再发送。
+- DSH 负责上下文恢复。ACP 不回放历史，所以 Yaha Code 只列出从本应用创建的
+  DSH 会话。已结束轮次的消息、思考和工具输入输出以明文 JSONL 保存在系统用户配置目录的
+  `yaha-code/deepseek/` 下。移除本地记录不会删除 DSH 自己的会话。
 
 ## 测试
 
 ```sh
 go test ./...                        # 单元测试，用一个假 app-server 驱动协议
 go tool mygo vet .                   # 检查原生 UI 的构建生命周期
+# 可选，使用本机 DSH 和本地模拟模型服务验证 ACP 与会话恢复
+YAHA_TEST_DSH="$(command -v dsh)" go test -count=1 ./internal/deepseek -run TestHarnessLocal
 ```
 
 终端与仓库读取各有自己的单元测试：`internal/shell` 用喂进解析器的字节流钉住提示符、

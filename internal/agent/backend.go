@@ -3,16 +3,18 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"slices"
-	"sync"
 	"time"
 
-	mygo "github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"my-codex/internal/agentapi"
+	"my-codex/internal/agentinstall"
 	"my-codex/internal/claude"
 	"my-codex/internal/codex"
+	"my-codex/internal/deepseek"
 	"my-codex/internal/kit"
 )
 
@@ -70,45 +72,80 @@ func (b codexEngine) OpenThread(ctx context.Context, id string) (codex.SessionIn
 	return info, turns, busy, err
 }
 
-// startCodex launches the app-server behind a Codex conversation.
-func startCodex(dir string) (agentapi.Backend, error) {
-	cli, err := codex.Start(codex.Options{
-		Dir: dir, Args: []string{"-c", "features.reasoning_effort_override=false"},
-	})
+// Let each backend retain its normal search order and login-shell environment.
+func enginePath(k agentapi.Kind) string {
+	saved := agentinstall.Path(k)
+	if saved == "" {
+		return ""
+	}
+	var detected string
+	switch k {
+	case agentapi.KindCodex:
+		detected, _ = codex.FindBinary("")
+	case agentapi.KindClaude:
+		detected, _ = claude.FindBinary("")
+	case agentapi.KindDeepSeek:
+		detected, _ = deepseek.FindBinary()
+	}
+	if agentinstall.PreferSaved(k, detected, saved) {
+		return saved
+	}
+	return ""
+}
+
+// Both startup discovery and a newly installed engine use the same hooks.
+// Initializing one more backend must not restart existing conversations.
+func (a *App) startEngine(kind agentapi.Kind, dir, path string) (agentapi.Backend, error) {
+	var cli agentapi.Backend
+	var err error
+	switch kind {
+	case agentapi.KindCodex:
+		var client *codex.Client
+		client, err = codex.Start(codex.Options{Path: path, Dir: dir, Args: []string{"-c", "features.reasoning_effort_override=false"}})
+		cli = codexEngine{client}
+	case agentapi.KindClaude:
+		cli, err = claude.Start(claude.Options{Path: path, Dir: dir})
+	case agentapi.KindDeepSeek:
+		cli, err = deepseek.Start(dir, path)
+	default:
+		return nil, fmt.Errorf("未知的 Agent %q", kind)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return codexEngine{cli}, nil
+	cli.SetHooks(func(method string, params json.RawMessage) {
+		a.update(func() { a.onNotify(method, params) })
+	}, func(req codex.ServerRequest) { a.update(func() { a.onRequestFrom(kind, req) }) }, func(line string) { fmt.Fprintln(os.Stderr, line) })
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	if err = cli.Initialize(ctx, codex.ClientInfo{Name: "yaha_code", Title: "Yaha Code"}); err != nil {
+		_ = cli.Close()
+		return nil, err
+	}
+	return cli, nil
 }
 
-// startClaude builds the Claude Code backend. It is lazy: the CLI starts
-// with the first turn, so a window that never picks it pays nothing.
-//
-// Tool search is the engine's call: it is off at launch unless the caller
-// asked for it, because a gateway that implements only half of the tool
-// protocol answers the CLI's late tool declarations with an error the CLI
-// cannot recover from.
-func startClaude(dir string) (agentapi.Backend, error) {
-	return claude.Start(claude.Options{Dir: dir})
-}
+var engineKinds = []agentapi.Kind{agentapi.KindCodex, agentapi.KindClaude, agentapi.KindDeepSeek}
 
 // agentLabel is the engine's name in the picker and the install notice.
 func agentLabel(kind agentapi.Kind) string {
 	switch kind {
 	case agentapi.KindClaude:
 		return "Claude Code"
+	case agentapi.KindDeepSeek:
+		return "DeepSeek Harness"
 	}
 	return "Codex"
 }
 
 // pickAgent chooses the engine for a new task: the one the project was left
-// with, else Codex, else Claude Code, else none.
+// with, then the remaining installed engines in preference order.
 func pickAgent(want agentapi.Kind, ready map[agentapi.Kind]agentapi.Backend) agentapi.Kind {
-	for _, kind := range []agentapi.Kind{want, agentapi.KindCodex, agentapi.KindClaude} {
-		if kind == agentapi.KindNone {
-			continue
-		}
-		if _, ok := ready[kind]; ok {
+	if want != agentapi.KindNone && ready[want] != nil {
+		return want
+	}
+	for _, kind := range engineKinds {
+		if ready[kind] != nil {
 			return kind
 		}
 	}
@@ -128,13 +165,11 @@ func (a *App) backendForSession(s *Session) agentapi.Backend {
 	if s == nil || s.Info.ID == "" {
 		return a.cli
 	}
-	if b := a.backends[agentapi.Kind(s.Info.Agent)]; b != nil {
-		return b
+	if s.Info.Agent != "" {
+		return a.backends[agentapi.Kind(s.Info.Agent)]
 	}
-	if s.Info.Agent == "" {
-		if b := a.backends[agentapi.KindCodex]; b != nil {
-			return b
-		}
+	if b := a.backends[agentapi.KindCodex]; b != nil {
+		return b
 	}
 	return a.cli
 }
@@ -195,7 +230,7 @@ func (a *App) switchEngine(kind agentapi.Kind) {
 		a.model, a.effort = "", "medium"
 	}
 	a.models = nil
-	if kind == agentapi.KindClaude {
+	if kind != agentapi.KindCodex {
 		a.account, a.signedIn = codex.Account{}, false
 		a.usage = codex.RateLimits{}
 	}
@@ -216,7 +251,7 @@ func (a *App) refreshAgentInfo(kind agentapi.Kind) {
 		account, signedIn, _ := b.ReadAccount(ctx)
 		cfg, _ := b.ReadConfig(ctx)
 		a.update(func() {
-			if a.agent != kind {
+			if a.agent != kind || kind == agentapi.KindDeepSeek && a.current != nil && a.current.Info.ID != "" {
 				return
 			}
 			a.applyEngineInfo(kind, models, account, signedIn, cfg)
@@ -235,6 +270,9 @@ func (a *App) applyEngineInfo(kind agentapi.Kind, models []codex.Model, account 
 
 	valid := slices.ContainsFunc(models, func(m codex.Model) bool { return m.Model == a.model })
 	if !valid {
+		if kind == agentapi.KindDeepSeek {
+			a.model = ""
+		}
 		for _, m := range models {
 			if m.IsDefault {
 				a.model = m.Model
@@ -248,31 +286,14 @@ func (a *App) applyEngineInfo(kind agentapi.Kind, models []codex.Model, account 
 	a.effort = a.selectedEffort()
 }
 
-// engineMenuIcons are the engine logos as menu images, made once per engine:
-// a menu icon is pixels by the time a menu opens, so making one per open
-// would redraw the SVG on every press. A template image takes the item's own
-// text color — the logo is as inked as the name beside it — and the
-// highlight's color while the item is chosen.
-var engineMenuIcons sync.Map // agentapi.Kind → ui.MenuIcon
-
-func menuEngineIcon(kind agentapi.Kind) ui.MenuIcon {
-	if icon, ok := engineMenuIcons.Load(kind); ok {
-		return icon.(ui.MenuIcon)
-	}
-	made, err := mygo.NewMenuIconSVG(engineIcon(kind), true)
-	if err != nil {
-		return nil
-	}
-	engineMenuIcons.Store(kind, made)
-	return made
-}
-
 // engineIcon is the logo of an engine, for the places that name it: the
 // picker chip and every conversation row.
 func engineIcon(kind agentapi.Kind) *ui.SVG {
 	switch kind {
 	case agentapi.KindClaude:
 		return kit.Claude
+	case agentapi.KindDeepSeek:
+		return kit.DeepSeek
 	case agentapi.KindCodex:
 		return kit.Codex
 	}

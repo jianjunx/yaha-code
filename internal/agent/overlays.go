@@ -91,7 +91,11 @@ func (a *App) approvalCard(c *ui.Context, ap *Approval) {
 						TextColor(design.Ink).MaxLines(6).Selectable().NoWrap()
 				})
 			case "fileChange", "permissions":
-				if ap.Detail != "" {
+				if ap.Kind == "permissions" && ap.Detail != "" {
+					ui.Scroll(c).FillWidth().MaxHeight(180).ScrollbarStyle(design.PaneScrollbar).Children(func() {
+						ui.Text(c, ap.Detail).Font(design.Mono).FontSize(12).TextColor(design.Ink2).Selectable()
+					})
+				} else if ap.Detail != "" {
 					ui.Text(c, ap.Detail).Font(design.Mono).FontSize(12).
 						TextColor(design.Ink2).MaxLines(4).Selectable()
 				}

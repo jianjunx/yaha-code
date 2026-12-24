@@ -269,7 +269,10 @@ func (a *App) loadHooks(settings bool) {
 	notConnected := "Codex 尚未连接"
 	if a.agent != agentapi.KindCodex {
 		cli = nil
-		notConnected = "Hooks 面板只支持 Codex；Claude Code 的 hooks 请在 ~/.claude/settings.json 里配置"
+		notConnected = "Hooks 面板只支持 Codex"
+		if a.agent == agentapi.KindClaude {
+			notConnected += "；Claude Code 的 hooks 请在 ~/.claude/settings.json 里配置"
+		}
 	} else if a.conn != ConnReady {
 		cli = nil
 	}

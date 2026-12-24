@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 	"my-codex/internal/kit"
 )
@@ -52,6 +53,10 @@ func (a *App) updateDollarPicker() {
 
 func (a *App) ensureDollarCatalog() {
 	d := &a.dollars
+	if a.agent == agentapi.KindDeepSeek {
+		*d = dollarPicker{generation: d.generation + 1, note: "DeepSeek ACP 未提供技能列表"}
+		return
+	}
 	root, thread := a.workdir(), ""
 	if a.current != nil {
 		thread = a.current.Info.ID
