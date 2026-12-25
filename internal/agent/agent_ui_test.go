@@ -501,7 +501,7 @@ func TestDeepSeekPickerAndRouting(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if a.cli.Kind() != agentapi.KindDeepSeek || !tt.HasText("DSH 权限") || tt.HasText("帮我批准") {
+	if a.cli.Kind() != agentapi.KindDeepSeek || !tt.HasText("请求批准") || tt.HasText("帮我批准") {
 		t.Fatal(tt.Texts())
 	}
 	if dir := os.Getenv("MYCODEX_AGENT_RENDER"); dir != "" {

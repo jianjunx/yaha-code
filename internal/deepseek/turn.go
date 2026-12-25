@@ -39,7 +39,7 @@ func (c *Client) StartTurn(ctx context.Context, id, text string, opts codex.Turn
 	if err != nil {
 		return "", err
 	}
-	if err = c.resume(ctx, info); err != nil {
+	if err = c.resume(ctx, info, opts.Permission, opts.DSHTeam); err != nil {
 		return "", err
 	}
 	if len(opts.Images) > 0 && !c.images {

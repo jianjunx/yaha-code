@@ -154,15 +154,26 @@ type App struct {
 	sandbox          string
 	// claudeMode is Claude Code's own permission mode: its enum (default,
 	// acceptEdits, plan, bypassPermissions) is not the pair above.
-	claudeMode string
+	claudeMode    string
+	dshMode       string
+	dshTeam       string
+	dshConfirming bool
 	// engineChoices remembers the model and effort each engine was left on,
 	// so switching back does not reset the composer.
 	engineChoices map[agentapi.Kind]engineChoice
+	engineInfos   map[agentapi.Kind]engineInfo
 
 	// settingsOpen is the settings sheet over the window, settingsTab the
 	// page of it on screen.
-	settingsOpen bool
-	settingsTab  int
+	settingsOpen    bool
+	settingsTab     int
+	settingsSection int
+	preferences     map[agentapi.Kind]agentapi.Preferences
+	settingsForm    *settingsForm
+	providers       providerSettings
+	dshPlugins      harnessPlugins
+	settingsQuery   string
+	localSkills     localSkillList
 	// autoSave is how a file's text gets back to disk — "off", "focus" or
 	// "delay" — and autoSaveDelay the wait the delay is, in milliseconds.
 	autoSave      string
@@ -410,13 +421,19 @@ func New() *App {
 		pinned:         map[string]bool{},
 		removed:        map[string]bool{},
 		claudeMode:     "default",
+		dshMode:        dshPermissions[0].value,
 		engineChoices:  map[agentapi.Kind]engineChoice{},
+		engineInfos:    map[agentapi.Kind]engineInfo{},
 		sideW:          defaultSidebarWidth,
 		panelW:         306,
 	}
 	app.defaultApprovalReviewer()
 	app.projectDefaults = *app.currentProjectOptions()
 	st := loadState()
+	app.preferences = st.AgentPreferences
+	if app.preferences == nil {
+		app.preferences = map[agentapi.Kind]agentapi.Preferences{}
+	}
 	if st.Workspace != "" {
 		// A folder that went away since the last launch falls back to the
 		// one the app was started in.
@@ -614,7 +631,9 @@ func Run() error {
 			BackgroundColor: design.WindowBackground(a.darkAppearance()),
 			StateKey:        "main",
 			TitleBarStyle:   mygo.TitleBarHidden,
-			Content:         ui.View(a.view),
+			// Center the 14 DIP macOS controls on the tab row, below its scroll lane.
+			TrafficLightPosition: &mygo.Point{X: 10, Y: 14},
+			Content:              ui.View(a.view),
 		})
 		win := a.win
 		a.mu.Unlock()
@@ -696,6 +715,7 @@ func (a *App) connect() {
 				a.conn = ConnFailed
 				a.errText = errText
 				a.engineMissing = true
+				a.rememberChoice()
 				a.agent = agentapi.KindNone
 				a.cli = nil
 			})
@@ -704,10 +724,7 @@ func (a *App) connect() {
 
 		type listing struct {
 			live, archived []codex.SessionInfo
-			models         []codex.Model
-			account        codex.Account
-			signedIn       bool
-			cfg            codex.Config
+			engineInfo
 		}
 		listings := map[agentapi.Kind]listing{}
 		var wg sync.WaitGroup
@@ -750,7 +767,9 @@ func (a *App) connect() {
 			a.conn = ConnReady
 			a.hookReview = nil
 			if active != a.agent {
-				a.model, a.effort = "", ""
+				a.rememberChoice()
+				choice := a.choiceFor(active)
+				a.model, a.effort = choice.Model, choice.Effort
 			}
 			a.agent = active
 			a.cli = ready[active]
@@ -758,11 +777,14 @@ func (a *App) connect() {
 			// Threads from every engine share the sidebar; each one remembers
 			// which engine can open it.
 			a.archived = nil
+			a.engineInfos = make(map[agentapi.Kind]engineInfo, len(listings))
 			for _, kind := range engineKinds {
 				l, ok := listings[kind]
 				if !ok {
 					continue
 				}
+				a.engineInfos[kind] = l.engineInfo
+				a.applyPreferences(kind)
 				for _, s := range l.live {
 					a.ensureSession(s)
 					if !slices.Contains(a.order, s.ID) {
@@ -784,6 +806,9 @@ func (a *App) connect() {
 			})
 
 			l := listings[active]
+			if active == dshKind {
+				a.loadProviders()
+			}
 			a.applyEngineInfo(active, l.models, l.account, l.signedIn, l.cfg)
 
 			// A conversation the listings did not mention — a tab restored
@@ -1229,9 +1254,19 @@ func (a *App) send() {
 }
 
 func (a *App) turnOptions(images []string) codex.TurnOptions {
+	permission := a.claudeMode
+	model, effort := a.model, a.selectedEffort()
+	if a.agent == dshKind {
+		permission = dshPermission(a.dshMode).value
+		if permission == "inherit" {
+			permission = ""
+		}
+		choice := a.choiceFor(dshKind).dshDefault(a.visibleModels(dshKind, a.models))
+		model, effort = choice.Model, choice.Effort
+	}
 	return codex.TurnOptions{
-		Model: a.model, Effort: a.selectedEffort(), Approval: a.approvalPolicy,
-		Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Permission: a.claudeMode,
+		Model: model, Effort: effort, Approval: a.approvalPolicy,
+		Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Permission: permission, DSHTeam: a.dshTeam,
 		Images: images,
 	}
 }
@@ -1263,7 +1298,7 @@ func (a *App) startAndSend(cli agentapi.Backend, s *Session, cwd, text, draft st
 	info, err := cli.StartThread(ctx, codex.ThreadOptions{
 		CWD: cwd, Model: opts.Model, Effort: opts.Effort,
 		Sandbox: opts.Sandbox, Approval: opts.Approval, Reviewer: opts.Reviewer,
-		Permission: opts.Permission,
+		Permission: opts.Permission, DSHTeam: opts.DSHTeam,
 	})
 	a.update(func() {
 		s.Loading = false
@@ -2089,6 +2124,10 @@ func (a *App) view(c *ui.Context) {
 				return
 			}
 			if a.settingsOpen {
+				if a.settingsForm != nil {
+					a.settingsForm = nil
+					return
+				}
 				a.closeSettings()
 				return
 			}
@@ -2150,16 +2189,22 @@ func (a *App) view(c *ui.Context) {
 		}
 		a.mu.Unlock()
 	}
+	visible := a.sidebarWidth(c)
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(design.Page).Children(func() {
-		if !a.collapsed {
-			a.sidebar(c, bar)
+		// Keep the contents at their full width while sliding them out of
+		// view. Reflowing the project list would wrap text on every frame.
+		if visible > 0 {
+			ui.Column(c).Key("sidebar").Width(visible).Shrink(0).FillHeight().Clip().Children(func() {
+				a.sidebar(c, bar)
+			})
 		}
 		// The tab strip is the window's bar: it runs from the sidebar to
 		// the window's right edge, over the tool panel, so tabs have the
 		// whole width and the panel starts under them.
-		main := ui.Column(c).Grow(1).Background(design.Surface)
-		if !a.collapsed {
-			main.Radius(design.RadiusWindow, 0, 0, design.RadiusWindow).
+		main := ui.Column(c).Key("main").Grow(1).Background(design.Surface)
+		if visible > 0 {
+			radius := design.RadiusWindow * (1 - a.sidebarFold(c))
+			main.Radius(radius, 0, 0, radius).
 				BorderWidth(0, 0, 0, 1).BorderColor(design.Line).Clip()
 		}
 		main.Children(func() {
@@ -2191,6 +2236,7 @@ func (a *App) view(c *ui.Context) {
 		// The two dividers sit over the seams, last so they take the
 		// pointer the panes would.
 		a.dividers(c, bar)
+		a.sidebarToggle(c, bar)
 	})
 	a.overlays(c)
 	if edit := a.treeEdit; edit != nil && edit.kind == "rename" && !c.Resolve(edit.field).Valid() {
@@ -2203,7 +2249,7 @@ func (a *App) view(c *ui.Context) {
 // under the pointer, so the flat column keeps its flat look.
 func (a *App) dividers(c *ui.Context, bar ui.TitleBar) {
 	held := false
-	if !a.collapsed {
+	if !a.collapsed && a.sidebarFold(c) == 0 {
 		h := ui.Box(c).Absolute().Top(barHeight(bar)).Bottom(0).
 			Left(a.sideW - 3).Width(6).Cursor(ui.CursorResizeEW)
 		if a.dragWidth(h, &a.sideW, 1, 190, 420) {

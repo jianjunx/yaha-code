@@ -65,7 +65,7 @@ func (a *App) refreshTaskGit() {
 }
 
 func (a *App) taskProjectBar(c *ui.Context) {
-	composerContextBar(c).Background(design.Field).Height(36).Padding(0, 7, 4, 7).Children(func() {
+	ui.Row(c).FillWidth().Padding(12, 12, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 		project := a.taskContextButton(c, kit.Folder, filepath.Base(a.cwd), "选择项目")
 		project.OnClick(func() {
 			a.taskProjectOpen = !a.taskProjectOpen
@@ -95,10 +95,9 @@ func (a *App) taskAgentChip(c *ui.Context) {
 		}
 	})
 	ui.PopoverBase(c, b, &a.agentPickerOpen, func(panel ui.Element) {
-		panel.AttachTo(b, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 6, 0).
-			Width(320).MaxWidthPercent(94).Padding(5).Radius(design.RadiusCard).
-			Background(design.Surface).Border(1, design.LineStrong)
-		design.Shadow(panel, 3)
+		panel.AttachTo(b, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(6, 0, 0, 0).
+			Width(320).MaxWidthPercent(94).Padding(6)
+		design.Popover(panel)
 		ui.Column(c).FillWidth().Gap(1).Children(func() {
 			for _, kind := range engineKinds {
 				c.Key(string(kind))
@@ -116,7 +115,12 @@ func (a *App) composerBranchChip(c *ui.Context) {
 	if label == "" {
 		label = "分离 HEAD"
 	}
-	b := a.taskContextButton(c, kit.GitBranch, label, "选择任务分支").MaxWidth(160).Shrink(1)
+	b := composerMenuButton(c).Label("选择任务分支").MaxWidth(160).Shrink(1)
+	b.Children(func() {
+		ui.Icon(c, kit.GitBranch).FontSize(13).TextColor(design.Ink2).Shrink(0)
+		ui.Text(c, label).FontSize(design.SizeSM).TextColor(design.Ink2).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint).Shrink(0)
+	})
 	b.Tooltip("当前分支："+label).Disabled(a.gitCheckoutBusy).PopoverMenuButton(func(m *ui.Menu) {
 		for _, branch := range a.branches {
 			if m.Item(branch).Checked(branch == a.git.Branch).Chosen() {
@@ -135,29 +139,28 @@ func (a *App) composerBranchChip(c *ui.Context) {
 }
 
 func (a *App) taskContextButton(c *ui.Context, icon *ui.SVG, title, label string) ui.Element {
-	return a.taskContextButtonTint(c, icon, design.Ink3, title, label)
+	return a.taskContextButtonTint(c, icon, design.Ink2, title, label)
 }
 
 // taskContextButtonTint is the same chip with a say in the mark's color, for
 // a logo that is part of what it names.
 func (a *App) taskContextButtonTint(c *ui.Context, icon *ui.SVG, tint ui.Color, title, label string) ui.Element {
-	b := ui.ButtonBase(c).Height(26).MaxWidthPercent(48).PaddingX(8).Gap(6).
+	b := ui.ButtonBase(c).Height(28).MaxWidthPercent(48).PaddingX(10).Gap(6).
 		AlignItems(ui.Center).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	hoverSurface(b, design.Field, design.Hover, design.Hover2)
 	b.Label(label).Children(func() {
 		ui.Icon(c, icon).FontSize(13).TextColor(tint).Shrink(0)
-		ui.Text(c, title).FontSize(12).TextColor(design.Ink).SingleLine().Ellipsis("…").Shrink(1)
-		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Ink3).Shrink(0)
+		ui.Text(c, title).FontSize(design.SizeSM).FontWeight(500).TextColor(design.Ink).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Ink2).Shrink(0)
 	})
 	return b
 }
 
 func (a *App) taskProjectPicker(c *ui.Context, anchor ui.Element) {
 	ui.PopoverBase(c, anchor, &a.taskProjectOpen, func(panel ui.Element) {
-		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 6, 0).
-			Width(300).MaxWidthPercent(94).Padding(6).Radius(design.RadiusCard).
-			Background(design.Surface).Border(1, design.LineStrong)
-		design.Shadow(panel, 3)
+		panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(6, 0, 0, 0).
+			Width(300).MaxWidthPercent(94).Padding(6)
+		design.Popover(panel)
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			filledInput(ui.TextInputBase(c, &a.taskProjectQuery)).Placeholder("搜索项目").Label("搜索项目").
 				FontSize(13).Height(32).PaddingX(9).TextColor(design.Text).PlaceholderColor(design.Ink3).

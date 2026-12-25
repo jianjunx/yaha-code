@@ -513,9 +513,8 @@ func (a *App) gitQuickCard(c *ui.Context) {
 	w := a.panelWidth(c) - 16
 	ui.PopoverBase(c, anchor, &a.gitQuickOpen, func(panel ui.Element) {
 		panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).
-			Width(w).Radius(design.RadiusCard).Clip().
-			Background(design.Surface).Border(1, design.Line)
-		panel = design.Shadow(panel, 4)
+			Width(w).Clip()
+		panel = design.Popover(panel)
 		panel.Children(func() {
 			// Switching hangs off the branch row itself, so the card needs
 			// no title: the field says what it filters. The verbs that name

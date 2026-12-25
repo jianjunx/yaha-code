@@ -23,7 +23,7 @@ func (a *App) chat(c *ui.Context) {
 		a.home(c)
 		return
 	}
-	ui.Column(c).Fill().Background(design.Surface).Children(func() {
+	ui.Column(c).Fill().Background(design.Surface).Clip().Children(func() {
 		width := a.contentWidth(c)
 		inset := minf(28, width*.045)
 		groups := chatGroups(s)
@@ -94,9 +94,7 @@ func (a *App) refreshChatDock(c *ui.Context, dock ui.Element, s *Session, width 
 func (a *App) contentWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
 	w -= a.sideWidth(c)
-	if !a.collapsed {
-		w -= a.sideW
-	}
+	w -= a.sidebarWidth(c)
 	if w > 792 {
 		return 792
 	}
@@ -392,7 +390,7 @@ func (a *App) turnFooter(c *ui.Context, s *Session) {
 	row.Children(func() {
 		if s.Err != "" {
 			ui.Icon(c, kit.Alert).FontSize(12.5).TextColor(design.Red)
-			ui.Text(c, s.Err).FontSize(11.8).TextColor(design.Red).MaxLines(3).Selectable().Grow(1)
+			ui.Text(c, s.Err).FontSize(11.8).TextColor(design.RedInk).MaxLines(3).Selectable().Grow(1)
 			if !s.WriterBusy {
 				return
 			}

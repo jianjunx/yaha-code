@@ -4,35 +4,17 @@ Yaha Code 是用 **MyGo 原生 UI** 编写的桌面编程助手。可在新任�
 Codex、Claude Code 或 DeepSeek Harness。每个会话由创建它的引擎继续处理，消息、
 工具调用和审批共用同一套界面。
 
-界面按 Beautiful UI 的气质手写：克制的调色板、hairline 边框、短促的动效，没有一层网页。
-
-![Yaha Code 打开一个真实会话](docs/screenshot.png)
-
-![首页：问候、Prompt Bar 与建议卡片](docs/home.png)
-
-浅色和深色是同一套 token 的两套值，`⇧⌘L` 或窗口栏右端的太阳／月亮随时切换：
-
-![深色主题](docs/screenshot-dark.png)
-
 ## 设计语言
 
-这一版不是「照着网站调个色」，而是把 [beautifului.dev](https://www.beautifului.dev/) 的
-组件逐个用 MyGo 原生 UI 复刻成 `internal/kit` 里的原语，再用这些原语拼界面。
-完整的 token、组件规格与反例清单在 **[docs/design-language.md](docs/design-language.md)**。
+界面参考 [Lobe UI Design Tokens](https://ui.lobehub.com/design-tokens)，用 MyGo 原生控件实现。
+浅色和深色主题共用一套语义颜色。主操作使用高对比度黑白配色，蓝色标记链接和运行状态，
+Git 变更和警告使用独立的状态色。可在设置的「外观」中选择跟随系统、浅色或深色。
 
-五条原则：一个强调色；纸浮在斜纹地上；用发丝线与轻阴影而不是重投影；机器文本用等宽；
-外壳紧凑、正文舒展。
+[设计说明](docs/design-language.md) 记录了主题、组件和交互细节。
 
-![设置弹窗：三张预览卡选外观](docs/settings.png)
-
-调色板分浅色与深色两套，名字完全相同，`design.SetMode` 在**建帧之前**原地换掉 token，
-所以页面代码里没有一处 `if dark`。外观有三种模式 —— 跟随系统、浅色、深色 —— 记在 `state.json`，
-并能把外观交给 AppKit，让红绿灯、菜单跟着变；设置弹窗里三张预览卡各自用目标
-调色板画出小窗口，选主题是看图，而不是读选项。深色里加黑阴影、把斜纹换成 3% 白。
-
-| Beautiful UI 组件 | 项目里的对应 |
+| 界面组件 | 项目里的对应 |
 |---|---|
-| Prompt Bar | `a.composer` — 16 圆角白卡、来源行、模型/审批控件、蓝色发送 |
+| Prompt Bar | `a.composerWithHeader` — 输入卡内的项目与 Agent 选择器、模型与审批控件、发送按钮 |
 | Tool Chips | `compactChip` — 贴合内容的命令/改动/调用芯片，尾部等宽耗时与状态 |
 | Thinking | `a.thinkingRow` — 一行折叠轨迹，展开为左侧缩进线的正文 |
 | Task Rows | `a.planRow` — 计划卡：34 头部 + 32 行 + 状态标签 |
@@ -41,22 +23,16 @@ Codex、Claude Code 或 DeepSeek Harness。每个会话由创建它的引擎继�
 | Diff Viewer | `a.diffTab` / `a.commitTab` — MyGo 的 `ui/editor.DiffView`，整篇文件对比 + 我们的折叠条 |
 | Approval Card | `a.approvalCard` — 图标底板 + 标题、命令块、pill 决策按钮 |
 | Search | `a.findBody` — 分组结果、等宽行号、分组头底色 |
-| Sidebar Nav | `a.sidebar` — 实心「新建任务」+ 项目分组 + 「最近」、150ms 悬停，项目菜单走右键 |
+| Sidebar Nav | `a.sidebar` — 「新建任务」+ 项目分组 + 「最近」、100ms 悬停，项目菜单走右键 |
 | File Tree | `a.explorerBody` — 27 行高、11 缩进、连续缩进线、Material 彩色图标、行内改名 |
-| Recommendation Card | `a.suggestions` — 首页三张建议卡，悬停才出现箭头 |
+| Agent Picker | `a.taskAgentChip` / `a.engineRow` — 切换、安装、升级和进度反馈 |
 | Context Cards | `a.contextStrip` / `kit.StatusTag` — 来源与状态标签 |
 | Diff Table | `a.diffBody` — 对话里的 60 行 diff 卡片（标签里的完整 diff 走 `editor.DiffView`） |
 | Chat / Streaming Text | `a.userRow` + `markdown.View/Stream` — Inter 正文、JetBrains Mono 代码 |
 | Loading State | `kit.StatusDot` / `kit.Dots` — 1.1s pulse 与三点 loader |
-| Code Block | markdown 代码块 + `Inset` 底、10 圆角、发丝描边 |
+| Code Block | markdown 代码块 + `Inset` 底、12 圆角、发丝描边 |
 
-Token 集中在 `internal/design/design.go`：`page / ground / canvas / surface / surface-hi /
-elevated / inset / field / bubble / ink / ink-2 / ink-3 / line / line-strong`、唯一强调色
-（浅色 `#0285ff`、深色 `#1f8af7`）与 `accent-tint`、`green / orange / red` 及各自的 tint 与 ink、
-圆角（chip 6 / control 8 / card 12 / window 16）、`ease-out` 与 `ease-out-strong` 曲线、
-`Shadow(level)` 的四级分层阴影（深色自动换成更深的黑）。
-页面底是 45°、间距 8.5 DIP 的斜纹（浅色 4% 黑、深色 3% 白），由 `kit.Striped` 用旋转矩形 + `Clip` 画在容器自身；
-Inter ×4 与 JetBrains Mono ×2 用 `//go:embed` 注入二进制，不依赖机器上装没装。
+`internal/design/design.go` 管理两套调色板、圆角、字号、动效和阴影。界面使用随应用分发的 Inter 与 JetBrains Mono，中文沿用系统字体回退。
 
 ## 它现在能做什么
 
@@ -253,13 +229,28 @@ npm install -g @deepseek-ai/dsh@0.3.0-rc.4
 dsh --version
 ```
 
-在 DSH 的 `acp` 配置中设置模型和凭证，或让启动 Yaha Code 的进程继承
+在「设置 → DeepSeek Harness → 模型」管理提供商，或让启动 Yaha Code 的进程继承
 `DEEPSEEK_API_KEY`。如自动检测不到 CLI，可设置 `DSH_PATH` 为 `dsh` 的绝对路径。
 从 Finder 启动的应用可能无法读取终端导出的环境变量。
 
+#### 提供商和原生配置
+
+- 使用 npm 安装的 Harness 时，点击「添加提供商」可选择内置目录或自定义 API。先单独保存连接，再展开提供商点击「添加模型」，或用「管理模型」批量增删改模型、配置上下文窗口和最大输出 Token。没有模型的自定义提供商会以停用状态保留，添加首个模型后自动启用。自定义 API 支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini。测试连接只访问模型列表接口，部分网关不提供该接口。
+- 「添加模型」会自动请求提供商的模型列表。支持搜索名称或 ID、全选搜索结果和跨搜索多选，已配置的模型会自动跳过。直接从提供商展开区点击「批量添加」即可保存。在「管理模型」中点击「加入列表」后可继续编辑，最后统一保存。若网关没有列表接口或需要额外认证，可选择「手动添加」。
+- 新增第三方提供商写入 `$DSH_HOME/cordis.patch.yml` 的共享提供商条目。Harness Web 可以使用这些条目，原生 Web 对共享条目的编辑范围有限。已有提供商直接写回原文件。相同 ID 的显示顺序按共享、ACP、Web、TUI 的优先级确定。删除优先级更高的条目会再次显示下一层配置。
+- 默认根目录为 `~/.dsh`。各端的配置文件为 `profiles/<profile>/cordis.patch.yml`。Yaha Code 将 Web、TUI 独有的模型配置作为临时补丁传给 ACP，不复制其插件或权限设置。外部修改后重新进入模型页或点击刷新。配置变化后，ACP 空闲时在下一次请求重新连接。
+- 密钥保存在 Harness 的 `.credentials.yaml`，不会写入 Yaha Code 的状态文件。留空保留已有凭据。替换共享密钥会影响使用同一凭据的其他配置，删除提供商会保留密钥。请只使用可信的服务地址。
+
+- 网关返回支持的思考档位时会自动导入。未声明的模型可在「管理模型 → 编辑 → 思考档位」中勾选接口支持的等级，保存后从输入框模型菜单切换。仅在接口支持关闭思考时勾选「关闭」。
+- 「插件」管理 Harness ACP 的可选插件包及内置工具。可按 npm 包名安装、启停和卸载可移除的插件包。插件会在本机执行，请只安装可信来源的包。更改在 DSH 空闲后下次发送时加载。
+
+#### 会话
+
+- 在「协作」或输入框的图层按钮开启智能体团队协作。默认沿用 Harness 会话设置，手动切换按工作区保存。主智能体按需创建队友，可能增加用量。
 - 在「开始新任务」选择 DeepSeek Harness。首次发送时启动 `dsh --profile acp`，
-  读取会话支持的模型和推理强度。图片输入取决于握手返回的能力。
-- 工具权限由 DSH 配置决定。客户端响应 DSH 发起的单次审批。可同时运行多个会话，
+  读取会话支持的模型和推理强度。未选模型或原模型已不可用时，默认使用可用列表中的第一项。列表为空时沿用 Harness 的会话默认值。图片输入取决于握手返回的能力。
+- 输入框下方的权限菜单与「设置 → DeepSeek Harness → 权限」同步，按项目保存。默认「请求批准」（工作区可写），另可选「跟随 DSH」「只读」和「完全访问」（需确认）。切换后下次发送时自动重连 ACP，使用临时插件通过 Harness 原生预设服务更新并核对会话权限。切回「跟随 DSH」会恢复原生默认预设。不会修改用户的全局权限配置。
+- 如果其他 DSH 会话正在执行，切换到不同权限需要等其完成后重试。客户端响应 DSH 发起的单次审批。可同时运行多个会话，
   同一会话正在执行时可停止任务，或保留草稿等结束后再发送。
 - DSH 负责上下文恢复。ACP 不回放历史，所以 Yaha Code 只列出从本应用创建的
   DSH 会话。已结束轮次的消息、思考和工具输入输出以明文 JSONL 保存在系统用户配置目录的
@@ -297,7 +288,7 @@ MYCODEX_REAL_TURN=1 go test ./internal/codex -run TestLiveImageInput -v # 图片
 main.go                   启动
 internal/codex            app-server 的传输与协议：JSON-RPC、线程/轮次、条目解析、审批
 internal/design           两套调色板、圆角、动效时长、MyGo 主题
-internal/kit              按钮、chip、卡片、图标等原语，Beautiful UI 的味道都在这里
+internal/kit              按钮、标签、卡片、图标等可复用控件
 internal/kit/treeicons    Material Icon Theme（MIT）里裁出来的一套文件/文件夹图标
 internal/agent            窗口：状态、事件、侧栏、对话、输入框、审批卡片
 internal/agent/tabs.go    标签栏：任务/文件/diff/提交共用一条，开关与切换、拖拽
@@ -308,7 +299,9 @@ internal/agent/explorer.go 文件树：懒加载、行内新建/重命名、剪�
 internal/agent/finder.go  仓库搜索：防抖、选项与过滤、分组、替换
 internal/agent/gitpanel.go 源码管理：分支、分组、暂存/丢弃、diff、提交、历史
 internal/agent/theme.go   外观：三种模式、窗口 chrome、切换入口
-internal/agent/settings_modal.go 设置弹窗：五个分类、自动保存、运行环境
+internal/agent/settings_modal.go 软件设置与按已安装 Agent 分组的导航
+internal/agent/agent_settings.go Agent 专属页签、权限和连接信息
+internal/agent/settings_{models,providers,skills,mcp}.go 模型、技能与 MCP 的列表和编辑表单
 internal/agent/appmenu.go 应用菜单：文件、显示，加系统的 App/Edit/Window
 internal/agent/terminal.go 终端抽屉
 internal/shell            pty 上的 shell 与 VT 行缓冲
@@ -333,10 +326,24 @@ internal/workspace        目录、搜索、Git 的只读封装，不依赖 UI
 | `⇧⌘L` | 浅色 / 深色（源码编辑器聚焦时让给「全选匹配」） |
 | `⌘↵` | 提交（提交信息框内） |
 
-**设置**（`⌘,`，或侧栏齿轮菜单）是一个盖在窗口上的弹窗，左边是分类：外观（三种主题预览 +
-启动时是否展开侧栏）、编辑器（自动保存与源码视图说明）、智能体（模型、推理强度、审批策略、沙盒，
-和输入框旁的 chips 是同一份状态）、工作区（当前文件夹与切换）、关于（版本、账号、运行环境）。
-`Esc` 或再按 `⌘,` 关掉；弹窗开着时窗口的快捷键全部让位，不会在背后误触发。
+按 `⌘,` 或点击右侧齿轮打开设置。按 `Esc` 可退出编辑表单，再按一次关闭设置。
+
+### 软件与 Agent 设置
+
+软件设置包含外观、编辑器、工作区和关于。Agent 设置只列出已就绪的引擎。
+选择设置页不会切换当前会话。每个项目分别记录各 Agent 的模型选择、推理强度和权限。
+模型列表中的自定义条目、显示名称和隐藏状态按 Agent 保存，跨项目生效。
+
+| Agent | Skills 的新建和导入位置 | MCP 生效方式 |
+|---|---|---|
+| Codex | 项目或用户的 `.agents/skills` | 修改 Codex 用户配置并请求重载，其他配置层只读 |
+| Claude Code | 项目或用户的 `.claude/skills` | 下次发送时通过 `--mcp-config` 追加服务 |
+| DeepSeek Harness | 项目或用户的 `.dsh/skills` | 新建或重新连接 ACP 会话时附加服务 |
+
+- **模型**在 Codex 和 Claude Code 下支持添加、编辑和删除自定义条目，内置模型可以改显示名称、隐藏和恢复。请填写已配置服务支持的模型 ID。DeepSeek Harness 按[提供商和原生配置](#提供商和原生配置)管理模型，最终可用选项由 ACP 会话决定。
+- **Skills** 支持新建、导入目录、编辑本地 `SKILL.md` 和移到废纸篓。插件提供的技能由插件管理。Claude Code 和 DSH 分别遵循 `CLAUDE_CONFIG_DIR`、`DSH_HOME`。DSH 也能发现共享的 `.agents/skills`，编辑共享技能可能影响其他兼容工具。
+- **MCP** 支持 HTTP(S) 和本地命令，每个参数单独一行。Claude Code 与 DSH 页管理 Yaha Code 添加的服务，保留 CLI 原有配置。附加服务按 Agent 保存在本机 `state.json`，对所有项目生效。请仅使用可信服务，避免在地址和参数中填写密钥。
+- **权限和扩展**按引擎区分。Codex 提供审批策略、沙盒、钩子与插件。Claude Code 提供权限模式及当前会话报告的扩展。DSH 可跟随原生配置或选择项目权限预设。
 
 菜单栏是应用自己的：文件（新建任务 / 打开文件夹 / 保存 / 关闭标签）、显示（资源管理器 / 搜索 /
 版本 / 终端 / 切换外观 / 设置）、加上系统的 App 菜单、编辑菜单和窗口菜单（`⌘M` 最小化从这里回来）。

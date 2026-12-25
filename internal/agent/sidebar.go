@@ -18,22 +18,39 @@ import (
 
 const defaultSidebarWidth float32 = 284
 
-func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
-	col := ui.Column(c).Width(a.sideW).MinWidth(a.sideW).MaxWidth(a.sideW).Shrink(0).
-		FillHeight().Background(design.Page)
-	if !a.resizing {
-		// Collapsing the sidebar glides; a drag follows the pointer.
-		col.Transition(ui.ElementTransition{Size: true, Animation: &design.EaseOutStrong})
+// All panes sample the same window-local animation at the frame's timestamp.
+// Animate the fraction so a width drag still tracks the pointer exactly.
+func (a *App) sidebarFold(c *ui.Context) float32 {
+	var target float32
+	if a.collapsed {
+		target = 1
 	}
+	return c.Root().AnimateTo("sidebar-fold", target, design.EaseInOut)
+}
+
+func (a *App) sidebarWidth(c *ui.Context) float32 { return a.sideW * (1 - a.sidebarFold(c)) }
+
+// One button follows the sidebar edge into the tab bar. Keep it alive so
+// a second click can reverse an in-flight animation without losing focus.
+func (a *App) sidebarToggle(c *ui.Context, bar ui.TitleBar) {
+	label := "收起侧栏"
+	if a.collapsed {
+		label = "展开侧栏"
+	}
+	fold := a.sidebarFold(c)
+	left := (a.sideW-tabButton-8)*(1-fold) + (bar.Left+8)*fold
+	c.Key("sidebar-toggle")
+	kit.IconButtonSized(c, kit.PanelLeft, tabButton, 16, design.Ink2, label, a.toggleSidebar).
+		Absolute().Left(left).Top(tabButtonTop(bar)).Label(label)
+}
+
+func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
+	col := ui.Column(c).Absolute().Top(0).Right(0).Bottom(0).Width(a.sideW).Background(design.Page)
 	col.DragWindow()
 	col.Children(func() {
-		// The window controls float above the sidebar; leave room for them.
-		ui.Row(c).Height(maxf(bar.Bottom+13, 34)).FillWidth().PaddingX(8).
-			AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			kit.IconButtonSized(c, kit.PanelLeft, 26, 16, design.Ink2, "收起侧栏", a.toggleSidebar).Label("收起侧栏")
-		})
-		ui.Row(c).Height(36).PaddingX(14).Gap(8).Margin(0, 0, 10, 0).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Width(24).Height(24).Radius(7).Background(design.Accent).Center().Children(func() {
+		ui.Box(c).Height(barHeight(bar)).Shrink(0)
+		ui.Row(c).Height(36).PaddingX(16).Gap(10).Margin(0, 0, 12, 0).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(26, 26).Radius(design.RadiusControl).Background(design.Accent).Center().Children(func() {
 				ui.Icon(c, kit.Terminal).FontSize(16).TextColor(design.OnAccent)
 			})
 			ui.Text(c, "Yaha！").FontSize(16).FontWeight(600).TextColor(design.Ink)
@@ -75,16 +92,15 @@ func (a *App) searchField(c *ui.Context) {
 	})
 }
 
-// sideActions is the new-session button, the first thing in the sidebar: a
-// filled pastille, so it reads as a button rather than a card.
+// sideActions keeps the new task shortcut above the project list.
 func (a *App) sideActions(c *ui.Context) {
 	ui.Column(c).PaddingX(8).Gap(1).Children(func() {
-		newBtn := ui.ButtonBase(c).Height(32).PaddingX(8).Gap(8).Radius(design.RadiusControl).
+		newBtn := ui.ButtonBase(c).Height(36).PaddingX(10).Gap(8).Radius(design.RadiusControl).
 			FillWidth().Cursor(ui.CursorPointer).Border(1, design.LineStrong)
-		hoverSurface(newBtn, design.Surface, design.Hover, design.Hover2)
+		hoverSurface(newBtn, design.Elevated, design.Hover, design.Hover2)
 		newBtn.Children(func() {
-			ui.Icon(c, kit.Plus).FontSize(13.5).TextColor(design.Accent)
-			ui.Text(c, "新建任务").FontSize(12.5).FontWeight(500).TextColor(design.Ink).Grow(1)
+			ui.Icon(c, kit.Plus).FontSize(16).TextColor(design.Accent)
+			ui.Text(c, "新建任务").FontSize(design.SizeMD).FontWeight(500).TextColor(design.Ink).Grow(1)
 			kit.Key(c, shortcutLabel("⌘N"))
 		})
 		newBtn.Label("新建任务")
@@ -93,22 +109,8 @@ func (a *App) sideActions(c *ui.Context) {
 	})
 }
 
-// hoverSurface is Beautiful UI's gliding row state: 150ms ease-out between
-// rest, hover and pressed, with no hard border.
 func hoverSurface(e ui.Element, rest, hov, act ui.Color) {
-	bg := rest
-	switch {
-	case e.Pressed():
-		bg = act
-	case e.Hovered():
-		bg = hov
-	}
-	e.Background(bg)
-	e.Transition(ui.ElementTransition{
-		Colors:   true,
-		Duration: design.Base * time.Millisecond,
-		Ease:     design.CurveOut,
-	})
+	kit.Hover(e, rest, hov, act)
 }
 
 // recentLimit is how many conversations 最近 lists while open.
@@ -148,7 +150,7 @@ func (a *App) sessionList(c *ui.Context) {
 				folder = kit.FolderOpen
 			}
 			ui.Icon(c, folder).Width(folderWidth).Shrink(0).FontSize(14).TextColor(design.Ink3)
-			ui.Text(c, group.name).FontSize(12.5).FontWeight(600).TextColor(design.Ink).
+			ui.Text(c, group.name).FontSize(design.SizeMD).FontWeight(600).TextColor(design.Ink).
 				SingleLine().Ellipsis("…").Grow(1)
 			if pinned {
 				ui.Icon(c, kit.Pin).FontSize(10.5).TextColor(design.Ink3)
@@ -202,7 +204,7 @@ func (a *App) sessionList(c *ui.Context) {
 		if a.search != "" {
 			msg = "没有匹配的任务。"
 		}
-		ui.Text(c, msg).FontSize(11.5).TextColor(design.Faint).Padding(6, 6)
+		ui.Text(c, msg).FontSize(design.SizeSM).TextColor(design.Ink2).Padding(6, 6)
 	}
 }
 
@@ -222,7 +224,7 @@ func (a *App) groupMoreRow(c *ui.Context, path string, hidden int, open bool) {
 		if open {
 			chev.Rotate(90)
 		}
-		ui.Text(c, label).FontSize(11.8).TextColor(design.Ink3)
+		ui.Text(c, label).FontSize(design.SizeSM).TextColor(design.Ink2)
 	})
 	b.OnClick(func() { a.groupExpanded[path] = !open; a.saveState() })
 }
@@ -450,11 +452,10 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		return
 	}
 	active := a.current == s
-	b := ui.ButtonBase(c).Key("session:"+id).Height(30).Radius(design.RadiusControl).FillWidth().
+	b := ui.ButtonBase(c).Key("session:"+id).Height(32).Radius(design.RadiusControl).FillWidth().
 		Padding(0, 7, 0, indent).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 	if active {
-		// Reserve the marker inside the existing indent so titles stay aligned.
-		b.Padding(0, 7, 0, indent-9).Background(design.AccentTint)
+		b.Background(design.AccentTint)
 	} else {
 		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
 	}
@@ -462,7 +463,6 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 		weight := 400
 		color := design.Ink
 		if active {
-			ui.Box(c).Width(3).Height(14).Radius(2).Background(design.Accent).Shrink(0)
 			weight = 600
 			color = design.AccentInk
 		}
@@ -475,7 +475,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 			// dot, and no second thing to read.
 			tint, busy := color, s.Active
 			if busy {
-				tint = design.Accent
+				tint = design.Info
 			}
 			kit.StatusMark(c, engineIcon(kind), 14, tint, busy).Shrink(0).Label(tip).Tooltip(tip)
 		}
@@ -524,7 +524,7 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 
 // renameRow is the inline field a row becomes while it is being renamed.
 func (a *App) renameRow(c *ui.Context, id string, indent float32) {
-	ui.Row(c).Key("rename:"+id).Height(30).FillWidth().Padding(4, 8, 4, indent-8).Children(func() {
+	ui.Row(c).Key("rename:"+id).Height(32).FillWidth().Padding(4, 8, 4, indent-8).Children(func() {
 		field := ui.TextInput(c, &a.renameDraft).FontSize(12.5).Height(26).Padding(0, 8, 0, 8).
 			Radius(design.RadiusControl).Background(design.Surface).Border(1, design.LineStrong)
 		field.AutoFocus()

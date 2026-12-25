@@ -131,7 +131,7 @@ func messageIcon(size float32, glyph *ui.SVG, art ui.ImageSource) markdown.Inlin
 		if art != nil {
 			p.Image(art, r, ui.Contain)
 		} else {
-			p.Icon(glyph, r, design.AccentInk)
+			p.Icon(glyph, r, design.Link)
 		}
 	}}
 }
@@ -200,7 +200,7 @@ func (a *App) drawMessageRuns(c *ui.Context, cwd string, runs []messageRun) {
 			}
 			label, glyph, art := chipAppearance(visual, a.linkPreviews[ch.target])
 			icons[pos] = messageIcon(14, glyph, art)
-			el := ui.Text(c, "").Label(label).TextColor(design.AccentInk).PaddingX(4)
+			el := ui.Text(c, "").Label(label).TextColor(design.Link).PaddingX(4)
 			clickable := ch.kind == "file" || ch.kind == "link" || ch.kind == "skill" && (filepath.IsAbs(ch.target) || strings.HasPrefix(ch.target, "file:"))
 			if clickable {
 				el.Role(ui.RoleLink).Focusable().Cursor(ui.CursorPointer).Tooltip(ch.target).OnClick(func() { a.openConversationLink(services, cwd, ch.target) })

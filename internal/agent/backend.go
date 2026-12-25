@@ -183,6 +183,12 @@ func (a *App) codexClient() *codex.Client {
 	return nil
 }
 
+// Settings can edit Codex without changing the engine of the open conversation.
+func (a *App) settingsCodexClient() *codex.Client {
+	b, _ := a.backends[agentapi.KindCodex].(codexEngine)
+	return b.Client
+}
+
 // agentReady reports whether an engine started and passed its handshake.
 func (a *App) agentReady(kind agentapi.Kind) bool {
 	return a.backends[kind] != nil
@@ -206,34 +212,65 @@ func (a *App) selectAgent(kind agentapi.Kind) {
 
 // engineChoice is one engine's composer selection.
 type engineChoice struct {
-	Model  string
-	Effort string
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
 }
 
-// switchEngine points the composer at an engine and clears the knobs that
-// were the other engine's: a Codex model name means nothing to the Claude
-// CLI, so the chip falls back to that engine's default until its catalog
-// arrives.
-func (a *App) switchEngine(kind agentapi.Kind) {
-	// Each engine keeps the model and effort it was left on; a shared pair
-	// would hand Claude a Codex model name.
-	if a.engineChoices == nil {
-		a.engineChoices = map[agentapi.Kind]engineChoice{}
+// engineInfo is shared across projects. Choices belong to one project only.
+type engineInfo struct {
+	models   []codex.Model
+	account  codex.Account
+	signedIn bool
+	cfg      codex.Config
+}
+
+func (a *App) choiceFor(kind agentapi.Kind) engineChoice {
+	if a.agent == kind {
+		return engineChoice{Model: a.model, Effort: a.effort}
 	}
-	if a.agent != "" && a.agent != kind {
-		a.engineChoices[a.agent] = engineChoice{Model: a.model, Effort: a.effort}
+	if choice, ok := a.engineChoices[kind]; ok {
+		return choice
 	}
-	a.agent, a.cli = kind, a.backends[kind]
-	if c, ok := a.engineChoices[kind]; ok {
-		a.model, a.effort = c.Model, c.Effort
+	return engineChoice{Effort: "medium"}
+}
+
+func (a *App) rememberChoice() {
+	if a.agent != agentapi.KindNone {
+		a.engineChoices[a.agent] = a.choiceFor(a.agent)
+	}
+}
+
+func (a *App) setChoice(kind agentapi.Kind, models []codex.Model, choice engineChoice) {
+	_, choice.Effort = choice.efforts(kind, models)
+	if kind == a.agent {
+		a.model, a.effort = choice.Model, choice.Effort
+		if kind == agentapi.KindDeepSeek && a.current != nil && a.current.Info.Agent == string(kind) {
+			a.current.sessionChoice = choice
+		}
 	} else {
-		a.model, a.effort = "", "medium"
+		a.engineChoices[kind] = choice
 	}
-	a.models = nil
-	if kind != agentapi.KindCodex {
-		a.account, a.signedIn = codex.Account{}, false
-		a.usage = codex.RateLimits{}
+	a.saveState()
+}
+
+// switchEngine remembers the outgoing selection before changing the composer.
+func (a *App) switchEngine(kind agentapi.Kind) {
+	a.rememberChoice()
+	choice := a.choiceFor(kind)
+	a.model, a.effort = choice.Model, choice.Effort
+	a.activateEngine(kind)
+}
+
+// A project restore already loaded its own choices, so it skips rememberChoice.
+func (a *App) activateEngine(kind agentapi.Kind) {
+	a.agent, a.cli = kind, a.backends[kind]
+	info := a.engineInfos[kind]
+	a.models, a.account, a.signedIn = info.models, info.account, info.signedIn
+	if kind == agentapi.KindDeepSeek {
+		a.models = nil
+		a.loadProviders()
 	}
+	a.usage, a.usageErr, a.usageBusy = codex.RateLimits{}, "", false
 	a.refreshAgentInfo(kind)
 }
 
@@ -251,6 +288,10 @@ func (a *App) refreshAgentInfo(kind agentapi.Kind) {
 		account, signedIn, _ := b.ReadAccount(ctx)
 		cfg, _ := b.ReadConfig(ctx)
 		a.update(func() {
+			if a.backends[kind] != b {
+				return
+			}
+			a.engineInfos[kind] = engineInfo{models: models, account: account, signedIn: signedIn, cfg: cfg}
 			if a.agent != kind || kind == agentapi.KindDeepSeek && a.current != nil && a.current.Info.ID != "" {
 				return
 			}
@@ -268,22 +309,45 @@ func (a *App) applyEngineInfo(kind agentapi.Kind, models []codex.Model, account 
 		a.refreshUsage()
 	}
 
-	valid := slices.ContainsFunc(models, func(m codex.Model) bool { return m.Model == a.model })
+	if kind == dshKind && a.providers.data.Revision == "" && len(models) == 0 {
+		return
+	}
+	choice := a.choiceFor(kind).normalized(kind, a.visibleModels(kind, models), cfg)
+	a.model, a.effort = choice.Model, choice.Effort
+}
+
+// DSH can start with no session catalog. Once models are available the
+// first visible entry is the default unless this project/session picked one.
+func (choice engineChoice) dshDefault(models []codex.Model) engineChoice {
+	if len(models) == 0 {
+		return choice
+	}
+	if choice.Model == "" || !slices.ContainsFunc(models, func(m codex.Model) bool { return m.Model == choice.Model }) {
+		choice = engineChoice{Model: models[0].Model}
+	}
+	_, choice.Effort = choice.efforts(dshKind, models)
+	return choice
+}
+
+// Use the same catalog defaults in the composer and in inactive Agent pages.
+func (choice engineChoice) normalized(kind agentapi.Kind, models []codex.Model, cfg codex.Config) engineChoice {
+	if kind == dshKind {
+		return choice.dshDefault(models)
+	}
+	valid := slices.ContainsFunc(models, func(m codex.Model) bool { return m.Model == choice.Model })
 	if !valid {
-		if kind == agentapi.KindDeepSeek {
-			a.model = ""
-		}
 		for _, m := range models {
 			if m.IsDefault {
-				a.model = m.Model
+				choice.Model = m.Model
 				break
 			}
 		}
 	}
-	if a.model == "" && cfg.Model != "" && slices.ContainsFunc(models, func(m codex.Model) bool { return m.Model == cfg.Model }) {
-		a.model = cfg.Model
+	if choice.Model == "" && cfg.Model != "" && slices.ContainsFunc(models, func(m codex.Model) bool { return m.Model == cfg.Model }) {
+		choice.Model = cfg.Model
 	}
-	a.effort = a.selectedEffort()
+	_, choice.Effort = choice.efforts(kind, models)
+	return choice
 }
 
 // engineIcon is the logo of an engine, for the places that name it: the

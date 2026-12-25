@@ -342,7 +342,13 @@ func (a *App) activateTab(i int) {
 				a.switchEngine(cli.Kind())
 			}
 			if t.S.Info.Agent == string(agentapi.KindDeepSeek) && t.S.Info.ID != "" {
-				a.models, a.model, a.effort = t.S.sessionModels, t.S.sessionChoice.Model, t.S.sessionChoice.Effort
+				a.models = t.S.sessionModels
+				choice := t.S.sessionChoice
+				if choice.Model == "" && t.S.Info.Model != "" {
+					choice.Model = t.S.Info.Model
+				}
+				choice = choice.dshDefault(a.visibleModels(dshKind, a.models))
+				a.model, a.effort = choice.Model, choice.Effort
 			}
 			a.lastThread = t.S.Info.ID
 			a.syncWorkspace()
@@ -515,14 +521,10 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 	col.Children(func() {
 		lane := a.tabScrollbar(c)
 		row := ui.Row(c).Height(h-tabLane).FillWidth().
-			Padding(0, 10, 0, 8).Gap(6).AlignItems(ui.Center)
+			Padding(0, 10, 0, 8+a.tabOffset(c)).AlignItems(ui.Center)
 		row.DragWindow()
 		var strip ui.Element
 		row.Children(func() {
-			if a.collapsed {
-				kit.IconButtonSized(c, kit.PanelLeft, tabButton, 16, design.Ink2, "展开侧栏", a.toggleSidebar).
-					Margin(0, 0, 0, bar.Left).Label("展开侧栏")
-			}
 			strip = ui.ScrollHorizontal(c).Width(a.tabStripWidth(c)).Height(32).Gap(4).
 				AlignItems(ui.Center).Padding(1, 2, 1, 2).Scrollbars(false).
 				TrackScroll(&a.tabScroll)
@@ -541,7 +543,7 @@ func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
 		})
 		// The bar's fixed end: the window's one corner button. It rides over
 		// the strip, so a long row of tabs cannot push it off the bar.
-		tools := ui.Row(c).Absolute().Right(tabInset).Top(tabLane + (h-tabLane-tabButton)/2).Height(tabButton).
+		tools := ui.Row(c).Absolute().Right(tabInset).Top(tabButtonTop(bar)).Height(tabButton).
 			Gap(tabGap).AlignItems(ui.Center)
 		tools.Children(func() {
 			a.sideToggle(c)
@@ -568,17 +570,19 @@ const (
 	tabMark = 15
 )
 
+func (a *App) tabOffset(c *ui.Context) float32 {
+	return a.sidebarFold(c) * (c.TitleBar().Left + tabButton + 6)
+}
+
+func tabButtonTop(bar ui.TitleBar) float32 { return (barHeight(bar) + tabLane - tabButton) / 2 }
+
 // tabStripWidth is the room the tabs get: the bar runs the whole window less
 // the sidebar, the bar's own insets and its fixed end. The strip scrolls
 // inside that rather than growing to its content and pushing the buttons off
 // the bar.
 func (a *App) tabStripWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	if a.collapsed {
-		w -= c.TitleBar().Left + tabButton + 6 // the button that brings the sidebar back
-	} else {
-		w -= a.sideW
-	}
+	w -= a.sidebarWidth(c) + a.tabOffset(c)
 	// The bar's left inset, its fixed end, and a little air between them so
 	// a clipped tab does not touch the button.
 	w -= tabInset + tabEnd + 4
@@ -591,10 +595,7 @@ func (a *App) tabStripWidth(c *ui.Context) float32 {
 // a drag, so the thumb does not have to be hit on its own few DIPs.
 func (a *App) tabScrollbar(c *ui.Context) ui.Element {
 	w := a.tabStripWidth(c)
-	var offset float32
-	if a.collapsed {
-		offset = c.TitleBar().Left + tabButton + 6
-	}
+	offset := a.tabOffset(c)
 	// The lane is always there, so the strip does not grow a few DIPs the
 	// moment the tabs start to overflow, nor when the indicator appears. It
 	// covers exactly the strip's box, so the thumb's math and its lane
@@ -749,12 +750,12 @@ func (a *App) tabItem(c *ui.Context, i int) {
 				// conversation runs: the icon is the status.
 				tint := ink
 				if busy {
-					tint = design.Accent
+					tint = design.Info
 				}
 				kit.StatusMark(c, t.icon(), 13, tint, busy)
 			}
 		})
-		name := ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(ink).
+		name := ui.Text(c, title).FontSize(design.SizeMD).FontWeight(weight).TextColor(ink).
 			SingleLine().Ellipsis("…").MaxWidth(150)
 		if t.Temp {
 			name.Italic()
@@ -762,7 +763,7 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		// The dot says the file has edits that are not on disk yet, the
 		// way an editor's tab does; saving takes it away.
 		if t.dirty() {
-			kit.StatusDot(c, design.Accent, false)
+			kit.StatusDot(c, design.Info, false)
 		}
 	})
 	btn.Label(title).AccessSelected(active)

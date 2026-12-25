@@ -1,13 +1,6 @@
-// Package design holds the app's visual language. It is a direct port of
-// Beautiful UI's tokens (beautifului.dev) into MyGo: the same cool neutral
-// palette, one vivid blue accent, hairline borders with layered shadows,
-// Inter + JetBrains Mono, and short eased transitions.
-//
-// The palette comes in two modes that share every name: light, which is
-// Beautiful UI's :root, and dark, the same cool grays turned down with the
-// accent lifted a step so it still reads on a dark ground. SetMode swaps the
-// tokens in place before a frame builds, so call sites never care which one
-// is on.
+// Package design adapts https://ui.lobehub.com/design-tokens to MyGo.
+// Both appearances share the same roles. Resolve them while building a frame
+// so a change of appearance also updates existing windows and popovers.
 package design
 
 import (
@@ -27,17 +20,14 @@ const (
 // PaneScrollbar places the thumb against the pane divider.
 var PaneScrollbar = ui.ScrollbarStyle{TrackWidth: 6, ThumbWidth: 6}
 
-// palette is every color the app paints with, in one appearance. The light
-// values are Beautiful UI's :root; the dark ones keep the same relationships
-// (ground < page < surface < raised) at the other end of the ramp.
 // Palette is one appearance's colors.
 type Palette struct {
 	Page       ui.Color // window / page
 	Ground     ui.Color // striped page ground
 	Canvas     ui.Color // recessed area: diff view, chips behind a page
-	Surface    ui.Color // cards, composer, popovers, sidebar
+	Surface    ui.Color // workspace and cards
 	SurfaceHi  ui.Color // a card under the pointer
-	Elevated   ui.Color // a control lifted off a surface
+	Elevated   ui.Color // composer, menus and dialogs
 	Inset      ui.Color // soft inset fields
 	Hover      ui.Color // hover
 	Hover2     ui.Color // pressed / active
@@ -52,6 +42,11 @@ type Palette struct {
 	Stripe     ui.Color // the diagonal rule on the ground
 	StripeBg   ui.Color
 
+	Link          ui.Color
+	Info          ui.Color
+	InfoTint      ui.Color
+	Focus         ui.Color
+	OverlayLine   ui.Color
 	Accent        ui.Color
 	AccentHover   ui.Color
 	AccentPressed ui.Color
@@ -94,127 +89,135 @@ type Palette struct {
 }
 
 var lightPalette = Palette{
-	Page:       ui.Hex("#fafafb"),
-	Ground:     ui.Hex("#f7f7f8"),
-	Canvas:     ui.Hex("#f1f2f3"),
+	Page:       ui.Hex("#f8f8f8"),
+	Ground:     ui.Hex("#f8f8f8"),
+	Canvas:     ui.Hex("#f5f5f5"),
 	Surface:    ui.Hex("#ffffff"),
-	SurfaceHi:  ui.Hex("#fcfcfd"),
+	SurfaceHi:  ui.Hex("#fafafa"),
 	Elevated:   ui.Hex("#ffffff"),
-	Inset:      ui.Hex("#f7f8f9"),
-	Hover:      ui.Hex("#f4f5f6"),
-	Hover2:     ui.Hex("#e7e9eb"),
-	Field:      ui.Hex("#f2f2f3"),
-	Ink:        ui.Hex("#363b42"),
-	Ink2:       ui.Hex("#555e68"),
-	Ink3:       ui.Hex("#646c75"),
-	Line:       ui.Hex("#ecedef"),
-	LineStrong: ui.Hex("#e0e2e5"),
-	LineSoft:   ui.Hex("#f3f4f5"),
-	GridLine:   ui.Hex("#eeeff1"),
-	Stripe:     ui.Hex("#1012160a"),
-	StripeBg:   ui.Hex("#f7f7f8"),
+	Inset:      ui.Hex("#f8f8f8"),
+	Hover:      ui.Hex("#f0f0f0"),
+	Hover2:     ui.Hex("#e3e3e3"),
+	Field:      ui.Hex("#f5f5f5"),
+	Ink:        ui.Hex("#1f1f1f"),
+	Ink2:       ui.Hex("#666666"),
+	Ink3:       ui.Hex("#8a8a8a"),
+	Line:       ui.Hex("#eeeeee"),
+	LineStrong: ui.Hex("#e3e3e3"),
+	LineSoft:   ui.Hex("#f5f5f5"),
+	GridLine:   ui.Hex("#eeeeee"),
+	Stripe:     ui.Hex("#00000008"),
+	StripeBg:   ui.Hex("#f8f8f8"),
 
-	Accent:        ui.Hex("#416b9b"),
-	AccentHover:   ui.Hex("#4874a4"),
-	AccentPressed: ui.Hex("#355a83"),
-	AccentInk:     ui.Hex("#3e6289"),
-	AccentTint:    ui.Hex("#e9eff6"),
+	Link:          ui.Hex("#0060cc"),
+	Info:          ui.Hex("#0076e3"),
+	InfoTint:      ui.Hex("#f8f9ff"),
+	Focus:         ui.Hex("#aaaaaa"),
+	OverlayLine:   ui.Hex("#e3e3e3"),
+	Accent:        ui.Hex("#222222"),
+	AccentHover:   ui.Hex("#333333"),
+	AccentPressed: ui.Hex("#111111"),
+	AccentInk:     ui.Hex("#222222"),
+	AccentTint:    ui.Hex("#eaeaea"),
 	OnAccent:      ui.Hex("#ffffff"),
 
-	Green:      ui.Hex("#199a4d"),
-	GreenInk:   ui.Hex("#147a3c"),
-	GreenTint:  ui.Hex("#e8f5ed"),
-	Orange:     ui.Hex("#ef720d"),
-	OrangeInk:  ui.Hex("#b95708"),
-	OrangeTint: ui.Hex("#fdf1e5"),
-	Red:        ui.Hex("#e3474c"),
-	RedInk:     ui.Hex("#c0393e"),
-	RedTint:    ui.Hex("#fcecec"),
-	RedLine:    ui.Hex("#f4cdd0"),
+	Green:      ui.Hex("#00a03f"),
+	GreenInk:   ui.Hex("#008249"),
+	GreenTint:  ui.Hex("#f8fbf1"),
+	Orange:     ui.Hex("#feb400"),
+	OrangeInk:  ui.Hex("#996000"),
+	OrangeTint: ui.Hex("#fff8f3"),
+	Red:        ui.Hex("#f35837"),
+	RedInk:     ui.Hex("#c8401b"),
+	RedTint:    ui.Hex("#fef8f7"),
+	RedLine:    ui.Hex("#ffded8"),
 	Purple:     ui.Hex("#7a5af8"),
 	PurpleTint: ui.Hex("#f1ecff"),
 	Teal:       ui.Hex("#16a6c7"),
 	TealTint:   ui.Hex("#e5f6fa"),
 
-	Bubble:  ui.Hex("#eef2f6"),
-	CodeInk: ui.Hex("#79556c"),
+	Bubble:  ui.Hex("#f5f5f5"),
+	CodeInk: ui.Hex("#333333"),
 
 	// A light terminal: a white sheet under the page, with the tab strip a
 	// step greyer so the active tab reads as raised.
-	TermBg:    ui.Hex("#fbfbfc"),
-	TermBar:   ui.Hex("#f1f2f4"),
+	TermBg:    ui.Hex("#ffffff"),
+	TermBar:   ui.Hex("#f8f8f8"),
 	TermTab:   ui.Hex("#ffffff"),
-	TermInk:   ui.Hex("#1f2124"),
-	TermInk2:  ui.Hex("#6b6e74"),
-	TermLine:  ui.Hex("#e3e5e8"),
-	TermHover: ui.Hex("#e9ebee"),
+	TermInk:   ui.Hex("#1f1f1f"),
+	TermInk2:  ui.Hex("#666666"),
+	TermLine:  ui.Hex("#e3e3e3"),
+	TermHover: ui.Hex("#f0f0f0"),
 
-	TooltipBg:     ui.Hex("#25272b"),
-	TooltipFg:     ui.Hex("#f6f7f8"),
-	TooltipMuted:  ui.Hex("#a5a8ad"),
-	TooltipBorder: ui.Hex("#3a3c40"),
+	TooltipBg:     ui.Hex("#222222"),
+	TooltipFg:     ui.Hex("#ffffff"),
+	TooltipMuted:  ui.Hex("#b4b4b4"),
+	TooltipBorder: ui.Hex("#333333"),
 }
 
 var darkPalette = Palette{
-	Page:       ui.Hex("#17181a"),
-	Ground:     ui.Hex("#131416"),
-	Canvas:     ui.Hex("#141517"),
-	Surface:    ui.Hex("#1e2023"),
-	SurfaceHi:  ui.Hex("#25272b"),
-	Elevated:   ui.Hex("#2a2c30"),
-	Inset:      ui.Hex("#191a1c"),
-	Hover:      ui.Hex("#26282c"),
-	Hover2:     ui.Hex("#303338"),
-	Field:      ui.Hex("#26282b"),
-	Ink:        ui.Hex("#d6d9dc"),
-	Ink2:       ui.Hex("#adb3ba"),
-	Ink3:       ui.Hex("#949ca5"),
-	Line:       ui.Hex("#2c2e32"),
-	LineStrong: ui.Hex("#3a3d42"),
-	LineSoft:   ui.Hex("#232529"),
-	GridLine:   ui.Hex("#26282c"),
+	Page:       ui.Hex("#000000"),
+	Ground:     ui.Hex("#000000"),
+	Canvas:     ui.Hex("#111111"),
+	Surface:    ui.Hex("#0d0d0d"),
+	SurfaceHi:  ui.Hex("#202020"),
+	Elevated:   ui.Hex("#1a1a1a"),
+	Inset:      ui.Hex("#161616"),
+	Hover:      ui.Hex("#252525"),
+	Hover2:     ui.Hex("#343434"),
+	Field:      ui.Hex("#202020"),
+	Ink:        ui.Hex("#e6e6e6"),
+	Ink2:       ui.Hex("#b4b4b4"),
+	Ink3:       ui.Hex("#8f8f8f"),
+	Line:       ui.Hex("#1a1a1a"),
+	LineStrong: ui.Hex("#202020"),
+	LineSoft:   ui.Hex("#161616"),
+	GridLine:   ui.Hex("#1a1a1a"),
 	Stripe:     ui.Hex("#ffffff08"),
-	StripeBg:   ui.Hex("#131416"),
+	StripeBg:   ui.Hex("#000000"),
 
-	Accent:        ui.Hex("#486f9b"),
-	AccentHover:   ui.Hex("#50749e"),
-	AccentPressed: ui.Hex("#3c6089"),
-	AccentInk:     ui.Hex("#a5bfdd"),
-	AccentTint:    ui.Hex("#233140"),
-	OnAccent:      ui.Hex("#ffffff"),
+	Link:          ui.Hex("#4cb3ff"),
+	Info:          ui.Hex("#4cb3ff"),
+	InfoTint:      ui.Hex("#001a35"),
+	Focus:         ui.Hex("#666666"),
+	OverlayLine:   ui.Hex("#383838"),
+	Accent:        ui.Hex("#eeeeee"),
+	AccentHover:   ui.Hex("#ffffff"),
+	AccentPressed: ui.Hex("#cccccc"),
+	AccentInk:     ui.Hex("#eeeeee"),
+	AccentTint:    ui.Hex("#292929"),
+	OnAccent:      ui.Hex("#111111"),
 
-	Green:      ui.Hex("#3fbf74"),
-	GreenInk:   ui.Hex("#6fd69b"),
-	GreenTint:  ui.Hex("#14251b"),
-	Orange:     ui.Hex("#f59042"),
-	OrangeInk:  ui.Hex("#ffb277"),
-	OrangeTint: ui.Hex("#2a1e13"),
-	Red:        ui.Hex("#f2696e"),
-	RedInk:     ui.Hex("#ff9a9d"),
-	RedTint:    ui.Hex("#2b1719"),
-	RedLine:    ui.Hex("#47262a"),
+	Green:      ui.Hex("#80c933"),
+	GreenInk:   ui.Hex("#80c933"),
+	GreenTint:  ui.Hex("#061f00"),
+	Orange:     ui.Hex("#ffbe45"),
+	OrangeInk:  ui.Hex("#ffbe45"),
+	OrangeTint: ui.Hex("#251700"),
+	Red:        ui.Hex("#e95350"),
+	RedInk:     ui.Hex("#ff8079"),
+	RedTint:    ui.Hex("#340b0c"),
+	RedLine:    ui.Hex("#8a3334"),
 	Purple:     ui.Hex("#a98bff"),
 	PurpleTint: ui.Hex("#201a35"),
 	Teal:       ui.Hex("#4cc3da"),
 	TealTint:   ui.Hex("#11262c"),
 
-	Bubble:  ui.Hex("#29323b"),
-	CodeInk: ui.Hex("#cfaabe"),
+	Bubble:  ui.Hex("#202020"),
+	CodeInk: ui.Hex("#eeeeee"),
 
-	// The dark terminal is the same drawer one step below the page, so it
-	// still reads as a separate material.
-	TermBg:    ui.Hex("#17181a"),
-	TermBar:   ui.Hex("#1c1d1f"),
-	TermTab:   ui.Hex("#2c2e32"),
-	TermInk:   ui.Hex("#f2f3f4"),
-	TermInk2:  ui.Hex("#a5a8ad"),
-	TermLine:  ui.Hex("#2e3033"),
-	TermHover: ui.Hex("#33363a"),
+	TermBg:    ui.Hex("#0d0d0d"),
+	TermBar:   ui.Hex("#000000"),
+	TermTab:   ui.Hex("#1a1a1a"),
+	TermInk:   ui.Hex("#e6e6e6"),
+	TermInk2:  ui.Hex("#b4b4b4"),
+	TermLine:  ui.Hex("#202020"),
+	TermHover: ui.Hex("#252525"),
 
-	TooltipBg:     ui.Hex("#2b2d31"),
-	TooltipFg:     ui.Hex("#f4f5f7"),
-	TooltipMuted:  ui.Hex("#a0a4aa"),
-	TooltipBorder: ui.Hex("#3d4045"),
+	TooltipBg:     ui.Hex("#252525"),
+	TooltipFg:     ui.Hex("#eeeeee"),
+	TooltipMuted:  ui.Hex("#b4b4b4"),
+	TooltipBorder: ui.Hex("#343434"),
 }
 
 // The tokens every page reads. They hold the active palette and are
@@ -241,6 +244,11 @@ var (
 	Stripe     ui.Color
 	StripeBg   ui.Color
 
+	Link          ui.Color
+	Info          ui.Color
+	InfoTint      ui.Color
+	Focus         ui.Color
+	OverlayLine   ui.Color
 	Accent        ui.Color
 	AccentHover   ui.Color
 	AccentPressed ui.Color
@@ -351,6 +359,8 @@ func apply(p Palette, isDark bool) {
 	Line, LineStrong, LineSoft, GridLine = p.Line, p.LineStrong, p.LineSoft, p.GridLine
 	Stripe, StripeBg = p.Stripe, p.StripeBg
 
+	Link, Info, InfoTint = p.Link, p.Info, p.InfoTint
+	Focus, OverlayLine = p.Focus, p.OverlayLine
 	Accent, AccentHover, AccentPressed = p.Accent, p.AccentHover, p.AccentPressed
 	AccentInk, AccentTint, OnAccent = p.AccentInk, p.AccentTint, p.OnAccent
 
@@ -369,7 +379,7 @@ func apply(p Palette, isDark bool) {
 	Text, Muted, Faint = Ink, Ink2, Ink3
 	Hairline, HairlineStr = Line, LineStrong
 	SurfaceHov, SurfaceAct, Raised = Hover, Hover2, Elevated
-	Blue, Amber = Accent, Orange
+	Blue, Amber = Link, Orange
 
 	dark = isDark
 	set = true
@@ -398,8 +408,9 @@ func WindowBackground(dark bool) string {
 	return HexString(lightPalette.Surface)
 }
 
-// Radii, from Beautiful UI: chip 6, control 8, card 12, window 16.
+// Radii in DIPs. Reserve the largest radius for the window frame.
 const (
+	RadiusXS      float32 = 4
 	RadiusChip    float32 = 6
 	RadiusControl float32 = 8
 	RadiusCard    float32 = 12
@@ -413,82 +424,65 @@ const (
 	RadiusXl = RadiusWindow
 )
 
-// Motion. Beautiful UI uses 120–160ms eased transitions, with a stronger
-// ease for entrances and a gentle one for links. The curves are made once:
-// ui.CubicBezier returns a closure, and a row asks for one every frame it
-// draws, which allocates a closure per row per frame.
+// Share easing curves across frames.
 var (
-	CurveOut    = ui.CubicBezier(0, 0, .2, 1)
-	CurveInOut  = ui.CubicBezier(.4, 0, .2, 1)
+	CurveOut    = ui.CubicBezier(.215, .61, .355, 1)
+	CurveInOut  = ui.CubicBezier(.645, .045, .355, 1)
 	CurveStrong = ui.CubicBezier(.23, 1, .32, 1)
 	CurveLink   = ui.CubicBezier(.16, 1, .3, 1)
 
-	EaseOut       = ui.Animation{Duration: 150 * time.Millisecond, Ease: CurveOut}
-	EaseInOut     = ui.Animation{Duration: 150 * time.Millisecond, Ease: CurveInOut}
-	EaseOutStrong = ui.Animation{Duration: 140 * time.Millisecond, Ease: CurveStrong}
-	EaseLink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: CurveLink}
+	EaseOut       = ui.Animation{Duration: Fast * time.Millisecond, Ease: CurveOut}
+	EaseInOut     = ui.Animation{Duration: Base * time.Millisecond, Ease: CurveInOut}
+	EaseOutStrong = ui.Animation{Duration: Pop * time.Millisecond, Ease: CurveStrong}
+	EaseLink      = ui.Animation{Duration: Slow * time.Millisecond, Ease: CurveLink}
 )
 
 // Durations in milliseconds, for the older call sites.
 const (
-	Fast = 120
-	Base = 150
-	Slow = 240
-	Pop  = 160
+	Fast = 100
+	Base = 200
+	Slow = 300
+	Pop  = Base
 )
 
 // Typography scale, in DIPs.
 const (
-	SizeXS   float32 = 10.5
-	SizeSM   float32 = 11.5
-	SizeMD   float32 = 12.5
-	SizeBase float32 = 14
-	SizeLG   float32 = 17
-	SizeXL   float32 = 21
-	Tracking float32 = -0.01
+	SizeXS    float32 = 11
+	SizeSM    float32 = 12
+	SizeMD    float32 = 13
+	SizeBase  float32 = 14
+	SizeLG    float32 = 16
+	SizeXL    float32 = 20
+	SizeTitle float32 = 30
+	Tracking  float32 = -0.01
 )
 
-// Shadow applies Beautiful UI's layered shadow at one of four levels:
-// hairline, button, card/raised, and overlay. Each is a 1px line plus a
-// very soft lift, so nothing looks like a heavy drop shadow.
-//
-// Dark mode keeps the same four levels but leans on the hairline and a
-// deeper ambient shadow: black at 4% disappears on a dark ground.
+// Shadow adds depth without doubling the component's own border.
 func Shadow(e ui.Element, level int) ui.Element {
+	strength := float32(1)
 	if DarkMode() {
-		switch level {
-		case 1: // shadow-btn
-			return e.Shadow(0, 0, 0, 1, LineStrong).
-				Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.28))
-		case 2: // shadow-card
-			return e.Shadow(0, 0, 0, 1, Line).
-				Shadow(0, 1, 2, -1, ui.RGBA(0, 0, 0, 0.24)).
-				Shadow(0, 4, 10, -4, ui.RGBA(0, 0, 0, 0.28)).
-				Shadow(0, 8, 22, -12, ui.RGBA(0, 0, 0, 0.34))
-		case 3: // shadow-raised
-			return e.Shadow(0, 0, 0, 1, Line).
-				Shadow(0, 2, 10, -2, ui.RGBA(0, 0, 0, 0.36))
-		default: // shadow-overlay
-			return e.Shadow(0, 0, 0, 1, LineStrong).
-				Shadow(0, 10, 32, -6, ui.RGBA(0, 0, 0, 0.55))
-		}
+		strength = 2.5
 	}
+	shade := func(alpha float32) ui.Color { return ui.RGBA(0, 0, 0, alpha*strength) }
 	switch level {
-	case 1: // shadow-btn
-		return e.Shadow(0, 0, 0, 1, LineStrong).
-			Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.05))
-	case 2: // shadow-card
-		return e.Shadow(0, 0, 0, 1, Line).
-			Shadow(0, 1, 2, -1, ui.RGBA(0, 0, 0, 0.04)).
-			Shadow(0, 4, 10, -4, ui.RGBA(0, 0, 0, 0.04)).
-			Shadow(0, 8, 22, -12, ui.RGBA(0, 0, 0, 0.05))
-	case 3: // shadow-raised
-		return e.Shadow(0, 0, 0, 1, Line).
-			Shadow(0, 2, 10, -2, ui.RGBA(0, 0, 0, 0.07))
-	default: // shadow-overlay
-		return e.Shadow(0, 0, 0, 1, Line).
-			Shadow(0, 8, 28, -6, ui.RGBA(0, 0, 0, 0.16))
+	case 1: // button
+		return e.Shadow(0, 1, 2, 0, shade(.05))
+	case 2: // card
+		return e.Shadow(0, 1, 3, 0, shade(.04)).
+			Shadow(0, 4, 12, -4, shade(.07))
+	case 3: // popover
+		return e.Shadow(0, 2, 6, -2, shade(.08)).
+			Shadow(0, 8, 24, -6, shade(.12))
+	default: // dialog
+		return e.Shadow(0, 6, 16, -4, shade(.10)).
+			Shadow(0, 16, 48, -8, shade(.15))
 	}
+}
+
+// Popover separates a floating panel even when the anchor is also elevated.
+func Popover(panel ui.Element) ui.Element {
+	panel.Radius(RadiusCard).Background(Elevated).Border(1, OverlayLine)
+	return Shadow(panel, 3)
 }
 
 var fontOnce sync.Once
@@ -553,7 +547,7 @@ func buildTheme(dark bool) *ui.Theme {
 	t.Danger = Red
 	t.Warning = Orange
 	t.Success = Green
-	t.Focus = Accent
+	t.Focus = Focus
 	t.FocusRingWidth = 1.5
 	t.FocusRingOffset = 1
 	t.Inverse = TooltipBg
@@ -564,7 +558,7 @@ func buildTheme(dark bool) *ui.Theme {
 	t.Font = Sans
 	t.TooltipDelay = 400 * time.Millisecond
 	if dark {
-		t.Selection = ui.RGBA(31, 138, 247, 0.32)
+		t.Selection = ui.RGBA(76, 179, 255, 0.30)
 		t.Scrollbar = ui.RGBA(255, 255, 255, 0.28)
 		t.ScrollbarStyle = ui.ScrollbarStyle{
 			TrackWidth: 10,
@@ -576,7 +570,7 @@ func buildTheme(dark bool) *ui.Theme {
 			Active:     ui.RGBA(255, 255, 255, 0.44),
 		}
 	} else {
-		t.Selection = ui.RGBA(2, 133, 255, 0.18)
+		t.Selection = ui.RGBA(0, 118, 227, 0.16)
 		t.Scrollbar = ui.RGBA(0, 0, 0, 0.22)
 		t.ScrollbarStyle = ui.ScrollbarStyle{
 			TrackWidth: 10,

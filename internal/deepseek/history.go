@@ -200,7 +200,7 @@ func (c *Client) ResumeThread(ctx context.Context, id string, _ codex.ResumeOpti
 	if err == nil {
 		c.op.Lock()
 		defer c.op.Unlock()
-		err = c.resume(ctx, info)
+		err = c.resume(ctx, info, "", "")
 	}
 	return info, turns, err
 }
@@ -212,33 +212,55 @@ func (c *Client) StartThread(ctx context.Context, opts codex.ThreadOptions) (cod
 	if err != nil {
 		return info, err
 	}
-	if err = c.connect(ctx); err != nil {
+	mode, err := permissionMode(opts.Permission, false)
+	if err != nil {
+		return info, err
+	}
+	if err = c.connect(ctx, mode, opts.DSHTeam); err != nil {
+		return info, err
+	}
+	servers, err := c.mcpServers()
+	if err != nil {
 		return info, err
 	}
 	var res session
-	if err = c.conn.Call(ctx, "session/new", params{"cwd": cwd, "mcpServers": []any{}}, &res); err != nil {
+	if err = c.conn.Call(ctx, "session/new", params{"cwd": cwd, "mcpServers": servers}, &res); err != nil {
 		return info, err
 	}
 	if res.SessionID == "" {
 		return info, errors.New("DeepSeek 未返回 sessionId")
 	}
+	if err := c.verifyPermission(res.SessionID); err != nil {
+		return info, err
+	}
 	now := time.Now()
-	info = codex.SessionInfo{ID: "dsh:" + res.SessionID, SessionID: res.SessionID, CWD: cwd, CreatedAt: now, UpdatedAt: now, Agent: string(c.Kind()), Status: "idle"}
+	info = codex.SessionInfo{DSHManaged: mode != "", ID: "dsh:" + res.SessionID, SessionID: res.SessionID, CWD: cwd, CreatedAt: now, UpdatedAt: now, Agent: string(c.Kind()), Status: "idle"}
 	if err = c.history.save(info, nil, nil); err != nil {
 		return info, err
 	}
 	c.sessions[info.ID] = res.ConfigOptions
 	return info, nil
 }
-func (c *Client) resume(ctx context.Context, i codex.SessionInfo) error {
-	if err := c.connect(ctx); err != nil {
+func (c *Client) resume(ctx context.Context, i codex.SessionInfo, requested, team string) error {
+	mode, err := c.prepareMode(i, requested)
+	if err != nil {
+		return err
+	}
+	if err := c.connect(ctx, mode, team); err != nil {
 		return err
 	}
 	if _, ok := c.sessions[i.ID]; ok {
 		return nil
 	}
+	servers, err := c.mcpServers()
+	if err != nil {
+		return err
+	}
 	var res session
-	if err := c.conn.Call(ctx, "session/resume", params{"sessionId": i.SessionID, "cwd": i.CWD, "mcpServers": []any{}}, &res); err != nil {
+	if err := c.conn.Call(ctx, "session/resume", params{"sessionId": i.SessionID, "cwd": i.CWD, "mcpServers": servers}, &res); err != nil {
+		return err
+	}
+	if err := c.verifyPermission(i.SessionID); err != nil {
 		return err
 	}
 	c.sessions[i.ID] = res.ConfigOptions

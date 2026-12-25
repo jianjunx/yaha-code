@@ -40,6 +40,7 @@ type hookEditorState struct {
 }
 
 type hookDraft struct {
+	eventLabel                               string
 	scope, group, index                      int
 	event, matcher, command, status, timeout string
 }
@@ -181,7 +182,7 @@ func (a *App) hookSettings(c *ui.Context) {
 			}
 			doc := state.docs[scope]
 			if doc.err != nil {
-				ui.Text(c, settingsError(doc.err)).TextColor(design.Red)
+				ui.Text(c, settingsError(doc.err)).TextColor(design.RedInk)
 				return
 			}
 			if len(doc.events) == 0 {
@@ -249,7 +250,7 @@ func (a *App) hookSettings(c *ui.Context) {
 				a.hookForm(c, draft)
 			}
 			if scope == 0 && state.err != "" {
-				ui.Text(c, state.err).TextColor(design.Red)
+				ui.Text(c, state.err).TextColor(design.RedInk)
 			}
 		})
 	}
@@ -287,15 +288,18 @@ func (a *App) hookSettings(c *ui.Context) {
 func (a *App) hookForm(c *ui.Context, draft *hookDraft) {
 	kit.Hairline(c)
 	if draft.group < 0 {
-		button := ui.ButtonBase(c).Height(28).Label("触发事件")
-		button.Children(func() { ui.Text(c, "触发事件 · "+hookEventLabel(draft.event)) })
-		button.PopoverMenuButton(func(menu *ui.Menu) {
-			for _, event := range hookEvents {
-				if menu.Item(hookEventLabel(event)).Chosen() {
-					draft.event = event
-				}
+		if draft.eventLabel == "" {
+			draft.eventLabel = hookEventLabel(draft.event)
+		}
+		labels := make([]string, len(hookEvents))
+		for i, event := range hookEvents {
+			labels[i] = hookEventLabel(event)
+		}
+		settingsSelect(c, "触发事件", &draft.eventLabel, labels, func(v string) {
+			if i := slices.Index(labels, v); i >= 0 {
+				draft.event = hookEvents[i]
 			}
-		}, ui.PopoverMenuButtonOptions{})
+		})
 		ui.TextInput(c, &draft.matcher).Placeholder("匹配条件（可选）")
 	} else {
 		ui.Text(c, "触发事件 · "+hookEventLabel(draft.event)).FontWeight(600)
@@ -323,6 +327,7 @@ func (a *App) saveHookDraft(draft hookDraft, remove bool) {
 	path := state.docs[draft.scope].path
 	expected := state.docs[draft.scope].data
 	root := state.root
+	cli := a.settingsCodexClient()
 	state.busy = true
 	state.err = ""
 	go func() {
@@ -342,7 +347,7 @@ func (a *App) saveHookDraft(draft hookDraft, remove bool) {
 		if remove {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			err = deleteHookDraft(ctx, a.codexClient(), root, path, expected, draft)
+			err = deleteHookDraft(ctx, cli, root, path, expected, draft)
 		} else {
 			err = writeHookDraft(path, expected, draft, false)
 		}
@@ -367,7 +372,7 @@ func hookDraftData(path string, expected []byte, draft hookDraft, remove bool) (
 		return nil, doc.err
 	}
 	if !bytes.Equal(doc.data, expected) {
-		return nil, errors.New("钩子配置已更改，请刷新后重试")
+		return nil, errors.New("钩子配置" + "已更改，请刷新后重试")
 	}
 	groups := doc.events[draft.event]
 	if draft.group < -1 || draft.group >= len(groups) || (remove && draft.group < 0) {
@@ -447,19 +452,24 @@ func writeHookDraft(path string, expected []byte, draft hookDraft, remove bool) 
 }
 
 func writeHookFile(path string, expected, data []byte) error {
+	return writeSettingsFile(path, expected, data, "钩子配置")
+}
+
+// Write beside the target and reject edits made since the form opened.
+func writeSettingsFile(path string, expected, data []byte, label string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	mode := os.FileMode(0600)
 	if info, statErr := os.Lstat(path); statErr == nil {
 		if !info.Mode().IsRegular() {
-			return errors.New("钩子配置不是普通文件")
+			return errors.New(label + "不是普通文件")
 		}
 		mode = info.Mode().Perm()
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return statErr
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".hooks-*.json")
+	temp, err := os.CreateTemp(filepath.Dir(path), ".settings-*")
 	if err != nil {
 		return err
 	}
@@ -481,7 +491,7 @@ func writeHookFile(path string, expected, data []byte) error {
 		return err
 	}
 	if !bytes.Equal(latest, expected) {
-		return errors.New("钩子配置已更改，请刷新后重试")
+		return errors.New(label + "已更改，请刷新后重试")
 	}
 	return os.Rename(temp.Name(), path)
 }

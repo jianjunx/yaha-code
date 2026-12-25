@@ -10,8 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// overlays draws floating chrome: the toast, which is Beautiful UI's dark
-// inverse surface with a short fade-up, and the settings sheet over it.
+// overlays draws the toast and the settings sheet above the workspace.
 func (a *App) overlays(c *ui.Context) {
 	if a.notice != "" {
 		ui.Box(c).Absolute().Left(0).Right(0).Bottom(26).AlignItems(ui.Center).Justify(ui.Center).
@@ -37,8 +36,7 @@ func (a *App) overlays(c *ui.Context) {
 	a.imagePreviewDialog(c)
 }
 
-// approvalCard is the Approval Card component: a raised white card, radio
-// choices as plain rows, and a blue pill for the primary decision.
+// approvalCard groups the requested action with its available decisions.
 func (a *App) approvalCard(c *ui.Context, ap *Approval) {
 	// Closing the card answers with a decision the server accepts, or with
 	// an empty answer for a question.
@@ -56,7 +54,7 @@ func (a *App) approvalCard(c *ui.Context, ap *Approval) {
 			a.answer(ap, closeDecision)
 		}
 	}
-	card := ui.Column(c).Radius(design.RadiusCard).Background(design.Surface).Clip().Disabled(ap.Busy)
+	card := ui.Column(c).Radius(design.RadiusCard).Background(design.Elevated).Border(1, design.OverlayLine).Clip().Disabled(ap.Busy)
 	card = design.Shadow(card, 4)
 	card.Transition(ui.ElementTransition{
 		Animation: &design.EaseOutStrong,
@@ -64,13 +62,12 @@ func (a *App) approvalCard(c *ui.Context, ap *Approval) {
 		Exit:      &ui.Motion{Y: 8, Opacity: 1},
 	})
 	card.Children(func() {
-		// Header: a small tinted glyph marks the human-in-the-loop moment,
-		// the card itself stays white so it reads as part of the page.
+		// Keep the warning tint local to the approval icon and status.
 		ui.Row(c).Padding(11, 13).Gap(9).AlignItems(ui.Center).Children(func() {
 			badge := ui.Box(c).Size(22, 22).Radius(design.RadiusChip).
 				Background(design.OrangeTint).AlignItems(ui.Center).Justify(ui.Center)
 			badge.Children(func() {
-				ui.Icon(c, kit.Alert).FontSize(12).TextColor(design.Orange)
+				ui.Icon(c, kit.Alert).FontSize(12).TextColor(design.OrangeInk)
 			})
 			ui.Text(c, ap.Title).FontSize(12.8).FontWeight(600).TextColor(design.Ink).Grow(1)
 			kit.StatusTag(c, kindLabel(ap.Kind), "orange")

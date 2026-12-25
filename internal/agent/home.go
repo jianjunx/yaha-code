@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"my-codex/internal/agentapi"
+	"my-codex/internal/codex"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
@@ -24,9 +25,8 @@ func (a *App) home(c *ui.Context) {
 			if a.conn == ConnFailed {
 				a.errorBanner(c)
 			}
-			ui.Text(c, "开始新任务").AlignSelf(ui.Center).FontSize(28).FontWeight(600).TextColor(design.Ink).Margin(0, 0, 24, 0)
-			a.taskProjectBar(c)
-			a.composer(c)
+			ui.Text(c, "开始新任务").AlignSelf(ui.Center).FontSize(design.SizeTitle).FontWeight(600).TextColor(design.Ink).Margin(0, 0, 24, 0)
+			a.composerWithHeader(c, a.taskProjectBar)
 			a.homeHints(c)
 		})
 	})
@@ -34,12 +34,12 @@ func (a *App) home(c *ui.Context) {
 
 func (a *App) homeHints(c *ui.Context) {
 	hint := func(key, label string) {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.Key(c, key)
-			ui.Text(c, label).FontSize(12).TextColor(design.Ink3)
+			ui.Text(c, label).FontSize(design.SizeSM).TextColor(design.Ink2)
 		})
 	}
-	ui.Row(c).Wrap().Justify(ui.Center).Gap(18).Margin(18, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Wrap().Justify(ui.Center).Gap(20).Margin(20, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 		hint("@", "引用文件")
 		if a.agent != agentapi.KindDeepSeek {
 			hint("$", "引用技能")
@@ -113,8 +113,11 @@ func composerContextBar(c *ui.Context) ui.Element {
 		AlignItems(ui.Center).Radius(design.RadiusCard, design.RadiusCard, 0, 0).Background(design.Inset)
 }
 
-// composer gives its floating outline an opaque fill so it masks only its own bounds.
 func (a *App) composer(c *ui.Context) {
+	a.composerWithHeader(c, nil)
+}
+
+func (a *App) composerWithHeader(c *ui.Context, header func(*ui.Context)) {
 	if a.win != nil {
 		if a.mentionIndex.root != a.workdir() || a.mentionIndex.loaded.IsZero() {
 			a.ensureMentionIndex()
@@ -128,7 +131,7 @@ func (a *App) composer(c *ui.Context) {
 		}
 	}
 	outer := ui.Column(c).Key("composer:"+projectKey(a.cwd)).Radius(design.RadiusCard).
-		Border(1, design.LineStrong).Background(design.Surface).Clip()
+		Border(1, design.LineStrong).Background(design.Elevated).Clip()
 	outer = design.Shadow(outer, 2)
 	a.prepareComposer()
 	if paths := outer.DroppedFiles(); len(paths) > 0 {
@@ -140,6 +143,9 @@ func (a *App) composer(c *ui.Context) {
 		a.addAttachment(dragged.path)
 	}
 	outer.Children(func() {
+		if header != nil {
+			header(c)
+		}
 		if hasDetachedAttachments(a.attachments) {
 			ui.Row(c).Gap(6).Padding(8, 12, 0, 12).Wrap().Children(func() {
 				for i, att := range a.attachments {
@@ -155,10 +161,10 @@ func (a *App) composer(c *ui.Context) {
 			})
 		}
 
-		ui.Box(c).Padding(14, 16, 4, 16).Children(func() {
+		ui.Box(c).Padding(12, 12, 4, 12).Children(func() {
 			ta := a.composerEditor(c)
 			if ta.Focused() {
-				outer.BorderColor(design.AccentInk)
+				outer.BorderColor(design.Focus)
 			}
 			if a.focusComposer {
 				a.focusComposer = false
@@ -167,10 +173,13 @@ func (a *App) composer(c *ui.Context) {
 			a.composerPicker(c, ta)
 		})
 
-		ui.Row(c).Padding(4, 10, 10, 10).Gap(2).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(4, 12, 12, 12).Gap(4).AlignItems(ui.Center).Children(func() {
 			a.attachButton(c)
 			a.composerBranchChip(c)
 			a.permissionChip(c)
+			if a.agent == dshKind {
+				a.teamChip(c)
+			}
 			a.hookChip(c)
 			ui.Spacer(c).Grow(1)
 			a.modelChip(c)
@@ -183,7 +192,7 @@ func (a *App) composer(c *ui.Context) {
 // attachButton adds pictures and files to the next message, from the file
 // dialog or the clipboard.
 func (a *App) attachButton(c *ui.Context) {
-	b := kit.IconButtonSized(c, kit.Plus, 26, 14, design.Muted, "添加文件或图片", nil).Label("添加文件或图片")
+	b := kit.IconButtonSized(c, kit.Plus, 28, 16, design.Muted, "添加文件或图片", nil).Label("添加文件或图片")
 	services := c.Services()
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("选择文件或图片…").Chosen() {
@@ -321,15 +330,18 @@ func (a *App) attachmentNotes() string {
 	return b.String()
 }
 
+func composerMenuButton(c *ui.Context) ui.Element {
+	b := ui.ButtonBase(c).Height(28).PaddingX(8).Gap(5).AlignItems(ui.Center).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
+	return kit.Hover(b, ui.Transparent, design.Hover, design.Hover2)
+}
+
 func (a *App) permissionChip(c *ui.Context) {
-	if a.agent == agentapi.KindDeepSeek {
-		ui.Text(c, "DSH 权限").FontSize(12).TextColor(design.Ink3).Tooltip("权限由 DeepSeek Harness 的 acp 配置管理")
-		return
-	}
 	// Engines ask differently: Codex has a policy pair, Claude Code
 	// has its own enum, so the chip says what the picked engine will do.
 	label := "自定义权限"
-	if a.agent == agentapi.KindClaude {
+	if a.agent == dshKind {
+		label = dshPermission(a.dshMode).label
+	} else if a.agent == agentapi.KindClaude {
 		label = claudeModeLabel(a.claudeMode)
 	} else {
 		switch {
@@ -342,14 +354,23 @@ func (a *App) permissionChip(c *ui.Context) {
 			}
 		}
 	}
-	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).
-		Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	b := composerMenuButton(c)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(design.Ink3).SingleLine()
+		ui.Text(c, label).FontSize(design.SizeSM).TextColor(design.Ink2).SingleLine()
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
+	if a.agent == dshKind {
+		b.Tooltip(dshPermission(a.dshMode).hint + " · 下次发送时生效")
+	}
 	b.Label("权限模式").PopoverMenuButton(func(m *ui.Menu) {
+		if a.agent == dshKind {
+			for _, mode := range dshPermissions {
+				if m.Item(mode.label).Checked(mode.value == a.dshMode).Chosen() {
+					a.selectDSHPermission(mode.value)
+				}
+			}
+			return
+		}
 		if a.agent == agentapi.KindClaude {
 			for _, mode := range claudeModes {
 				mode := mode
@@ -371,6 +392,55 @@ func (a *App) permissionChip(c *ui.Context) {
 			}
 		}
 	})
+}
+
+type dshPermissionMode struct{ value, label, hint string }
+
+var dshPermissions = []dshPermissionMode{
+	{"workspace-write", "请求批准", "允许写入工作区，超出范围时请求批准"},
+	{"inherit", "跟随 DSH", "使用 Harness 原生权限配置"},
+	{"read-only", "只读", "仅允许读取，超出范围时请求批准"},
+	{"danger-full-access", "完全访问", "关闭沙箱，执行操作时不再请求批准"},
+}
+
+func dshPermission(value string) dshPermissionMode {
+	for _, mode := range dshPermissions {
+		if mode.value == value {
+			return mode
+		}
+	}
+	return dshPermissions[0]
+}
+
+func (a *App) selectDSHPermission(value string) {
+	if a.dshConfirming || value == a.dshMode {
+		return
+	}
+	if value != "danger-full-access" {
+		a.dshMode = dshPermission(value).value
+		a.saveState()
+		return
+	}
+	root := a.cwd
+	a.dshConfirming = true
+	go func() {
+		reply, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Type: mygo.MessageWarning, Title: "允许 DeepSeek Harness 完全访问？",
+			Message: "此项目中的 DeepSeek Harness 可以在工作区外修改文件、执行命令，无需再次批准。此选择将保存在项目设置中。\n\n" + root,
+			Buttons: []string{"取消", "允许完全访问"}, DefaultButton: 0, CancelButton: 0, DestructiveButtons: []int{1},
+		})
+		a.update(func() {
+			a.dshConfirming = false
+			if err != nil {
+				a.setNotice("无法确认权限，已保留原设置")
+				return
+			}
+			if reply.Button == 1 && root == a.cwd {
+				a.dshMode = value
+				a.saveState()
+			}
+		})
+	}()
 }
 
 // claudeModes are Claude Code's own permission modes, named as the CLI names
@@ -405,73 +475,95 @@ var sandboxModes = []struct{ value, label, hint string }{
 }
 
 func (a *App) modelChip(c *ui.Context) {
-	b := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(5).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	models := a.visibleModels(a.agent, a.models)
+	choice := a.choiceFor(a.agent)
+	if a.agent == dshKind {
+		choice = choice.dshDefault(models)
+	}
+	_, selected := choice.efforts(a.agent, models)
+	effortText := a.effortLabel(selected)
+	b := composerMenuButton(c)
 	b.Children(func() {
 		label := modelLabel(a.model)
 		if a.agent == agentapi.KindDeepSeek {
 			label = "DSH 默认模型"
-			if a.current != nil && a.current.Info.ID != "" {
-				label = "DSH 会话模型"
-			}
-			for _, m := range a.models {
-				if m.Model == a.model {
-					label = m.DisplayName
-				}
+			if choice.Model != "" {
+				label = displayModelID(dshKind, choice.Model)
 			}
 		}
-		ui.Text(c, strings.TrimSpace(label+" "+a.effortLabel(a.selectedEffort()))).FontSize(11.5).TextColor(design.Ink2).SingleLine()
+		for _, m := range models {
+			if m.Model == choice.Model {
+				if m.DisplayName != "" {
+					label = m.DisplayName
+				} else if a.agent == dshKind {
+					label = displayModelID(dshKind, m.Model)
+				}
+				break
+			}
+		}
+		ui.Text(c, strings.TrimSpace(label+" "+effortText)).MaxWidth(220).Ellipsis("…").FontSize(design.SizeSM).TextColor(design.Ink2).SingleLine()
 		ui.Icon(c, kit.ChevronDown).FontSize(10).TextColor(design.Faint)
 	})
 	b.Label("选择模型")
 	rowIndex := 0
 	b.PopoverMenuButton(func(m *ui.Menu) {
-		for _, mo := range a.models {
+		for _, mo := range models {
 			label := mo.DisplayName
 			if label == "" {
 				label = mo.Model
 			}
 			item := m.Item(label)
-			if a.model == mo.Model {
+			if choice.Model == mo.Model {
 				item.Content(func(content ui.MenuItemContent) {
 					ui.Row(content.Context).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(content.Context, label).TextColor(content.Text).SingleLine()
-						ui.Text(content.Context, a.effortLabel(a.selectedEffort())).TextColor(content.Muted).SingleLine()
+						ui.Text(content.Context, effortText).TextColor(content.Muted).SingleLine()
 						ui.Spacer(content.Context).Grow(1)
 						ui.Icon(content.Context, kit.Check).FontSize(13).TextColor(content.Text).Shrink(0)
 					})
 				})
 			}
 			if item.Chosen() {
-				a.model = mo.Model
-				a.effort = a.selectedEffort()
-				a.saveState()
+				a.setChoice(a.agent, models, engineChoice{Model: mo.Model, Effort: a.effort})
 			}
 		}
-		if a.agent == agentapi.KindDeepSeek && len(a.models) == 0 {
+		if a.agent == agentapi.KindDeepSeek && len(models) == 0 {
 			m.Item("首次发送后读取 DSH 模型列表").Disabled(true)
+			return
+		}
+		if a.agent == dshKind {
+			opts, current := choice.efforts(dshKind, models)
+			if len(opts) > 1 {
+				m.Separator()
+				for _, level := range opts {
+					if m.Item("思考 · " + engineEffortLabel(dshKind, level)).Checked(level == current).Chosen() {
+						choice.Effort = level
+						a.setChoice(dshKind, models, choice)
+					}
+				}
+			}
 			return
 		}
 		if opts, _ := a.modelEfforts(); len(opts) < 2 {
 			return
 		}
-		if len(a.models) > 0 {
+		if len(models) > 0 {
 			m.Separator()
 		}
 		m.Item("推理强度").Content(func(content ui.MenuItemContent) {
-			a.effortSlider(content.Context)
+			a.effortSlider(content.Context, a.agent, models, a.choiceFor(a.agent))
 		})
 	}, ui.PopoverMenuButtonOptions{Item: func(row ui.Element) {
 		// The slider follows the model rows. Separators do not call Item.
-		if rowIndex == len(a.models) {
+		if a.agent != dshKind && rowIndex == len(models) {
 			row.Background(ui.Transparent)
 		}
 		rowIndex++
 	}})
 }
 
-func (a *App) effortSlider(c *ui.Context) {
-	options, selected := a.modelEfforts()
+func (a *App) effortSlider(c *ui.Context, kind agentapi.Kind, models []codex.Model, choice engineChoice) {
+	options, selected := choice.efforts(kind, models)
 	last := len(options) - 1
 	if last < 1 {
 		return
@@ -481,10 +573,10 @@ func (a *App) effortSlider(c *ui.Context) {
 	slider := ui.SliderBase(c, &value, 0, float64(last)).Step(1).Size(152, 28).
 		PaddingX(knobSize / 2).Label("推理强度")
 	if slider.Changed() {
-		a.effort = options[int(value)]
-		a.saveState()
+		choice.Effort = options[int(value)]
+		a.setChoice(kind, models, choice)
 	}
-	slider.Tooltip("推理强度 · " + a.effortLabel(options[int(value)]))
+	slider.Tooltip("推理强度 · " + engineEffortLabel(kind, options[int(value)]))
 	slider.Draw(func(p *ui.Painter, r ui.Rect) {
 		cy := r.Y + r.H/2
 		track := ui.Rect{X: r.X, Y: cy - 9, W: r.W, H: 18}
@@ -549,14 +641,22 @@ func modelLabel(id string) string {
 }
 
 func (a *App) modelEfforts() ([]string, string) {
+	if a.agent == dshKind {
+		models := a.visibleModels(dshKind, a.models)
+		return a.choiceFor(dshKind).dshDefault(models).efforts(dshKind, models)
+	}
+	return a.choiceFor(a.agent).efforts(a.agent, a.models)
+}
+
+func (choice engineChoice) efforts(kind agentapi.Kind, models []codex.Model) ([]string, string) {
 	options := []string{"low", "medium", "high", "xhigh", "max"}
 	defaultEffort := "medium"
-	if a.agent == agentapi.KindDeepSeek {
+	if kind == agentapi.KindDeepSeek {
 		options = nil
 		defaultEffort = ""
 	}
-	for _, model := range a.models {
-		if model.Model != a.model || len(model.Efforts) == 0 {
+	for _, model := range models {
+		if model.Model != choice.Model || len(model.Efforts) == 0 {
 			continue
 		}
 		options = make([]string, 0, len(model.Efforts))
@@ -573,7 +673,7 @@ func (a *App) modelEfforts() ([]string, string) {
 	if len(options) == 0 {
 		return nil, ""
 	}
-	selected := a.effort
+	selected := choice.Effort
 	if selected == "minimal" && !slices.Contains(options, selected) && slices.Contains(options, "low") {
 		selected = "low"
 	}
@@ -597,10 +697,23 @@ func (a *App) selectedEffort() string {
 // effortLabel names the picked effort. The two engines share the ladder's
 // names, but Claude Code stops at "max", where Codex says Ultra.
 func (a *App) effortLabel(v string) string {
-	if a.agent == agentapi.KindDeepSeek && v == "off" {
+	if v == "" {
+		return ""
+	}
+	return engineEffortLabel(a.agent, v)
+}
+
+func engineEffortLabel(kind agentapi.Kind, v string) string {
+	if kind == dshKind && v == "minimal" {
+		return "极低"
+	}
+	if kind == dshKind && v == "" {
+		return "默认"
+	}
+	if kind == agentapi.KindDeepSeek && v == "off" {
 		return "关闭"
 	}
-	if (a.agent == agentapi.KindClaude || a.agent == agentapi.KindDeepSeek) && v == "max" {
+	if (kind == agentapi.KindClaude || kind == agentapi.KindDeepSeek) && v == "max" {
 		return "最高"
 	}
 	return effortLabel(v)

@@ -90,12 +90,12 @@ func catalogItems(catalog engineCatalog) []codex.UserPart {
 // the honest thing is to report what the session actually loaded.
 func (a *App) claudeExtensions(c *ui.Context) {
 	catalog, ok := a.currentCatalog()
-	if !ok {
-		ui.Text(c, "这个会话还没有报告它的扩展。等它连上 Claude Code 之后再打开这一页。").
-			TextColor(design.Muted).Selectable()
-		return
-	}
 	settingsCard(c, kit.Wrench, "Claude Code 扩展", nil, func() {
+		if !a.claudeSession() || !ok {
+			ui.Text(c, "打开 Claude Code 会话后，可查看该会话加载的插件、MCP 服务与技能。").
+				TextColor(design.Muted).FontSize(design.SizeSM).Selectable()
+			return
+		}
 		ui.Text(c, "插件、MCP 服务与技能由 Claude Code 自己从 ~/.claude 读取，这里只列出本会话实际加载了什么。").
 			TextColor(design.Muted).FontSize(12).Selectable()
 		line := func(label, value string) {

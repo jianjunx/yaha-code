@@ -29,7 +29,7 @@ func (a *App) appearanceTile(c *ui.Context, ap appearance) {
 			if active {
 				dot.Border(4, design.Accent)
 			} else {
-				dot.Border(1, design.LineStrong)
+				dot.Border(1, design.Focus)
 			}
 			ui.Text(c, ap.label).FontSize(12).FontWeight(500).TextColor(design.Ink).
 				SingleLine().Ellipsis("…")

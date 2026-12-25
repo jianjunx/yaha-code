@@ -49,10 +49,7 @@ func (c *Client) publishModels(id string, options []option) {
 		if m.IsDefault {
 			m.DefaultEffort = effort.CurrentValue
 			for _, e := range effort.choices() {
-				m.Efforts = append(m.Efforts, struct {
-					Effort      string `json:"reasoningEffort"`
-					Description string `json:"description"`
-				}{e.Value, e.Description})
+				m.Efforts = append(m.Efforts, codex.ReasoningEffort{Effort: e.Value, Description: e.Description})
 			}
 		}
 		models = append(models, m)
@@ -65,14 +62,18 @@ func (c *Client) publishModels(id string, options []option) {
 
 func (c *Client) configure(ctx context.Context, id, sid string, opts codex.TurnOptions) error {
 	for _, setting := range []struct{ name, value string }{{"model", opts.Model}, {"reasoning_effort", opts.Effort}} {
-		if setting.value == "" {
+		o := find(c.sessions[id], setting.name)
+		// Empty is a real ACP value only for models offering provider default.
+		if setting.value == "" && (setting.name == "model" || opts.Model == "") {
 			continue
 		}
-		o := find(c.sessions[id], setting.name)
 		if setting.value == o.CurrentValue {
 			continue
 		}
 		if !slices.ContainsFunc(o.choices(), func(v choice) bool { return v.Value == setting.value }) {
+			if setting.value == "" {
+				continue
+			}
 			c.publishModels(id, c.sessions[id])
 			return fmt.Errorf("DeepSeek 不支持该选项 %s，请重新选择", setting.name)
 		}

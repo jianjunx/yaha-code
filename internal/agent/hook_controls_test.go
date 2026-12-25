@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"my-codex/internal/agentapi"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -54,6 +56,7 @@ func TestExtensionSwitchWritesChangedValue(t *testing.T) {
 
 func TestComposerHookPanel(t *testing.T) {
 	a := New()
+	a.agent = agentapi.KindCodex
 	a.cwd = t.TempDir()
 	a.collapsed = true
 	path := filepath.Join(a.cwd, ".codex", "hooks.json")
@@ -196,6 +199,7 @@ func TestProjectHookPathFilter(t *testing.T) {
 		}
 	}
 	a := New()
+	a.agent = agentapi.KindCodex
 	a.cwd = root
 	for _, hooks := range [][]hookEntry{nil, {{Source: "user", SourcePath: local}}, {{Source: "project", SourcePath: filepath.Join(root, "nested", ".codex", "hooks.json")}}} {
 		a.hookReview = &hookReview{root: root, hooks: hooks}
@@ -242,6 +246,7 @@ func TestProjectHookPresence(t *testing.T) {
 
 func TestLocalHooksKeepEntryOnRPCFailure(t *testing.T) {
 	a := New()
+	a.agent = agentapi.KindCodex
 	a.cwd = t.TempDir()
 	a.hookReview = &hookReview{root: a.cwd, local: true, err: "Codex 响应超时，可重试。"}
 	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Justify(ui.End).Children(func() { a.composer(c) }) }, 650, 500)
@@ -319,6 +324,7 @@ func TestHookEnableTrustsOnlyTheSelectedVersion(t *testing.T) {
 
 func TestProjectHookMenuHasOneCompactRowPerHook(t *testing.T) {
 	a := New()
+	a.agent = agentapi.KindCodex
 	a.cwd = t.TempDir()
 	a.hookReview = &hookReview{root: a.cwd, local: true}
 	for _, event := range []string{"preToolUse", "postToolUse", "sessionStart", "userPromptSubmit", "subagentStart", "subagentStop", "stop"} {

@@ -460,7 +460,7 @@ func (a *App) chevron(c *ui.Context, open, show bool) {
 // treeRows draws a folder's children, and theirs where a folder is open.
 func (a *App) treeRows(c *ui.Context, dir string, depth int) {
 	if err := a.treeErr[dir]; err != "" {
-		ui.Text(c, shortErr(err)).FontSize(10.8).TextColor(design.Red).
+		ui.Text(c, shortErr(err)).FontSize(10.8).TextColor(design.RedInk).
 			Padding(2, float32(depth)*treeIndent+30).MaxLines(4)
 		return
 	}
@@ -1182,13 +1182,13 @@ func (a *App) revealFile(path string) {
 func changeColor(ch workspace.Change) ui.Color {
 	switch {
 	case ch.Conflict:
-		return design.Red
+		return design.RedInk
 	case ch.Untracked:
-		return design.Green
+		return design.GreenInk
 	case strings.Contains(ch.XY, "D"):
-		return design.Red
+		return design.RedInk
 	case strings.Contains(ch.XY, "A"):
-		return design.Green
+		return design.GreenInk
 	}
-	return design.Orange
+	return design.OrangeInk
 }

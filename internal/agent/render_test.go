@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
+	"my-codex/internal/deepseek"
 	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo/ui"
@@ -30,6 +32,11 @@ func TestRenderScreens(t *testing.T) {
 	a.sideW = defaultSidebarWidth
 	a.cwd = "/Users/jj/Documents/projects/my-codex"
 	a.conn = ConnReady
+	a.agent = agentapi.KindCodex
+	for _, kind := range engineKinds {
+		a.backends[kind] = stubEngine{kind}
+	}
+	a.cli = a.backends[a.agent]
 	a.account = codex.Account{Type: "chatgpt", Email: "liuwei99120@gmail.com", PlanType: "pro"}
 	a.models = []codex.Model{
 		{Model: "gpt-6.1-terra", DisplayName: "GPT-6.1 Terra", IsDefault: true, Description: "日常默认，速度快"},
@@ -62,6 +69,29 @@ func TestRenderScreens(t *testing.T) {
 	}
 	writeDark("home-dark.png", 1180, 820)
 
+	original := a
+	a = New()
+	a.cwd, a.agent, a.backends, a.cli, a.conn = original.cwd, dshKind, original.backends, original.backends[dshKind], ConnReady
+	a.collapsed, a.themeMode = true, "light"
+	a.gitWorkdir, a.git.Repo, a.git.Branch = a.cwd, true, "feature/v0.2.0"
+	for _, state := range []string{"off", "on"} {
+		a.dshTeam = state
+		write("team-"+state+".png", 800, 440)
+		writeDark("team-"+state+"-dark.png", 800, 440)
+	}
+	a = original
+
+	// Check the installation and upgrade actions together in a small window.
+	delete(a.backends, agentapi.KindDeepSeek)
+	u := a.updateFor(agentapi.KindClaude)
+	u.current, u.latest = "2.1.0", "2.2.0"
+	a.agentPickerOpen = true
+	write("picker.png", 960, 560)
+	writeDark("picker-dark.png", 960, 560)
+	a.agentPickerOpen = false
+	a.backends[agentapi.KindDeepSeek] = stubEngine{agentapi.KindDeepSeek}
+	delete(a.engineUpdates, agentapi.KindClaude)
+
 	// The composer with attachments and a draft.
 	a.draft = "看这张截图，把工具栏的对齐问题改掉"
 	a.attachments = []Attachment{
@@ -74,7 +104,7 @@ func TestRenderScreens(t *testing.T) {
 
 	// A conversation with the pieces the agent produces.
 	info := codex.SessionInfo{
-		ID: "thr_demo", CWD: a.cwd, Branch: "feature/1.1.25",
+		ID: "thr_demo", Agent: string(a.agent), CWD: a.cwd, Branch: "feature/1.1.25",
 		Preview: "帮我加一个 /healthz 探针", Name: "加一个 /healthz 探针",
 		UpdatedAt: time.Now(),
 	}
@@ -89,7 +119,8 @@ func TestRenderScreens(t *testing.T) {
 		{ID: "thr_nex", CWD: "/Users/jj/Documents/projects/nex", Name: "统一错误弹窗提示", UpdatedAt: time.Now().Add(-3 * 24 * time.Hour)},
 		{ID: "thr_nex2", CWD: "/Users/jj/Documents/projects/nex", Name: "Check Git status", UpdatedAt: time.Now().Add(-4 * 24 * time.Hour)},
 	}
-	for _, o := range other {
+	for i, o := range other {
+		o.Agent = string(engineKinds[i%len(engineKinds)])
 		a.ensureSession(o)
 	}
 	a.order = []string{"thr_demo", "thr_fes", "thr_fes2", "thr_nex", "thr_nex2"}
@@ -164,7 +195,8 @@ func TestRenderScreens(t *testing.T) {
 		{ID: "thr_t7", CWD: a.cwd, Name: "评估 PHP 昨日披露漏洞", UpdatedAt: time.Now().Add(-50 * time.Hour)},
 		{ID: "thr_t8", CWD: a.cwd, Name: "提交 Git 暂存更改", UpdatedAt: time.Now().Add(-60 * time.Hour)},
 	}
-	for _, o := range tail {
+	for i, o := range tail {
+		o.Agent = string(engineKinds[(i+1)%len(engineKinds)])
 		a.ensureSession(o)
 		a.order = append(a.order, o.ID)
 	}
@@ -402,8 +434,10 @@ func TestRenderScreens(t *testing.T) {
 
 	// The welcome screen with the terminal open under the composer.
 	a2 := New()
+	a2.models = a.models
 	a2.cwd = a.cwd
 	a2.conn = ConnReady
+	a2.agent, a2.backends, a2.cli = a.agent, a.backends, a.cli
 	a2.themeMode = "light"
 	a2.termOpen = true
 	t2 := &termTab{Name: "zsh", Term: terminalFixture(t, output)}
@@ -429,21 +463,82 @@ func TestRenderScreens(t *testing.T) {
 
 	// The settings sheet: the appearances, the editor and the agent's
 	// choices, over the window they belong to.
-	a3.settingsOpen = true
-	a3.settingsTab = 0
+	a3.conn = ConnReady
+	a3.agent, a3.backends, a3.cli = a2.agent, a2.backends, a2.cli
+	a3.models = a2.models
+	a3.engineInfos[agentapi.KindClaude] = engineInfo{models: []codex.Model{
+		{DisplayName: "默认", IsDefault: true}, {Model: "sonnet", DisplayName: "Sonnet"},
+		{Model: "opus", DisplayName: "Opus"}, {Model: "haiku", DisplayName: "Haiku"},
+	}}
+	a3.openSettings(settingsAppearance)
 	a3.themeMode = "light"
 	write("settings.png", 1180, 820)
-	a3.settingsTab = 2
-	a3.themeMode = "dark"
-	write("settings-dark.png", 1180, 820)
+	writeDark("settings-appearance-dark.png", 960, 560)
+	for i, kind := range engineKinds {
+		a3.selectSettingsTab(settingsFirstAgent + i)
+		if kind == dshKind {
+			a3.providers.data.Providers = []deepseek.Provider{
+				{ID: officialDSH, Source: "acp", Inherited: true},
+				{ID: "company", Source: "home", Name: "团队网关", API: "openai-completions", URL: "https://gateway.example/v1", Stored: true, Models: []deepseek.ProviderModel{{ID: "qwen", Name: "Qwen", Efforts: []string{"low", "medium", "high"}}, {ID: "glm", Name: "GLM"}}},
+				{ID: "openai", Source: "web", Name: "OpenAI", Inherited: true},
+			}
+			a3.providers.expanded = "company"
+			a3.editProvider(a3.providers.data.Providers[1], false)
+			write("settings-provider.png", 1180, 820)
+			writeDark("settings-provider-dark.png", 960, 560)
+			a3.settingsForm.provider.models = true
+			a3.settingsForm.provider.editing = 0
+			a3.settingsForm.provider.advanced = true
+			write("settings-provider-models.png", 1180, 820)
+			picker := &modelPicker{direct: true, limit: 40}
+			picker.populate([]deepseek.ProviderModel{{ID: "qwen"}, {ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash"}, {ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro"}, {ID: "glm"}, {ID: "kimi-k2.5", Name: "Kimi K2.5"}}, a3.settingsForm.provider.p.Models)
+			picker.rows[0].checked = true
+			picker.rows[1].checked = true
+			a3.settingsForm.provider.picker = picker
+			write("settings-provider-picker.png", 1180, 820)
+			writeDark("settings-provider-picker-dark.png", 960, 560)
+			a3.settingsForm = nil
+			a3.settingsSection = sectionPlugins
+			a3.dshPlugins.entries = []deepseek.Plugin{{ID: "@deepseek-ai/dsh-timeline", Title: "时间线", Enabled: true}, {ID: "@deepseek-ai/dsh-subagent-codex", Title: "Codex 子智能体", Spec: "@deepseek-ai/dsh-subagent-codex@0.3.0-rc.4"}}
+			write("settings-dsh-plugins.png", 1180, 820)
+			a3.settingsSection = sectionTeam
+			writeDark("settings-dsh-team.png", 960, 560)
+			a3.settingsSection = sectionModels
+		}
+		write("settings-"+string(kind)+".png", 1180, 820)
+		writeDark("settings-"+string(kind)+"-dark.png", 960, 560)
+		if kind == agentapi.KindClaude {
+			a3.settingsSection = sectionMCP
+			a3.preferences[kind] = agentapi.Preferences{Servers: []agentapi.MCPServer{
+				{Name: "docs", URL: "https://example.com/mcp"}, {Name: "workspace", Command: "node", Disabled: true},
+			}}
+			write("settings-mcp.png", 1180, 820)
+			a3.settingsForm = &settingsForm{}
+			writeDark("settings-mcp-edit.png", 960, 560)
+			a3.settingsForm = nil
+			a3.settingsSection = sectionSkills
+			a3.localSkills = localSkillList{kind: kind, root: a3.cwd, skills: []settingsSkill{
+				{Name: "code-review", Path: a3.cwd + "/.claude/skills/code-review/SKILL.md"},
+				{Name: "release-notes", Path: a3.cwd + "/.claude/skills/release-notes/SKILL.md"},
+			}}
+			write("settings-skills.png", 1180, 820)
+			a3.settingsForm = &settingsForm{}
+			write("settings-skill-new.png", 1180, 820)
+			a3.settingsForm = nil
+		}
+		a3.selectAgentSection(sectionPermissions)
+		write("settings-"+string(kind)+"-permissions.png", 1180, 820)
+	}
+	a3.selectSettingsTab(settingsFirstAgent)
+	writeDark("settings-dark.png", 1180, 820)
 	a3.autoSave = "delay"
-	a3.settingsTab = 1
+	a3.selectSettingsTab(settingsEditor)
 	a3.themeMode = "light"
 	write("settings-editor.png", 1180, 820)
-	a3.settingsTab = 3
+	a3.selectSettingsTab(settingsWorkspace)
 	a3.themeMode = "light"
 	write("settings-workspace.png", 1180, 820)
-	a3.settingsTab = 4
+	a3.selectSettingsTab(settingsAbout)
 	a3.themeMode = "dark"
 	write("settings-about.png", 1180, 820)
 }

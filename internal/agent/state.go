@@ -3,15 +3,20 @@ package agent
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"my-codex/internal/agentapi"
 )
 
 // state is the little that survives a launch: the thread to reopen, the
 // choices the composer shows, and what each project left open.
 type state struct {
+	AgentPreferences map[agentapi.Kind]agentapi.Preferences `json:"agentPreferences,omitempty"`
+
 	LastThread       string `json:"lastThread"`
 	Model            string `json:"model"`
 	Effort           string `json:"effort"`
@@ -160,6 +165,7 @@ func (a *App) saveState() {
 		return
 	}
 	st := state{
+		AgentPreferences:        maps.Clone(a.preferences),
 		GitHistoryLayoutVersion: 1,
 		LastThread:              a.lastThread,
 		Model:                   a.model,

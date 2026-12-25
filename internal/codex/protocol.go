@@ -69,6 +69,10 @@ type SessionInfo struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	CreatedAt time.Time `json:"createdAt"`
 	Archived  bool      `json:"archived"`
+	// DSHManaged marks sessions with a previous permission override. Their
+	// pinned preset must be reset explicitly when following Harness again.
+	DSHManaged bool `json:"dshManaged,omitempty"`
+
 	// Agent names the engine this thread belongs to. It is not part of the
 	// app-server's payload: the window sets it from the backend that listed
 	// the thread, so two engines can share one sidebar.
@@ -183,6 +187,7 @@ type ThreadOptions struct {
 	// Permission is the engine's own mode, for one whose enum the pair above
 	// cannot spell.
 	Permission string
+	DSHTeam    string
 }
 
 type threadSettings struct {
@@ -371,6 +376,7 @@ type TurnOptions struct {
 	// Permission is the engine's own mode word when it has one — Claude Code
 	// names its modes itself, and its enum is not a pair of policies.
 	Permission string
+	DSHTeam    string
 	// Images are absolute paths to pictures the model should look at, as
 	// pasted screenshots and attached files.
 	Images []string
@@ -463,20 +469,22 @@ func (c *Client) DeleteThread(ctx context.Context, threadID string) error {
 	return c.Call(ctx, "thread/delete", map[string]any{"threadId": threadID}, nil)
 }
 
+type ReasoningEffort = struct {
+	Effort      string `json:"reasoningEffort"`
+	Description string `json:"description"`
+}
+
 // Model describes one entry of the model picker.
 type Model struct {
-	ID            string `json:"id"`
-	Model         string `json:"model"`
-	DisplayName   string `json:"displayName"`
-	Description   string `json:"description"`
-	IsDefault     bool   `json:"isDefault"`
-	DefaultEffort string `json:"defaultReasoningEffort"`
-	Hidden        bool   `json:"hidden"`
-	ContextWindow int    `json:"modelContextWindow"`
-	Efforts       []struct {
-		Effort      string `json:"reasoningEffort"`
-		Description string `json:"description"`
-	} `json:"supportedReasoningEfforts"`
+	ID            string            `json:"id"`
+	Model         string            `json:"model"`
+	DisplayName   string            `json:"displayName"`
+	Description   string            `json:"description"`
+	IsDefault     bool              `json:"isDefault"`
+	DefaultEffort string            `json:"defaultReasoningEffort"`
+	Hidden        bool              `json:"hidden"`
+	ContextWindow int               `json:"modelContextWindow"`
+	Efforts       []ReasoningEffort `json:"supportedReasoningEfforts"`
 }
 
 // ListModels returns the models the account can use.

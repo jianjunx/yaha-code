@@ -33,8 +33,8 @@ func (a *App) engineRow(c *ui.Context, k agentapi.Kind) {
 	if !ready {
 		ink = design.Muted
 	}
-	ui.Row(c).FillWidth().Height(34).AlignItems(ui.Center).Gap(4).PaddingX(4).Children(func() {
-		b := ui.ButtonBase(c).Grow(1).Height(32).Justify(ui.Start).Radius(design.RadiusControl).PaddingX(6).Gap(7).AlignItems(ui.Center).Label(name).Disabled(!ready)
+	ui.Row(c).FillWidth().Height(36).AlignItems(ui.Center).Gap(6).PaddingX(4).Children(func() {
+		b := ui.ButtonBase(c).Grow(1).Height(32).Justify(ui.Start).Radius(design.RadiusControl).PaddingX(6).Gap(7).AlignItems(ui.Center).Label(name).Disabled(!ready).DimDisabled(false)
 		if ready {
 			b.Cursor(ui.CursorPointer).AccessSelected(a.agent == k)
 			hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
@@ -50,7 +50,7 @@ func (a *App) engineRow(c *ui.Context, k agentapi.Kind) {
 				ui.Box(c).Width(12)
 			}
 			ui.Icon(c, engineIcon(k)).FontSize(15).TextColor(ink)
-			ui.Text(c, name).FontSize(13).TextColor(ink).SingleLine().Ellipsis("…").Shrink(1)
+			ui.Text(c, name).FontSize(design.SizeMD).TextColor(ink).SingleLine().Ellipsis("…").Shrink(1)
 		})
 		action := "安装"
 		if ready {
@@ -60,17 +60,23 @@ func (a *App) engineRow(c *ui.Context, k agentapi.Kind) {
 		case u.busy:
 			ui.Box(c).Size(48, 24).Center().Children(func() { ui.Spinner(c).Size(15, 15).TextColor(design.AccentInk).Label("正在" + action + name) })
 		case u.restart:
-			ui.Text(c, "重启生效").FontSize(11.5).TextColor(design.Ink3).Tooltip("已升级至 " + u.latest)
+			ui.Text(c, "重启生效").FontSize(design.SizeSM).TextColor(design.Ink2).Tooltip("已升级至 " + u.latest)
 		case a.conn != ConnConnecting && (!ready || agentinstall.Newer(u.latest, u.current)):
 			button := ui.ButtonBase(c).Size(48, 24).Center().Radius(design.RadiusChip).Cursor(ui.CursorPointer).Label(action + name)
-			hoverSurface(button, design.AccentTint, design.Hover2, design.Hover)
+			fg := design.OnAccent
+			if ready {
+				fg = design.Ink
+				hoverSurface(button, design.Field, design.Hover, design.Hover2)
+			} else {
+				hoverSurface(button, design.Accent, design.AccentHover, design.AccentPressed)
+			}
 			button.OnClick(func() { a.installEngine(k) })
 			if ready {
 				button.Tooltip(u.current + " → " + u.latest + "，重启后生效")
 			} else {
 				button.Tooltip("通过 npm 全局安装，权限不足时改用应用目录")
 			}
-			button.Children(func() { ui.Text(c, action).FontSize(12).FontWeight(500).TextColor(design.AccentInk) })
+			button.Children(func() { ui.Text(c, action).FontSize(design.SizeSM).FontWeight(500).TextColor(fg) })
 		}
 	})
 	if u.failure != "" {
@@ -170,6 +176,7 @@ func (a *App) installEngine(k agentapi.Kind) {
 			u.current = version
 			u.nextCheck = time.Now().Add(30 * time.Minute)
 			a.backends[k] = cli
+			a.applyPreferences(k)
 			for i := len(live) - 1; i >= 0; i-- {
 				info := live[i]
 				info.Agent = string(k)
@@ -184,6 +191,8 @@ func (a *App) installEngine(k agentapi.Kind) {
 				a.conn, a.engineMissing, a.errText = ConnReady, false, ""
 				a.switchEngine(k)
 				a.saveState()
+			} else {
+				a.refreshAgentInfo(k)
 			}
 			a.setNotice(agentLabel(k) + " " + version + " 已安装" + suffix)
 		})

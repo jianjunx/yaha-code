@@ -37,14 +37,16 @@ type Client struct {
 	dir  string
 	env  []string
 
-	mu       sync.Mutex
-	saveMu   sync.Mutex
-	procs    map[string]*sessionProc
-	settings map[string]codex.ThreadOptions
-	controls map[int64]pendingControl
-	rules    map[string][]sessionRule
-	nextReq  atomic.Int64
-	closed   bool
+	mu          sync.Mutex
+	preferences agentapi.Preferences
+	mcpConfig   string
+	saveMu      sync.Mutex
+	procs       map[string]*sessionProc
+	settings    map[string]codex.ThreadOptions
+	controls    map[int64]pendingControl
+	rules       map[string][]sessionRule
+	nextReq     atomic.Int64
+	closed      bool
 
 	notify  func(string, json.RawMessage)
 	request func(codex.ServerRequest)
@@ -172,7 +174,7 @@ func (c *Client) ListThreads(ctx context.Context, archived bool, limit int) ([]c
 
 // StartThread reserves a session id; the CLI starts with the first turn.
 func (c *Client) StartThread(ctx context.Context, opts codex.ThreadOptions) (codex.SessionInfo, error) {
-	opts.Model = claudeModel(opts.Model)
+	opts.Model = c.selectedModel(opts.Model)
 	id := newUUID()
 	if opts.CWD == "" {
 		opts.CWD = c.dir
@@ -375,7 +377,7 @@ func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts code
 	if !validSessionID(threadID) {
 		return "", errors.New("会话 id 不是 Claude Code 的会话编号")
 	}
-	opts.Model = claudeModel(opts.Model)
+	opts.Model = c.selectedModel(opts.Model)
 	p, err := c.ensureProc(threadID, opts)
 	if err != nil {
 		return "", err
@@ -923,10 +925,19 @@ func launchEnvFor(base, inherited []string) []string {
 	return append(append([]string{}, base...), "ENABLE_TOOL_SEARCH=false")
 }
 
-// claudeModel keeps a model id the CLI can route. The composer's model
-// outlives an engine switch, so a Codex id can reach this layer, and the
-// CLI answers such a request with a 400 from the model API instead of a
-// local error. Dropping it lets the CLI use its configured model.
+// Only explicitly added model IDs can bypass the CLI alias check.
+func (c *Client) selectedModel(model string) string {
+	c.mu.Lock()
+	models := c.preferences.Models
+	c.mu.Unlock()
+	for _, entry := range models {
+		if entry.Custom && !entry.Hidden && entry.ID == model {
+			return model
+		}
+	}
+	return claudeModel(model)
+}
+
 func claudeModel(model string) string {
 	return claudeModelWith(model, configuredModel())
 }

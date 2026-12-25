@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Beautiful UI ships Inter for interface copy and JetBrains Mono for code.
+// Use Inter for interface copy and JetBrains Mono for code.
 // The faces are embedded so the desktop app does not depend on what the
 // machine happens to have installed.
 //

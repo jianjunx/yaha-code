@@ -37,7 +37,7 @@ func StatusMark(c *ui.Context, ic *ui.SVG, size float32, color ui.Color, busy bo
 		return e
 	}
 	p := e.Loop("pulse", 1100*time.Millisecond, ui.EaseInOut)
-	e.Opacity(0.45 + 0.55*(1-abs(2*p-1)))
+	e.Opacity(0.72 + 0.28*(1-abs(2*p-1)))
 	return e
 }
 
@@ -77,9 +77,9 @@ func loadingState(c *ui.Context, label string, started time.Time, thinking bool)
 		spans := make([]ui.Span, 0, len(chars))
 		for i, ch := range chars {
 			intensity := max(float32(0), 1-float32(math.Abs(float64(float32(i)/float32(max(1, len(chars)-1))-(phase*1.6-.3))))/.3)
-			spans = append(spans, ui.Span{Text: string(ch), Color: design.Ink3.Mix(design.Ink, intensity)})
+			spans = append(spans, ui.Span{Text: string(ch), Color: design.Ink2.Mix(design.Ink, intensity)})
 		}
 		ui.RichText(c, spans...).FontSize(12.5).SingleLine()
-		ui.Text(c, fmt.Sprintf("%.1fs", elapsed)).Font(design.Mono).FontSize(11).TextColor(design.Ink3)
+		ui.Text(c, fmt.Sprintf("%.1fs", elapsed)).Font(design.Mono).FontSize(design.SizeXS).TextColor(design.Ink2)
 	})
 }

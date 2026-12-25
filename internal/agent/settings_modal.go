@@ -16,21 +16,44 @@ import (
 // stamping step, and a number that drifts is worse than a plain one.
 const appVersion = "0.1.0"
 
-// settingsCat is one page of the settings sheet: a nav entry and what it
-// draws.
-type settingsCat struct {
+// Software pages have stable IDs. Agent pages follow engineKinds, even if
+// an unavailable engine is omitted from the navigation.
+const (
+	settingsAppearance = iota
+	settingsEditor
+	settingsAbout
+	settingsWorkspace
+	settingsFirstAgent
+)
+
+var softwarePages = []struct {
+	tab   int
 	label string
 	icon  *ui.SVG
+}{
+	{settingsAppearance, "外观", kit.CircleHalf},
+	{settingsEditor, "编辑器", kit.FileCode},
+	{settingsWorkspace, "工作区", kit.Folder},
+	{settingsAbout, "关于", kit.Book},
 }
 
-var settingsCats = []settingsCat{
-	{"外观", kit.CircleHalf},
-	{"编辑器", kit.FileCode},
-	{"智能体", kit.CPU},
-	{"工作区", kit.Folder},
-	{"关于", kit.Book},
-	{"钩子", kit.Wrench},
-	{"插件", kit.Layers},
+func (a *App) settingsEngine(tab int) agentapi.Kind {
+	i := tab - settingsFirstAgent
+	if i < 0 || i >= len(engineKinds) || !a.agentReady(engineKinds[i]) {
+		return agentapi.KindNone
+	}
+	return engineKinds[i]
+}
+
+func (a *App) selectSettingsTab(tab int) {
+	if tab < 0 || tab >= settingsFirstAgent && a.settingsEngine(tab) == agentapi.KindNone {
+		tab = settingsAppearance
+	}
+	a.settingsTab, a.settingsSection = tab, sectionModels
+	if a.settingsEngine(tab) == dshKind {
+		a.loadProviders()
+	}
+	a.settingsForm, a.settingsQuery = nil, ""
 }
 
 // autoSaveModes are the choices of the editor's auto-save, in the order
@@ -81,9 +104,6 @@ func normalizeAutoSaveDelay(ms int) int {
 // openSettings shows the sheet on a page of it, the way ⌘, does with the
 // page the gear's menu last named.
 func (a *App) openSettings(cat int) {
-	if cat < 0 || cat >= len(settingsCats) {
-		cat = 0
-	}
 	a.settingsOpen = true
 	a.selectSettingsTab(cat)
 }
@@ -95,7 +115,7 @@ func (a *App) toggleSettings() {
 		a.closeSettings()
 		return
 	}
-	a.openSettings(0)
+	a.openSettings(settingsAppearance)
 }
 
 // closeSettings puts the sheet away and hands the keyboard back where it
@@ -106,6 +126,7 @@ func (a *App) closeSettings() {
 		return
 	}
 	a.settingsOpen = false
+	a.settingsForm, a.settingsQuery = nil, ""
 	if t := a.activeTab(); t != nil && t.Kind == TabFile && t.Ed != nil {
 		a.focusCode = t.key()
 	}
@@ -116,14 +137,18 @@ func (a *App) closeSettings() {
 // leaves without touching anything, so a sheet opened by mistake costs
 // nothing.
 func (a *App) settingsModal(c *ui.Context) {
+	kind := a.settingsEngine(a.settingsTab)
+	if a.settingsTab >= settingsFirstAgent && kind == agentapi.KindNone {
+		a.selectSettingsTab(settingsAppearance)
+	}
 	overlay := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 		AlignItems(ui.Center).Justify(ui.Center)
 	overlay.Children(func() {
 		ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 			Background(scrimColor()).OnClick(a.closeSettings)
-		card := ui.Column(c).Width(760).Height(540).MaxHeightPercent(92).ZIndex(1).
-			Radius(design.RadiusWindow).Background(design.Surface).
-			Border(1, design.Line).Clip()
+		card := ui.Column(c).Width(1040).Height(760).MaxWidthPercent(94).MaxHeightPercent(92).ZIndex(1).
+			Radius(design.RadiusWindow).Background(design.Elevated).
+			Border(1, design.LineStrong).Clip()
 		card = design.Shadow(card, 4)
 		// The card holds the keyboard while the sheet is up: the editor
 		// under it keeps its own focus otherwise, and a sheet that lets
@@ -139,10 +164,15 @@ func (a *App) settingsModal(c *ui.Context) {
 			kit.Hairline(c)
 			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				a.settingsNav(c)
-				ui.Column(c).Grow(1).Children(func() {
-					kit.Hairline(c)
-					ui.Scroll(c).Grow(1).Children(func() {
-						ui.Column(c).Gap(14).Padding(16, 18, 20, 18).
+				ui.Column(c).Key(a.settingsTab).Grow(1).Background(design.Inset).Children(func() {
+					if kind != agentapi.KindNone {
+						a.agentSettingsHeader(c, kind)
+					}
+					ui.Scroll(c).Key(struct {
+						Section int
+						Form    *settingsForm
+					}{a.settingsSection, a.settingsForm}).Grow(1).Children(func() {
+						ui.Column(c).Gap(16).Padding(20).
 							Children(func() { a.settingsPage(c) })
 					})
 				})
@@ -151,67 +181,84 @@ func (a *App) settingsModal(c *ui.Context) {
 	})
 }
 
-// scrimColor is the wash over the window: heavier in the dark, where a
-// light scrim would glow.
 func scrimColor() ui.Color {
-	if design.DarkMode() {
-		return ui.RGBA(0, 0, 0, .52)
-	}
-	return ui.RGBA(20, 24, 31, .28)
+	return ui.RGBA(0, 0, 0, .44)
 }
 
 func (a *App) settingsHeader(c *ui.Context) {
-	ui.Row(c).Height(50).Padding(0, 12, 0, 12).Gap(9).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Height(52).PaddingX(16).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, kit.Settings).FontSize(14).TextColor(design.Ink3)
-		ui.Text(c, "设置").FontSize(14).FontWeight(600).TextColor(design.Ink).Grow(1)
+		ui.Text(c, "设置").FontSize(design.SizeLG).FontWeight(600).TextColor(design.Ink).Grow(1)
 		kit.IconButtonSized(c, kit.X, 26, 11, design.Ink3, "关闭", a.closeSettings)
 	})
 }
 
-// settingsNav is the column of pages. It is a radio group: the page on
-// screen is the one chosen, marked with the accent tint rather than a
-// dot, the way the rail marks its own.
 func (a *App) settingsNav(c *ui.Context) {
-	ui.Column(c).Width(168).Shrink(0).Padding(10).Gap(2).Children(func() {
-		for i, cat := range settingsCats {
-			i, cat := i, cat
-			b := ui.ButtonBase(c).Height(32).FillWidth().PaddingX(9).Gap(8).
-				Radius(design.RadiusControl).Cursor(ui.CursorPointer).Justify(ui.Start)
+	group := func(title string) {
+		ui.Text(c, title).FontSize(design.SizeSM).FontWeight(500).TextColor(design.Ink2).Padding(6, 10)
+	}
+	entry := func(tab int, label string, icon *ui.SVG) {
+		selected := a.settingsTab == tab
+		b := ui.ButtonBase(c).Key(tab).Height(36).FillWidth().PaddingX(10).Gap(10).
+			Radius(design.RadiusControl).Cursor(ui.CursorPointer).Justify(ui.Start).
+			Label(label).AccessSelected(selected)
+		ink, weight := design.Ink2, 500
+		if selected {
+			ink, weight = design.Ink, 600
+			b.Background(design.AccentTint)
+		} else {
 			hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
-			if i == a.settingsTab {
-				b.Background(design.AccentTint)
-			}
-			b.Children(func() {
-				ink := design.Ink2
-				if i == a.settingsTab {
-					ink = design.AccentInk
-				}
-				ui.Icon(c, cat.icon).FontSize(13).TextColor(ink)
-				ui.Text(c, cat.label).FontSize(12.5).FontWeight(500).TextColor(ink)
-			})
-			b.Label(cat.label)
-			b.OnClick(func() { a.selectSettingsTab(i) })
 		}
+		b.Children(func() {
+			ui.Icon(c, icon).FontSize(16).TextColor(ink).Shrink(0)
+			ui.Text(c, label).FontSize(design.SizeMD).FontWeight(weight).TextColor(ink).SingleLine()
+		})
+		b.OnClick(func() {
+			if !selected {
+				a.selectSettingsTab(tab)
+			}
+		})
+	}
+	ui.Scroll(c).Width(208).Shrink(0).ScrollbarStyle(design.PaneScrollbar).Children(func() {
+		ui.Column(c).Padding(12).Gap(2).Children(func() {
+			group("软件设置")
+			for _, page := range softwarePages {
+				entry(page.tab, page.label, page.icon)
+			}
+			kit.Hairline(c).Margin(10, 10, 6, 10)
+			group("Agent 设置")
+			found := false
+			for i, kind := range engineKinds {
+				if a.agentReady(kind) {
+					entry(settingsFirstAgent+i, agentLabel(kind), engineIcon(kind))
+					found = true
+				}
+			}
+			if !found {
+				hint := "暂无可用 Agent，可在新任务页安装。"
+				if a.conn == ConnConnecting {
+					hint = "正在检测 Agent…"
+				}
+				ui.Text(c, hint).Padding(6, 10).FontSize(design.SizeSM).TextColor(design.Ink2)
+			}
+		})
 	})
 }
 
-// settingsPage draws the page on screen.
 func (a *App) settingsPage(c *ui.Context) {
 	switch a.settingsTab {
-	case 1:
+	case settingsEditor:
 		a.editorSettings(c)
-	case 2:
-		a.agentSettings(c)
-	case 3:
+	case settingsWorkspace:
 		a.workspaceSettings(c)
-	case 4:
+	case settingsAbout:
 		a.aboutSettings(c)
-	case 5:
-		a.hookSettings(c)
-	case 6:
-		a.extensionsPage(c)
 	default:
-		a.appearanceSettings(c)
+		if kind := a.settingsEngine(a.settingsTab); kind != agentapi.KindNone {
+			a.agentSettings(c, kind)
+		} else {
+			a.appearanceSettings(c)
+		}
 	}
 }
 
@@ -219,18 +266,18 @@ func (a *App) settingsPage(c *ui.Context) {
 // trailing control, holding the page's body.
 func settingsCard(c *ui.Context, icon *ui.SVG, title string, trailing func(), body func()) {
 	card := ui.Column(c).Radius(design.RadiusCard).Background(design.Surface).
-		Border(1, design.Line).Clip()
+		Border(1, design.LineStrong).Clip()
 	card = design.Shadow(card, 1)
 	card.Children(func() {
-		ui.Row(c).Height(40).Padding(0, 13).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon).FontSize(13).TextColor(design.Ink3)
-			ui.Text(c, title).FontSize(12.8).FontWeight(600).TextColor(design.Ink).Grow(1)
+		ui.Row(c).Height(44).PaddingX(16).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon).FontSize(14).TextColor(design.Ink2)
+			ui.Text(c, title).FontSize(design.SizeBase).FontWeight(600).TextColor(design.Ink).Grow(1).SingleLine().Ellipsis("…")
 			if trailing != nil {
 				trailing()
 			}
 		})
 		kit.Hairline(c)
-		ui.Column(c).Padding(13).Gap(10).Children(func() { body() })
+		ui.Column(c).Padding(16).Gap(12).Children(func() { body() })
 	})
 }
 
@@ -245,14 +292,14 @@ func settingsRadio(c *ui.Context, label, hint string, on bool, pick func()) {
 		if on {
 			dot.Border(4, design.Accent)
 		} else {
-			dot.Border(1, design.LineStrong)
+			dot.Border(1, design.Focus)
 		}
 		ui.Text(c, label).FontSize(12.5).TextColor(design.Ink).Grow(1).SingleLine()
 		if hint != "" {
-			ui.Text(c, hint).FontSize(11.5).TextColor(design.Ink3).SingleLine()
+			ui.Text(c, hint).FontSize(design.SizeSM).TextColor(design.Ink2).SingleLine()
 		}
 	})
-	b.Label(label)
+	b.Label(label).AccessSelected(on)
 	b.OnClick(pick)
 }
 
@@ -267,7 +314,7 @@ func settingsSwitch(c *ui.Context, label, hint string, on bool, onChange func(bo
 	b.Children(func() {
 		ui.Text(c, label).FontSize(12.5).TextColor(design.Ink).Grow(1).SingleLine()
 		if hint != "" {
-			ui.Text(c, hint).FontSize(11.5).TextColor(design.Ink3).SingleLine()
+			ui.Text(c, hint).FontSize(design.SizeSM).TextColor(design.Ink2).SingleLine()
 		}
 		// The track is a row: a Box would take Justify as its vertical axis
 		// and drop the knob to the floor of the track.
@@ -276,7 +323,7 @@ func settingsSwitch(c *ui.Context, label, hint string, on bool, onChange func(bo
 			track.Background(design.Accent)
 			track.Justify(ui.End).Padding(0, 3, 0, 0)
 		} else {
-			track.Background(design.LineStrong)
+			track.Background(design.Focus)
 			track.Justify(ui.Start).Padding(0, 0, 0, 3)
 		}
 		track.Children(func() {
@@ -368,91 +415,6 @@ func autoSaveHint(v string) string {
 	return ""
 }
 
-// agentSettings is what the composer's chips carry, in one place: the
-// model, how hard it thinks, and what it may do without asking.
-func (a *App) agentSettings(c *ui.Context) {
-	settingsCard(c, kit.CPU, "模型", nil, func() {
-		if len(a.models) == 0 {
-			if a.agent == agentapi.KindDeepSeek {
-				ui.Text(c, "首次发送使用 DSH 配置的默认模型，之后可选择该会话提供的模型。").FontSize(12).TextColor(design.Ink2)
-				return
-			}
-			ui.Text(c, "正在读取 "+agentLabel(a.agent)+" 的模型列表…").
-				FontSize(11.8).TextColor(design.Ink2)
-			return
-		}
-		ui.Column(c).Gap(2).Children(func() {
-			for _, mo := range a.models {
-				label := mo.DisplayName
-				if label == "" {
-					label = mo.Model
-				}
-				model := mo.Model
-				b := ui.ButtonBase(c).Height(34).FillWidth().PaddingX(9).Gap(9).
-					Radius(design.RadiusControl).Cursor(ui.CursorPointer)
-				hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
-				b.Children(func() {
-					ui.Text(c, label).FontSize(12.5).TextColor(design.Ink).SingleLine().Grow(1)
-					if a.model == model {
-						ui.Icon(c, kit.Check).FontSize(14).TextColor(design.Accent)
-					}
-				})
-				b.Label(label).AccessSelected(a.model == model).OnClick(func() {
-					a.model = model
-					a.effort = a.selectedEffort()
-					a.saveState()
-				})
-			}
-		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-			ui.Text(c, "推理强度").FontSize(12).TextColor(design.Ink2)
-			a.effortSlider(c)
-			ui.Text(c, a.effortLabel(a.selectedEffort())).FontSize(11.5).TextColor(design.Ink2)
-		})
-	})
-	settingsCard(c, kit.Corner, "权限", nil, func() {
-		if a.agent == agentapi.KindDeepSeek {
-			ui.Text(c, "权限由 DeepSeek Harness 的 acp 配置管理。收到审批请求时，可单次允许或拒绝。").FontSize(12).TextColor(design.Ink2)
-			return
-		}
-		// Claude Code's modes do not split into a policy and a sandbox,
-		// so its card is one list of the modes the CLI actually has.
-		if a.agent == agentapi.KindClaude {
-			ui.Column(c).Gap(2).Children(func() {
-				for _, mode := range claudeModes {
-					mode := mode
-					settingsRadio(c, mode.label, mode.hint, a.claudeMode == mode.value, func() {
-						a.claudeMode = mode.value
-						a.saveState()
-					})
-				}
-			})
-			return
-		}
-		ui.Text(c, "审批策略").FontSize(11.5).FontWeight(600).TextColor(design.Ink2)
-		ui.Column(c).Gap(2).Children(func() {
-			for _, mode := range approvalModes {
-				mode := mode
-				settingsRadio(c, mode.label, mode.hint, a.approvalPolicy == mode.value, func() {
-					a.approvalPolicy = mode.value
-					a.saveState()
-				})
-			}
-		})
-		ui.Text(c, "沙盒").FontSize(11.5).FontWeight(600).TextColor(design.Ink2).
-			Margin(6, 0, 0, 0)
-		ui.Column(c).Gap(2).Children(func() {
-			for _, mode := range sandboxModes {
-				mode := mode
-				settingsRadio(c, mode.label, mode.hint, a.sandbox == mode.value, func() {
-					a.sandbox = mode.value
-					a.saveState()
-				})
-			}
-		})
-	})
-}
-
 // workspaceSettings is the folder this window works in.
 func (a *App) workspaceSettings(c *ui.Context) {
 	settingsCard(c, kit.Folder, "工作区", nil, func() {
@@ -477,15 +439,6 @@ func (a *App) aboutSettings(c *ui.Context) {
 		})
 		ui.Text(c, "Yaha Code 使用 MyGo 原生界面，支持 Codex、Claude Code 和 DeepSeek Harness。").
 			FontSize(11.8).TextColor(design.Ink2)
-		if a.signedIn && a.account.Email != "" {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(2, 0, 0, 0).Children(func() {
-				ui.Icon(c, kit.CircleDot).FontSize(11).TextColor(design.Green)
-				ui.Text(c, a.account.Email).FontSize(11.8).TextColor(design.Ink2)
-				if a.account.PlanType != "" {
-					kit.Tag(c, a.plan(), design.AccentInk, design.AccentTint)
-				}
-			})
-		}
 		ui.Row(c).Gap(8).Margin(4, 0, 0, 0).Children(func() {
 			kit.QuietButton(c, "使用文档", func() { openBrowser("https://mygo.run/zh/docs/ui") })
 			kit.QuietButton(c, "项目主页", func() { openBrowser("https://github.com/jianjunx/my-codex") })
@@ -495,18 +448,6 @@ func (a *App) aboutSettings(c *ui.Context) {
 		ui.Row(c).Gap(6).Children(func() {
 			kit.Meta(c, "系统")
 			ui.Text(c, runtime.GOOS+"/"+runtime.GOARCH).FontSize(11.8).TextColor(design.Ink2).Grow(1)
-		})
-		ui.Row(c).Gap(6).Children(func() {
-			kit.Meta(c, "引擎")
-			engine := "codex app-server"
-			if a.cli != nil {
-				engine = agentLabel(a.agent)
-				if path := a.cli.BinaryPath(); path != "" {
-					engine += " · " + path
-				}
-			}
-			ui.Text(c, engine).Font(design.Mono).FontSize(11.5).
-				TextColor(design.Ink2).Grow(1)
 		})
 	})
 }

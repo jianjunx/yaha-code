@@ -98,7 +98,7 @@ func (a *App) codeTheme() *editor.Theme {
 		t.WrapGuide = design.LineSoft
 		t.IndentGuide = design.Line
 		t.ActiveIndentGuide = design.LineStrong
-		t.Added, t.Deleted, t.Modified = design.Green, design.Red, design.Accent
+		t.Added, t.Deleted, t.Modified = design.Green, design.Red, design.Info
 		a.codeColors, a.codeColorsDark = t, design.DarkMode()
 	}
 	return a.codeColors
@@ -324,9 +324,7 @@ func diffSeparator(c *ui.Context, sep ui.Element, s *editor.DiffSeparator) {
 // surface, radius and hairline rather than the plain bar.
 func styledFindBar(c *ui.Context, bar ui.Element, f *editor.FindBar) {
 	editor.DefaultFindBar(c, bar, f)
-	bar.Background(design.Elevated).Radius(design.RadiusCard).
-		Border(1, design.Line)
-	design.Shadow(bar, 3)
+	design.Popover(bar)
 }
 
 // fileView is a file in the page: a path bar, then the source in the code
@@ -341,7 +339,7 @@ func (a *App) fileView(c *ui.Context, t *Tab) {
 		case t.Err != "":
 			ui.Row(c).Gap(7).Padding(16, 14).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, kit.Alert).FontSize(12.5).TextColor(design.Red)
-				ui.Text(c, t.Err).FontSize(11.8).TextColor(design.Red).MaxLines(4).Grow(1)
+				ui.Text(c, t.Err).FontSize(11.8).TextColor(design.RedInk).MaxLines(4).Grow(1)
 			})
 		case t.Image != nil:
 			ui.Scroll(c).Grow(1).Children(func() {
@@ -408,7 +406,7 @@ func (a *App) fileBar(c *ui.Context, t *Tab) {
 			ui.Textf(c, ":%d", t.Line).Font(design.Mono).FontSize(10.5).TextColor(design.AccentInk)
 		}
 		if t.dirty() {
-			kit.StatusDot(c, design.Accent, false)
+			kit.StatusDot(c, design.Info, false)
 		}
 		if t.Preview && isMarkdownPath(t.Path) {
 			kit.Tag(c, "预览", design.AccentInk, design.AccentTint)
@@ -460,7 +458,7 @@ func (a *App) diffTab(c *ui.Context, t *Tab) {
 		case t.Loading:
 			a.busy(c, "正在读取改动…")
 		case t.Err != "":
-			ui.Text(c, t.Err).FontSize(11).TextColor(design.Red).Padding(14, 12).MaxLines(6)
+			ui.Text(c, t.Err).FontSize(11).TextColor(design.RedInk).Padding(14, 12).MaxLines(6)
 		case len(t.Diffs) == 0:
 			ui.Text(c, "这个文件没有可显示的改动").FontSize(11.5).TextColor(design.Muted).Padding(14, 12)
 		default:
@@ -601,7 +599,7 @@ func (a *App) commitTab(c *ui.Context, t *Tab) {
 		case t.Loading:
 			a.busy(c, "正在读取提交…")
 		case t.Err != "":
-			ui.Text(c, t.Err).FontSize(11).TextColor(design.Red).Padding(14, 12).MaxLines(6)
+			ui.Text(c, t.Err).FontSize(11).TextColor(design.RedInk).Padding(14, 12).MaxLines(6)
 		case len(t.Files) == 0:
 			ui.Text(c, "这个提交没有文件改动").FontSize(11.5).TextColor(design.Muted).Padding(14, 12)
 		default:

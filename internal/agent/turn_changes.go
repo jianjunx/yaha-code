@@ -236,7 +236,7 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 			hoverSurface(b, design.Surface, design.Inset, design.Hover)
 			b.Children(func() {
 				ui.Image(c, kit.FileGlyph(f.path)).Size(14, 14).Shrink(0)
-				ui.Text(c, f.label(filepath.Base(f.path))).Font(design.Mono).FontSize(11).TextColor(design.AccentInk).SingleLine().Ellipsis("…").Shrink(1)
+				ui.Text(c, f.label(filepath.Base(f.path))).Font(design.Mono).FontSize(11).TextColor(design.Link).SingleLine().Ellipsis("…").Shrink(1)
 				changeCounts(c, f)
 			})
 			b.OnClick(func() {
@@ -280,8 +280,8 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 }
 
 func fileChangePanel(c *ui.Context, anchor, panel ui.Element, f turnFileChange) {
-	panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(4, 0, 0, 0).Width(350).MaxWidthPercent(94).Radius(9).Border(1, design.Line).Background(design.Surface).Clip()
-	design.Shadow(panel, 3)
+	panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(4, 0, 0, 0).Width(350).MaxWidthPercent(94).Clip()
+	design.Popover(panel)
 	panel.Children(func() {
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Row(c).FillWidth().Padding(7, 10).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(design.Line).Children(func() {

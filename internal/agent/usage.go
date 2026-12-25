@@ -64,9 +64,8 @@ func (a *App) usageButton(c *ui.Context) {
 	})
 	ui.PopoverBase(c, b, &a.usageOpen, func(panel ui.Element) {
 		panel.AttachTo(b, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 6, 6, 0).
-			Width(280).MaxWidthPercent(94).Padding(14).Radius(design.RadiusCard).
-			Background(design.Surface).Border(1, design.LineStrong)
-		design.Shadow(panel, 3)
+			Width(280).MaxWidthPercent(94).Padding(14)
+		design.Popover(panel)
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "Codex 用量").FontSize(13).FontWeight(600).TextColor(design.Ink).Grow(1)
@@ -82,7 +81,7 @@ func (a *App) usageButton(c *ui.Context) {
 				usageWindow(c, "长期额度", a.usage.Secondary)
 			}
 			if a.usageErr != "" {
-				ui.Text(c, "用量读取失败："+a.usageErr).FontSize(11.5).TextColor(design.Red)
+				ui.Text(c, "用量读取失败："+a.usageErr).FontSize(11.5).TextColor(design.RedInk)
 			} else if a.usage.Primary == nil && a.usage.Secondary == nil {
 				text := "当前账号未提供用量数据"
 				if a.usageBusy {

@@ -20,12 +20,12 @@ func (a *App) mdTheme() *markdown.Theme {
 	return &markdown.Theme{
 		Font:                design.Sans,
 		CodeFont:            design.Mono,
-		FontSize:            14,
+		FontSize:            design.SizeBase,
 		LineHeight:          1.67,
 		CodeLineHeight:      1.55,
 		Text:                design.Ink,
 		Muted:               design.Ink2,
-		Link:                design.AccentInk,
+		Link:                design.Link,
 		Strong:              design.Ink,
 		StrongWeight:        600,
 		LinkWeight:          500,
@@ -38,13 +38,13 @@ func (a *App) mdTheme() *markdown.Theme {
 		QuoteBarWidth:       3,
 		CodeBlockBackground: design.Inset,
 		CodeBlockBorder:     design.Line,
-		CodeBlockRadius:     design.RadiusChip + 4,
+		CodeBlockRadius:     design.RadiusCard,
 		CodeBlockPadding:    0.9,
 		TableBorder:         design.Line,
 		TableHeader:         design.Inset,
 		TableStripe:         design.SurfaceHi,
 		TableCellPadding:    [2]float32{0.7, 0.45},
-		Mark:                design.Accent.Alpha(0.22),
+		Mark:                design.Info.Alpha(0.16),
 		Checkbox:            design.Accent,
 		BlockSpacing:        1.0,
 	}
@@ -85,7 +85,7 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 		if msg.text == "" && len(msg.replies) == 0 && len(files) == 0 {
 			return
 		}
-		bubble := ui.Column(c).Key("message-bubble").MaxWidthPercent(82).Shrink(1).Padding(10, 16).Radius(14, 14, 5, 14).
+		bubble := ui.Column(c).Key("message-bubble").MaxWidthPercent(82).Shrink(1).Padding(10, 16).Radius(design.RadiusCard, design.RadiusCard, design.RadiusXS, design.RadiusCard).
 			Background(design.Bubble).Label("用户消息")
 		bubble.Transition(ui.ElementTransition{
 			Animation: &design.EaseOutStrong,
@@ -297,7 +297,7 @@ func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
 		})
 		if open && it.Output != "" {
 			ui.Box(c).Height(6)
-			out := ui.Column(c).Radius(design.RadiusChip+4).Background(design.Inset).
+			out := ui.Column(c).Radius(design.RadiusCard).Background(design.Inset).
 				Border(1, design.Line).Clip().Padding(10, 12)
 			out.Children(func() {
 				ui.Scroll(c).MaxHeight(260).Children(func() {
@@ -364,11 +364,11 @@ func (a *App) changeRow(c *ui.Context, s *Session, it *codex.Item) {
 		head := compactChip(c, kit.FileText, name, "", func() {
 			if adds > 0 {
 				ui.Textf(c, "+%d", adds).Font(design.Mono).FontSize(10.5).
-					FontWeight(500).TextColor(design.Green)
+					FontWeight(500).TextColor(design.GreenInk)
 			}
 			if dels > 0 {
 				ui.Textf(c, "-%d", dels).Font(design.Mono).FontSize(10.5).
-					FontWeight(500).TextColor(design.Red)
+					FontWeight(500).TextColor(design.RedInk)
 			}
 			if len(it.Changes) > 1 {
 				kit.Meta(c, fmt.Sprintf("+%d", len(it.Changes)-1))
@@ -384,7 +384,7 @@ func (a *App) changeRow(c *ui.Context, s *Session, it *codex.Item) {
 		head = kit.Pressable(head, name, func() { s.output[it.ID] = !open })
 		if open {
 			ui.Box(c).Height(6)
-			out := ui.Column(c).Radius(design.RadiusChip+4).Background(design.Surface).
+			out := ui.Column(c).Radius(design.RadiusCard).Background(design.Surface).
 				Border(1, design.Line).Clip().Padding(2, 0, 4, 0)
 			out = design.Shadow(out, 2)
 			out.Children(func() {
@@ -484,7 +484,7 @@ func (a *App) taskList(c *ui.Context, s *Session) {
 						case "completed":
 							ui.Icon(c, kit.Check).FontSize(12).TextColor(design.Green)
 						case "inprogress":
-							kit.StatusMark(c, kit.CircleDot, 12, design.Accent, true)
+							kit.StatusMark(c, kit.CircleDot, 12, design.Info, true)
 						default:
 							ui.Icon(c, kit.Circle).FontSize(12).TextColor(design.Faint)
 						}

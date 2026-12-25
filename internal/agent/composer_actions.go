@@ -182,9 +182,8 @@ func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
 	}
 	panel := ui.PopoverBase(c, anchor, &a.pickerOpen, func(panel ui.Element) {
 		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 16, 0).
-			Width(360).MaxWidthPercent(94).Padding(5).Radius(design.RadiusCard).
-			Background(design.Surface).Border(1, design.LineStrong)
-		design.Shadow(panel, 3)
+			Width(360).MaxWidthPercent(94).Padding(5)
+		design.Popover(panel)
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Text(c, title).FontSize(11).FontWeight(600).TextColor(design.Muted).Padding(5, 8, 4, 8)
 			if dollar && len(options) == 0 {
@@ -267,7 +266,9 @@ func (a *App) loadHookReview() {
 func (a *App) loadHooks(settings bool) {
 	cli := a.codexClient()
 	notConnected := "Codex 尚未连接"
-	if a.agent != agentapi.KindCodex {
+	if settings {
+		cli = a.settingsCodexClient()
+	} else if a.agent != agentapi.KindCodex {
 		cli = nil
 		notConnected = "Hooks 面板只支持 Codex"
 		if a.agent == agentapi.KindClaude {
@@ -377,6 +378,9 @@ func (a *App) setHookEnabled(review *hookReview, hook hookEntry, enabled bool) {
 
 func (a *App) writeHookState(review *hookReview, hook hookEntry, value map[string]any) {
 	cli := a.codexClient()
+	if review.settings {
+		cli = a.settingsCodexClient()
+	}
 	if cli == nil || review.busy || a.hookReview != review || a.workdir() != review.root || hook.IsManaged || hook.Key == "" {
 		return
 	}
@@ -414,6 +418,10 @@ func (hook hookEntry) inProject(root string) bool {
 }
 
 func (a *App) hookChip(c *ui.Context) {
+	if a.agent != agentapi.KindCodex {
+		a.hookPanelOpen = false
+		return
+	}
 	root := a.workdir()
 	review := a.hookReview
 	if a.win != nil && !a.settingsOpen {

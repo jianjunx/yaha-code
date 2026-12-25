@@ -328,7 +328,7 @@ func (a *App) findSummary(c *ui.Context) {
 			ui.Text(c, "正在搜索…").FontSize(10.5).TextColor(design.Muted)
 		case a.findRes.Err != "":
 			ui.Icon(c, kit.Alert).FontSize(11).TextColor(design.Red)
-			ui.Text(c, a.findRes.Err).FontSize(10.5).TextColor(design.Red).SingleLine().Grow(1)
+			ui.Text(c, a.findRes.Err).FontSize(10.5).TextColor(design.RedInk).SingleLine().Grow(1)
 		case a.findRes.Query != "":
 			text := fmt.Sprintf("%d 个结果 · %d 个文件", len(a.findRes.Hits), a.findRes.Files)
 			if a.findRes.Truncated {

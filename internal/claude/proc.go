@@ -19,16 +19,40 @@ import (
 	"sync"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 )
+
+func (c *Client) SetPreferences(prefs agentapi.Preferences) {
+	servers := make(map[string]any)
+	for _, s := range prefs.Servers {
+		if s.Disabled {
+			continue
+		}
+		if s.URL != "" {
+			servers[s.Name] = map[string]any{"type": "http", "url": s.URL}
+		} else {
+			servers[s.Name] = map[string]any{"type": "stdio", "command": s.Command, "args": append([]string{}, s.Args...)}
+		}
+	}
+	config := ""
+	if len(servers) != 0 {
+		data, _ := json.Marshal(map[string]any{"mcpServers": servers})
+		config = string(data)
+	}
+	c.mu.Lock()
+	c.preferences, c.mcpConfig = prefs, config
+	c.mu.Unlock()
+}
 
 // sessionProc is one CLI process serving one conversation. It stays up
 // between turns, so a follow-up costs no cold start.
 type sessionProc struct {
-	threadID string
-	path     string
-	dir      string
-	env      []string
+	threadID  string
+	mcpConfig string
+	path      string
+	dir       string
+	env       []string
 
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
@@ -78,9 +102,10 @@ func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionPr
 	}
 	p := c.procs[threadID]
 	stage := c.settings[threadID]
+	mcpConfig := c.mcpConfig
 	c.mu.Unlock()
 
-	if p != nil && p.usableFor(opts) {
+	if p != nil && p.mcpConfig == mcpConfig && p.usableFor(opts) {
 		return p, nil
 	}
 	if p != nil {
@@ -102,17 +127,18 @@ func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionPr
 	stage.Permission = opts.Permission
 
 	p = &sessionProc{
-		threadID: threadID,
-		path:     c.path,
-		dir:      stage.CWD,
-		env:      c.launchEnv(),
-		model:    opts.Model,
-		opts:     stage,
-		tools:    map[string]*toolState{},
-		msgs:     map[string]*msgState{},
-		items:    map[string]*codex.Item{},
-		stderr:   &lineBuffer{max: 8 << 10},
-		lastUsed: time.Now(),
+		threadID:  threadID,
+		mcpConfig: mcpConfig,
+		path:      c.path,
+		dir:       stage.CWD,
+		env:       c.launchEnv(),
+		model:     opts.Model,
+		opts:      stage,
+		tools:     map[string]*toolState{},
+		msgs:      map[string]*msgState{},
+		items:     map[string]*codex.Item{},
+		stderr:    &lineBuffer{max: 8 << 10},
+		lastUsed:  time.Now(),
 	}
 	if path, err := transcriptPath(threadID, stage.CWD); err == nil {
 		if st, err := os.Stat(path); err == nil && st.Size() > 0 {
@@ -229,7 +255,28 @@ func claudePermissionMode(opts codex.ThreadOptions) string {
 var claudePermissionModes = []string{"default", "acceptEdits", "plan", "bypassPermissions"}
 
 func (p *sessionProc) start() error {
-	cmd := exec.Command(p.path, p.args()...)
+	args := p.args()
+	// Avoid putting URLs and command arguments in the process list.
+	var configPath string
+	if p.mcpConfig != "" {
+		file, err := os.CreateTemp("", "yaha-claude-mcp-*.json")
+		if err != nil {
+			return err
+		}
+		configPath = file.Name()
+		defer func() {
+			if p.cmd == nil {
+				_ = os.Remove(configPath)
+			}
+		}()
+		_, err = file.WriteString(p.mcpConfig)
+		closeErr := file.Close()
+		if err != nil || closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
+		args = append(args, "--mcp-config", configPath)
+	}
+	cmd := exec.Command(p.path, args...)
 	cmd.Dir = p.dir
 	cmd.Env = append(os.Environ(), p.env...)
 	cmd.Stderr = p.stderr
@@ -250,6 +297,9 @@ func (p *sessionProc) start() error {
 	p.exit = make(chan struct{})
 	go func() {
 		_ = cmd.Wait()
+		if configPath != "" {
+			_ = os.Remove(configPath)
+		}
 		close(p.exit)
 	}()
 	return nil

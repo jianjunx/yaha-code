@@ -51,7 +51,7 @@ func (a *App) sideWidth(c *ui.Context) float32 {
 // the width it remembers stays put, so widening it brings the panel back.
 func (a *App) panelWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	return panelWidthFor(a.panelW, w-a.sideW)
+	return panelWidthFor(a.panelW, w-a.sidebarWidth(c))
 }
 
 // panelWidthFor is the same maths for a page with avail DIPs to share

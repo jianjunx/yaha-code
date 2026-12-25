@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/codex"
@@ -135,5 +136,78 @@ func TestSidebarProjectHoverActions(t *testing.T) {
 	}
 	if a.cwd != target || a.page != PageHome || a.current != nil || a.folded[target] {
 		t.Fatalf("unexpected new-task state: project=%q page=%v folded=%v", a.cwd, a.page, a.folded[target])
+	}
+}
+
+func TestSidebarFoldMotion(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(flushState)
+	a, _ := stripApp(t, 1180)
+	var width float32
+	tt := ui.NewTester(func(c *ui.Context) { a.view(c); width = a.sidebarWidth(c) }, 1180, 820)
+	bar := ui.TitleBar{Height: 42, Bottom: 28, Left: 70}
+	tt.SetTitleBar(bar)
+	tt.Frame()
+	check := func() float32 {
+		t.Helper()
+		label := "收起侧栏"
+		if a.collapsed {
+			label = "展开侧栏"
+		}
+		r, ok := tt.Find(label)
+		if !ok || r.Y+r.H/2 != bar.Height/2 || r.X < bar.Left {
+			t.Fatalf("misaligned %s: %+v", label, r)
+		}
+		return r.X
+	}
+	frame := func(ms int) {
+		tt.Advance(time.Duration(ms) * time.Millisecond)
+		tt.Frame()
+	}
+	snap := func(name string) {
+		if dir := os.Getenv("MYCODEX_AGENT_RENDER"); dir != "" {
+			f, err := os.Create(filepath.Join(dir, "sidebar-"+name+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := pngEncode(f, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	start := check()
+	snap("open")
+	clickSetting(t, tt, "收起侧栏")
+	frame(90)
+	mid := check()
+	snap("moving")
+	if mid >= start || mid <= bar.Left+8 || width <= 0 || width >= a.sideW {
+		t.Fatalf("not animating: start=%v mid=%v width=%v", start, mid, width)
+	}
+	clickSetting(t, tt, "展开侧栏")
+	if check() != mid {
+		t.Fatal("reversing the animation jumped")
+	}
+	frame(250)
+	if check() != start {
+		t.Fatal("did not return to open position")
+	}
+	clickSetting(t, tt, "收起侧栏")
+	frame(250)
+	snap("closed")
+	if check() != bar.Left+8 || width != 0 {
+		t.Fatal("did not finish collapse")
+	}
+	clickSetting(t, tt, "展开侧栏")
+	frame(100)
+	if x := check(); x <= bar.Left+8 || x >= start {
+		t.Fatal("expand did not animate")
+	}
+	frame(250)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	clickSetting(t, tt, "收起侧栏")
+	if check() != bar.Left+8 || width != 0 {
+		t.Fatal("ignored reduced motion")
 	}
 }

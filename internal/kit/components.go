@@ -8,10 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// hover paints an element's background from the pointer state. Beautiful
-// UI's controls glide between hover, rest and pressed in 150ms with an
-// ease-out curve rather than switching instantly.
-func hover(e ui.Element, rest, hov, act ui.Color) ui.Element {
+// Hover applies a shared color transition to pointer states.
+func Hover(e ui.Element, rest, hov, act ui.Color) ui.Element {
 	bg := rest
 	switch {
 	case e.Pressed():
@@ -20,15 +18,10 @@ func hover(e ui.Element, rest, hov, act ui.Color) ui.Element {
 		bg = hov
 	}
 	e.Background(bg)
-	return e.Transition(ui.ElementTransition{
-		Colors:    true,
-		Duration:  design.Base * time.Millisecond,
-		Ease:      design.CurveOut,
-		Animation: nil,
-	})
+	return e.Transition(ui.ElementTransition{Colors: true, Animation: &design.EaseOut})
 }
 
-// Hairline is a 1 DIP rule, the thinnest line Beautiful UI draws.
+// Hairline is a 1 DIP divider.
 func Hairline(c *ui.Context) ui.Element {
 	return ui.Box(c).Height(1).FillWidth().Background(design.Line)
 }
@@ -38,7 +31,7 @@ func SoftRule(c *ui.Context) ui.Element {
 	return ui.Box(c).Height(1).FillWidth().Background(design.LineSoft)
 }
 
-// Striped paints Beautiful UI's signature page ground: a near-white fill
+// Striped paints the page ground
 // with diagonal hairlines at 45 degrees. It is a Draw callback on the
 // container itself, so it lands behind that container's children.
 //
@@ -70,12 +63,11 @@ func VRule(c *ui.Context, height float32) ui.Element {
 // Card is a resting surface: white, hairline, and a layered shadow that
 // only just lifts it off the page.
 func Card(c *ui.Context, radius float32) ui.Element {
-	e := ui.Column(c).Radius(radius).Background(design.Surface)
+	e := ui.Column(c).Radius(radius).Background(design.Surface).Border(1, design.Line)
 	return design.Shadow(e, 2)
 }
 
-// Showcase is the canvas card a component sits on in Beautiful UI's
-// catalog: slightly gray, rounded like a window, with a hairline.
+// Showcase frames a component preview.
 func Showcase(c *ui.Context) ui.Element {
 	return ui.Column(c).Radius(design.RadiusWindow).Background(design.Canvas).
 		Border(1, design.Line).Clip()
@@ -89,7 +81,7 @@ func IconButton(c *ui.Context, ic *ui.SVG, tip string, onClick func()) ui.Elemen
 // IconButtonSized is IconButton with explicit metrics, for toolbars.
 func IconButtonSized(c *ui.Context, ic *ui.SVG, box, glyph float32, color ui.Color, tip string, onClick func()) ui.Element {
 	b := ui.ButtonBase(c).Size(box, box).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
-	hover(b, ui.Transparent, design.Hover, design.Hover2)
+	Hover(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
 		glyphColor := color
 		if b.Hovered() {
@@ -110,7 +102,7 @@ func IconButtonSized(c *ui.Context, ic *ui.SVG, box, glyph float32, color ui.Col
 // Ghost is a button with an optional icon and a label.
 func Ghost(c *ui.Context, ic *ui.SVG, label string, onClick func()) ui.Element {
 	b := ui.ButtonBase(c).Height(32).PaddingX(10).Gap(7).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
-	hover(b, ui.Transparent, design.Hover, design.Hover2)
+	Hover(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
 		if ic != nil {
 			ui.Icon(c, ic).FontSize(14).TextColor(design.Ink2)
@@ -128,7 +120,7 @@ func Ghost(c *ui.Context, ic *ui.SVG, label string, onClick func()) ui.Element {
 // left aligned, hovering to a soft surface.
 func Quiet(c *ui.Context, ic *ui.SVG, label string, trailing func()) ui.Element {
 	b := ui.ButtonBase(c).Height(32).PaddingX(9).Gap(9).Radius(design.RadiusControl).FillWidth().Cursor(ui.CursorPointer)
-	hover(b, ui.Transparent, design.Hover, design.Hover2)
+	Hover(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
 		ui.Icon(c, ic).FontSize(14.5).TextColor(design.Ink3)
 		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(design.Ink).Grow(1)
@@ -140,8 +132,7 @@ func Quiet(c *ui.Context, ic *ui.SVG, label string, trailing func()) ui.Element 
 	return b
 }
 
-// Tag is a small tinted status label, the way Beautiful UI colors tags:
-// an 18% wash of the hue behind darker ink of the same hue.
+// Tag pairs a status label with a matching tint.
 func Tag(c *ui.Context, label string, fg, bg ui.Color) ui.Element {
 	e := ui.Row(c).Height(21).PaddingX(7).Radius(design.RadiusChip).Background(bg).AlignItems(ui.Center)
 	e.Children(func() {
@@ -155,13 +146,13 @@ func StatusTag(c *ui.Context, label, kind string) ui.Element {
 	var fg, bg ui.Color
 	switch kind {
 	case "green", "completed", "added", "success":
-		fg, bg = design.Green, design.GreenTint
+		fg, bg = design.GreenInk, design.GreenTint
 	case "red", "failed", "deleted", "danger":
-		fg, bg = design.Red, design.RedTint
+		fg, bg = design.RedInk, design.RedTint
 	case "orange", "warning", "modified":
-		fg, bg = design.Orange, design.OrangeTint
+		fg, bg = design.OrangeInk, design.OrangeTint
 	case "blue", "running", "info", "active":
-		fg, bg = design.AccentInk, design.AccentTint
+		fg, bg = design.Link, design.InfoTint
 	case "purple":
 		fg, bg = design.Purple, design.PurpleTint
 	case "teal":
@@ -209,7 +200,7 @@ func Pill(c *ui.Context, ic *ui.SVG, label string) ui.Element {
 	return el
 }
 
-// Meta is the muted monospace pill Beautiful UI puts beside a tool label:
+// Meta displays monospace metadata beside a tool label:
 // a duration, the command that ran, a line count.
 func Meta(c *ui.Context, label string) ui.Element {
 	e := ui.Row(c).Height(18).PaddingX(6).Radius(5).Background(design.Field).AlignItems(ui.Center)
@@ -219,16 +210,15 @@ func Meta(c *ui.Context, label string) ui.Element {
 	return e
 }
 
-// Chip is an interactive rounded control, the context row above the
-// composer. Beautiful UI uses 6–8 DIP corners rather than a full pill.
+// Chip is a compact context control.
 func Chip(c *ui.Context, ic *ui.SVG, label string, onClick func()) ui.Element {
 	b := ui.ButtonBase(c).Height(26).PaddingX(8).Gap(6).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
-	hover(b, ui.Transparent, design.Hover, design.Hover2)
+	Hover(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
 		if ic != nil {
 			ui.Icon(c, ic).FontSize(13).TextColor(design.Ink3)
 		}
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.Ink).SingleLine()
+		ui.Text(c, label).FontSize(design.SizeMD).FontWeight(500).TextColor(design.Ink).SingleLine()
 	})
 	b.Label(label)
 	if onClick != nil {
@@ -239,10 +229,10 @@ func Chip(c *ui.Context, ic *ui.SVG, label string, onClick func()) ui.Element {
 
 // Key is a key cap, for shortcuts shown beside a menu row.
 func Key(c *ui.Context, label string) ui.Element {
-	e := ui.Row(c).Padding(1, 6).Radius(design.RadiusChip).Border(1, design.Line).
-		Background(design.Surface).AlignItems(ui.Center)
+	e := ui.Row(c).Height(20).PaddingX(5).Radius(design.RadiusXS).Border(1, design.LineStrong).
+		Background(design.Inset).AlignItems(ui.Center)
 	e.Children(func() {
-		ui.Text(c, label).Font(design.Mono).FontSize(10.5).TextColor(design.Ink3)
+		ui.Text(c, label).Font(design.Mono).FontSize(design.SizeXS).TextColor(design.Ink2)
 	})
 	return e
 }
@@ -253,7 +243,7 @@ func SectionLabel(c *ui.Context, label string) ui.Element {
 		TextColor(design.Ink2).LetterSpacing(.08)
 }
 
-// SectionCaption is the numbered header of a Beautiful UI component:
+// SectionCaption is a numbered component header:
 // "05  Tool Chips  Code edits and tool calls as compact chips."
 func SectionCaption(c *ui.Context, number, title, description string) ui.Element {
 	return ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
@@ -266,8 +256,7 @@ func SectionCaption(c *ui.Context, number, title, description string) ui.Element
 	})
 }
 
-// PrimaryButton is the blue action: 32 DIP tall, 8 DIP corners, white
-// label, and a small press scale like Beautiful UI's active state.
+// PrimaryButton uses the high-contrast foreground for the current appearance.
 func PrimaryButton(c *ui.Context, label string, onClick func()) ui.Element {
 	b := ui.ButtonBase(c).Height(32).PaddingX(14).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
 	bg := design.Accent
@@ -280,7 +269,7 @@ func PrimaryButton(c *ui.Context, label string, onClick func()) ui.Element {
 	b.Background(bg)
 	b.Transition(ui.ElementTransition{Colors: true, Animation: &design.EaseOut})
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.OnAccent)
+		ui.Text(c, label).FontSize(design.SizeMD).FontWeight(500).TextColor(design.OnAccent)
 	})
 	b.Label(label)
 	if onClick != nil {
@@ -292,10 +281,10 @@ func PrimaryButton(c *ui.Context, label string, onClick func()) ui.Element {
 // SecondaryButton is an outlined control on white.
 func SecondaryButton(c *ui.Context, label string, onClick func()) ui.Element {
 	b := ui.ButtonBase(c).Height(32).PaddingX(12).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
-	hover(b, design.Surface, design.Hover, design.Hover2)
+	Hover(b, design.Surface, design.Hover, design.Hover2)
 	b.Border(1, design.LineStrong)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.Ink)
+		ui.Text(c, label).FontSize(design.SizeMD).FontWeight(500).TextColor(design.Ink)
 	})
 	b.Label(label)
 	if onClick != nil {
@@ -307,9 +296,9 @@ func SecondaryButton(c *ui.Context, label string, onClick func()) ui.Element {
 // QuietButton is a text-only control with no resting surface.
 func QuietButton(c *ui.Context, label string, onClick func()) ui.Element {
 	b := ui.ButtonBase(c).Height(32).PaddingX(10).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
-	hover(b, ui.Transparent, design.Hover, design.Hover2)
+	Hover(b, ui.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.Ink2)
+		ui.Text(c, label).FontSize(design.SizeMD).FontWeight(500).TextColor(design.Ink2)
 	})
 	b.Label(label)
 	if onClick != nil {
@@ -331,12 +320,12 @@ func PillButton(c *ui.Context, label string, primary bool, onClick func()) ui.El
 		}
 		b.Background(bg)
 		b.Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.OnAccent)
+			ui.Text(c, label).FontSize(design.SizeMD).FontWeight(500).TextColor(design.OnAccent)
 		})
 	} else {
-		hover(b, design.Inset, design.Hover, design.Hover2)
+		Hover(b, design.Inset, design.Hover, design.Hover2)
 		b.Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.Ink2)
+			ui.Text(c, label).FontSize(design.SizeMD).FontWeight(500).TextColor(design.Ink2)
 		})
 	}
 	b.Label(label)
@@ -375,7 +364,7 @@ func Segmented(c *ui.Context, options []string, active int, onPick func(int)) ui
 	return row
 }
 
-// TaskRow is Beautiful UI's "capsule" task row: a white rounded strip with
+// TaskRow presents a task with
 // a status icon, a label, muted metadata and a tinted status tag.
 func TaskRow(c *ui.Context, done bool, label, meta, tag, tagKind string, onClick func()) ui.Element {
 	b := ui.Row(c).Height(36).PaddingX(11).Gap(10).Radius(design.RadiusPill).

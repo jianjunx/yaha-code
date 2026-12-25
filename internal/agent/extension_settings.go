@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -23,14 +23,13 @@ import (
 )
 
 type extensionSettings struct {
-	root                 string
-	section              int
-	busy, catalog        bool
-	err, query           string
-	name, endpoint, args string
-	plugins              []settingsPlugin
-	skills               []settingsSkill
-	config               settingsConfig
+	root          string
+	section       int
+	busy, catalog bool
+	err, query    string
+	plugins       []settingsPlugin
+	skills        []settingsSkill
+	config        settingsConfig
 }
 
 type settingsPlugin struct {
@@ -57,16 +56,6 @@ type settingsConfig struct {
 	}
 }
 
-func (a *App) selectSettingsTab(tab int) {
-	a.settingsTab = tab
-	switch tab {
-	case 5:
-		a.refreshHookSettings()
-	case 6:
-		a.refreshExtensions()
-	}
-}
-
 func (a *App) refreshExtensions() { a.extensionJob(nil) }
 
 func (a *App) extensionJob(change func(context.Context, *codex.Client) error) {
@@ -74,9 +63,9 @@ func (a *App) extensionJob(change func(context.Context, *codex.Client) error) {
 	if x.busy {
 		return
 	}
-	cli := a.codexClient()
+	cli := a.settingsCodexClient()
 	if cli == nil {
-		x.err = "扩展与技能面板只支持 Codex"
+		x.err = "Codex 尚未连接"
 		return
 	}
 	root, section, catalog := a.workdir(), x.section, x.catalog
@@ -170,35 +159,12 @@ func (x *extensionSettings) read(ctx context.Context, cli *codex.Client, root st
 }
 
 func (a *App) extensionsPage(c *ui.Context) {
-	if a.agent == agentapi.KindDeepSeek {
-		ui.Text(c, "请在 DeepSeek Harness 的 acp 配置中管理扩展。").FontSize(12).TextColor(design.Ink2)
-		return
-	}
-	// Claude Code keeps its own plugins, MCP servers and skills: there is no
-	// Codex config API to drive, so this page reports the session instead.
-	if a.claudeSession() {
-		a.claudeExtensions(c)
-		return
-	}
 	x := &a.extensionSettings
-	ui.Row(c).Gap(6).Children(func() {
-		for i, label := range []string{"插件", "MCP", "技能"} {
-			kit.QuietButton(c, label, func() {
-				if !x.busy && i != x.section {
-					x.section = i
-					x.query = ""
-					a.refreshExtensions()
-				}
-			}).AccessSelected(x.section == i)
-		}
-		ui.Spacer(c).Grow(1)
-		kit.QuietButton(c, "刷新", a.refreshExtensions)
-	})
 	if x.busy {
 		ui.Text(c, "正在处理…").TextColor(design.Muted)
 	}
 	if x.err != "" {
-		ui.Text(c, x.err).TextColor(design.Red).Selectable()
+		ui.Text(c, x.err).TextColor(design.RedInk).Selectable()
 	}
 	if x.root != a.workdir() {
 		return
@@ -207,9 +173,9 @@ func (a *App) extensionsPage(c *ui.Context) {
 	case 0:
 		a.pluginSettings(c)
 	case 1:
-		a.mcpSettings(c)
+		a.serverSettings(c, agentapi.KindCodex)
 	case 2:
-		a.skillSettings(c)
+		a.skillList(c, agentapi.KindCodex, x.skills, x.busy)
 	}
 }
 
@@ -294,53 +260,6 @@ func writeSettings(ctx context.Context, cli *codex.Client, key string, value any
 	return cli.Call(ctx, "config/batchWrite", params, nil)
 }
 
-func (a *App) mcpSettings(c *ui.Context) {
-	x := &a.extensionSettings
-	settingsCard(c, kit.Wrench, "MCP 服务器", nil, func() {
-		for _, name := range slices.Sorted(maps.Keys(x.config.Config.MCP)) {
-			entry := x.config.Config.MCP[name]
-			enabled, configured := entry["enabled"].(bool)
-			active := !configured || enabled
-			ui.Row(c).Key(name).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).Grow(1).SingleLine().Ellipsis("…")
-				if _, ok := x.config.userMCP()[name]; ok {
-					extensionSwitch(c, name+" 启用", active, x.busy, func(bool) { a.editMCP(name, "toggle", nil) })
-					kit.IconButton(c, kit.Trash, "删除 "+name, func() { a.editMCP(name, "remove", nil) }).Label("删除 " + name).Disabled(x.busy)
-				} else {
-					ui.Text(c, "由其他配置层管理").TextColor(design.Muted).FontSize(11)
-				}
-			})
-		}
-		kit.Hairline(c)
-		ui.TextInput(c, &x.name).Placeholder("服务器名称")
-		ui.TextInput(c, &x.endpoint).Placeholder("HTTP(S) URL 或可执行文件")
-		if !strings.HasPrefix(strings.TrimSpace(x.endpoint), "http://") && !strings.HasPrefix(strings.TrimSpace(x.endpoint), "https://") {
-			ui.TextAreaBase(c, &x.args).Lines(2, 5).Placeholder("命令参数，每行一个（可选）")
-		}
-		kit.QuietButton(c, "添加 MCP", func() {
-			name, endpoint := strings.TrimSpace(x.name), strings.TrimSpace(x.endpoint)
-			if name == "" || endpoint == "" {
-				x.err = "请输入服务器名称和 URL 或可执行文件"
-				return
-			}
-			entry := map[string]any{}
-			if strings.HasPrefix(endpoint, "https://") || strings.HasPrefix(endpoint, "http://") {
-				if strings.TrimSpace(x.args) != "" {
-					x.err = "HTTP 服务器无需填写命令参数"
-					return
-				}
-				entry["url"] = endpoint
-			} else {
-				entry["command"] = endpoint
-				if strings.TrimSpace(x.args) != "" {
-					entry["args"] = strings.Split(strings.ReplaceAll(strings.TrimSuffix(x.args, "\n"), "\r\n", "\n"), "\n")
-				}
-			}
-			a.editMCP(name, "add", entry)
-		})
-	})
-}
-
 func (cfg settingsConfig) userMCP() map[string]map[string]any {
 	for _, layer := range cfg.Layers {
 		if layer.Name.Type == "user" && layer.Name.Profile == "" {
@@ -351,6 +270,7 @@ func (cfg settingsConfig) userMCP() map[string]map[string]any {
 }
 
 func (a *App) editMCP(name, action string, entry map[string]any) {
+	expected := a.extensionSettings.config.userMCP()[name]
 	root := a.workdir()
 	a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
 		if action == "remove" {
@@ -372,7 +292,16 @@ func (a *App) editMCP(name, action string, entry map[string]any) {
 				servers = make(map[string]map[string]any)
 			}
 			current, exists := servers[name]
+			if action != "add" && !reflect.DeepEqual(expected, current) {
+				return errors.New("配置已更改，请刷新后重试")
+			}
 			switch action {
+			case "edit":
+				updated, err := replaceServerFields(current, entry)
+				if err != nil {
+					return err
+				}
+				servers[name] = updated
 			case "add":
 				if _, ok := cfg.Config.MCP[name]; ok {
 					return errors.New("已有同名 MCP 服务器")
@@ -402,39 +331,22 @@ func (a *App) editMCP(name, action string, entry map[string]any) {
 	})
 }
 
-func (a *App) skillSettings(c *ui.Context) {
-	x := &a.extensionSettings
-	settingsCard(c, kit.Book, "技能", func() {
-		kit.QuietButton(c, "添加全局技能", func() { a.importSkill(true) })
-		kit.QuietButton(c, "添加项目技能", func() { a.importSkill(false) })
-	}, func() {
-		for _, skill := range x.skills {
-			ui.Row(c).Key(skill.Path).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, skill.Name).Grow(1).SingleLine().Ellipsis("…").Tooltip(skill.Path)
-				extensionSwitch(c, skill.Name+" 启用", skill.Enabled, x.busy, func(enabled bool) {
-					a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
-						return cli.Call(ctx, "skills/config/write", map[string]any{"path": skill.Path, "enabled": enabled}, nil)
-					})
-				})
-				if folder := removableSkill(x.root, skill); folder != "" {
-					kit.IconButton(c, kit.Trash, "删除 "+skill.Name, func() {
-						a.extensionJob(func(_ context.Context, _ *codex.Client) error {
-							return trashSkill(folder)
-						})
-					}).Label("删除 " + skill.Name).Disabled(x.busy)
-				}
-			})
-		}
-	})
-}
-
-func removableSkill(root string, skill settingsSkill) string {
+func removableSkill(kind agentapi.Kind, root string, skill settingsSkill) string {
 	if skill.PluginID != "" || filepath.Base(skill.Path) != "SKILL.md" {
 		return ""
 	}
 	folder := filepath.Dir(skill.Path)
-	home, _ := os.UserHomeDir()
-	for _, base := range []string{filepath.Join(root, ".agents", "skills"), filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".codex", "skills")} {
+	bases := []string{skillRoot(kind, root, false), skillRoot(kind, root, true)}
+	if kind == agentapi.KindCodex {
+		home, _ := os.UserHomeDir()
+		if home != "" {
+			bases = append(bases, filepath.Join(home, ".codex", "skills"))
+		}
+		if dir := os.Getenv("CODEX_HOME"); filepath.IsAbs(dir) {
+			bases = append(bases, filepath.Join(dir, "skills"))
+		}
+	}
+	for _, base := range bases {
 		if filepath.Dir(folder) == base && !strings.HasPrefix(filepath.Base(folder), ".") {
 			return folder
 		}
@@ -455,55 +367,45 @@ func trashSkill(folder string) error {
 	return workspace.Trash(folder)
 }
 
-func (a *App) importSkill(global bool) {
-	root := a.workdir()
-	targetBase := root
-	if global {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			a.extensionSettings.err = err.Error()
-			return
-		}
-		targetBase = home
+func importSkill(root, targetRoot string) error {
+	folders, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "选择包含 SKILL.md 的技能目录", Directory: true, DefaultPath: root})
+	if err != nil || len(folders) == 0 {
+		return err
 	}
-	a.extensionJob(func(_ context.Context, _ *codex.Client) error {
-		folders, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "选择包含 SKILL.md 的技能目录", Directory: true, DefaultPath: root})
-		if err != nil || len(folders) == 0 {
-			return err
-		}
-		source, err := filepath.EvalSymlinks(folders[0])
-		if err != nil {
-			return err
-		}
-		if info, err := os.Stat(filepath.Join(source, "SKILL.md")); err != nil || !info.Mode().IsRegular() {
-			return errors.New("所选目录必须包含 SKILL.md")
-		}
-		targetRoot := filepath.Join(targetBase, ".agents", "skills")
-		if err := os.MkdirAll(targetRoot, 0755); err != nil {
-			return err
-		}
-		resolvedRoot, err := filepath.EvalSymlinks(targetRoot)
-		if err != nil {
-			return err
-		}
-		if rel, err := filepath.Rel(source, resolvedRoot); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return errors.New("请单独选择技能目录")
-		}
-		target := filepath.Join(resolvedRoot, filepath.Base(source))
-		if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
-			return errors.New("目标技能目录已存在或无法访问")
-		}
-		temp, err := os.MkdirTemp(targetRoot, ".import-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(temp)
-		if err := os.CopyFS(temp, os.DirFS(source)); err != nil {
-			return err
-		}
-		if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
-			return errors.New("目标技能目录已存在或无法访问")
-		}
-		return os.Rename(temp, target)
-	})
+	source, err := filepath.EvalSymlinks(folders[0])
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(filepath.Join(source, "SKILL.md")); err != nil || !info.Mode().IsRegular() {
+		return errors.New("所选目录必须包含 SKILL.md")
+	}
+	if err := checkSkillPath(targetRoot); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(targetRoot, 0755); err != nil {
+		return err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(targetRoot)
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(source, resolvedRoot); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("请单独选择技能目录")
+	}
+	target := filepath.Join(resolvedRoot, filepath.Base(source))
+	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("目标技能目录已存在或无法访问")
+	}
+	temp, err := os.MkdirTemp(targetRoot, ".import-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	if err := os.CopyFS(temp, os.DirFS(source)); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("目标技能目录已存在或无法访问")
+	}
+	return os.Rename(temp, target)
 }

@@ -216,7 +216,7 @@ func (a *App) elicitationCard(c *ui.Context, ap *Approval) {
 		})
 	})
 	if f.Error != "" {
-		ui.Text(c, f.Error).FontSize(12).TextColor(design.Red)
+		ui.Text(c, f.Error).FontSize(12).TextColor(design.RedInk)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 		kit.PillButton(c, "拒绝", false, func() { a.answer(ap, "decline") })

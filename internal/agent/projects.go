@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -53,7 +54,10 @@ type projectOptions struct {
 	Agent string `json:"agent,omitempty"`
 	// ClaudeMode is the permission mode the composer shows when Claude Code
 	// answers; Codex keeps its own pair of policies beside it.
-	ClaudeMode string `json:"claudeMode,omitempty"`
+	DSHTeam       string                         `json:"dshTeam,omitempty"`
+	DSHMode       string                         `json:"dshMode,omitempty"`
+	ClaudeMode    string                         `json:"claudeMode,omitempty"`
+	EngineChoices map[agentapi.Kind]engineChoice `json:"engineChoices,omitempty"`
 }
 
 type projectTabs struct {
@@ -147,7 +151,15 @@ func (a *App) restoreProjectTabs(key string, activate bool) {
 }
 
 func (a *App) currentProjectOptions() *projectOptions {
-	return &projectOptions{Model: a.model, Effort: a.effort, Approval: a.approvalPolicy, Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Agent: string(a.agent), ClaudeMode: a.claudeMode}
+	// The active choice stays in the legacy fields. Snapshot the others for
+	// the asynchronous state writer, without sharing a mutable map.
+	others := maps.Clone(a.engineChoices)
+	delete(others, a.agent)
+	return &projectOptions{
+		Model: a.model, Effort: a.effort, EngineChoices: others,
+		Approval: a.approvalPolicy, Reviewer: a.approvalReviewer, Sandbox: a.sandbox,
+		Agent: string(a.agent), ClaudeMode: a.claudeMode, DSHMode: a.dshMode, DSHTeam: a.dshTeam,
+	}
 }
 
 // Older projects left the reviewer empty until a permission was explicitly picked.
@@ -162,6 +174,8 @@ func (a *App) restoreProjectOptions(path string) {
 	if saved, ok := a.projectTabs[projectKey(path)]; ok && saved.Options != nil {
 		options = *saved.Options
 	}
+	a.engineChoices = make(map[agentapi.Kind]engineChoice, len(options.EngineChoices))
+	maps.Copy(a.engineChoices, options.EngineChoices)
 	a.model, a.effort = options.Model, options.Effort
 	a.approvalPolicy, a.approvalReviewer, a.sandbox = options.Approval, options.Reviewer, options.Sandbox
 	a.defaultApprovalReviewer()
@@ -172,16 +186,18 @@ func (a *App) restoreProjectOptions(path string) {
 		} else {
 			kind := pickAgent(want, a.backends)
 			if a.agent != kind || a.cli != a.backends[kind] {
-				a.agent, a.cli = kind, a.backends[kind]
-				a.models = nil
-				a.account, a.signedIn, a.usage = codex.Account{}, false, codex.RateLimits{}
-				a.refreshAgentInfo(kind)
+				a.activateEngine(kind)
 			}
 			if kind != want {
-				a.model, a.effort = "", ""
+				a.engineChoices[want] = engineChoice{Model: options.Model, Effort: options.Effort}
+				choice := a.engineChoices[kind]
+				a.model, a.effort = choice.Model, choice.Effort
 			}
 		}
 	}
+	a.dshMode = dshPermission(options.DSHMode).value
+	a.dshTeam = options.DSHTeam
+	a.claudeMode = "default"
 	if options.ClaudeMode != "" {
 		a.claudeMode = options.ClaudeMode
 	}

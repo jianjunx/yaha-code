@@ -171,7 +171,7 @@ func (a *App) prepareComposer() {
 		return
 	}
 	st := &editor.State{
-		Buffer: editor.NewBuffer(a.draft), Font: ui.Font{Family: design.Sans, Size: 13.5}, LineHeight: 1.65,
+		Buffer: editor.NewBuffer(a.draft), Font: ui.Font{Family: design.Sans, Size: design.SizeBase}, LineHeight: 1.65,
 		SoftWrap: true, LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true, NoAutoClose: true,
 		NoIndentGuides: true, NoScrollPastEnd: true, NoScrollbars: true, Whitespace: editor.WhitespaceNone,
 		Label: "描述你要做的事", Placeholder: "想要说点什么？",
@@ -226,8 +226,9 @@ func (a *App) composerEditor(c *ui.Context) ui.Element {
 	services := c.Services()
 	if base := a.codeTheme(); b.baseTheme != base {
 		theme := *base
+		theme.Background = design.Elevated
 		// Hidden Markdown brackets must not outline the inline chip at the caret.
-		theme.MatchingBracket = design.Surface.Alpha(0)
+		theme.MatchingBracket = design.Elevated.Alpha(0)
 		b.baseTheme, st.Theme = base, &theme
 	}
 	// MyGo's editor menu applies Paste directly to its buffer. Convert that
