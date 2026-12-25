@@ -188,16 +188,29 @@ func TestSettingsDSHControls(t *testing.T) {
 	chip := ui.NewTester(a.modelChip, 600, 400)
 	chip.Frame()
 	clickSetting(t, chip, "选择模型")
-	clickSetting(t, chip, "思考 · 高")
+	slider, ok := chip.Find("推理强度")
+	if !ok || !chip.HasText("默认") {
+		t.Fatal(chip.Texts())
+	}
+	// The minimum stop must not paint an accent crescent outside the knob.
+	img := chip.Image()
+	for _, dy := range []int{-7, 6} {
+		x, y := int(slider.X+(slider.W-152)/2), int(slider.Y+slider.H/2)+dy
+		edge, track := img.RGBAAt(x+1, y), img.RGBAAt(x+25, y)
+		if delta := int(edge.R) - int(track.R); delta < -50 || delta > 50 {
+			t.Fatalf("unexpected minimum fill at %d: %v vs %v", dy, edge, track)
+		}
+	}
+	chip.ClickAt(slider.X+slider.W-12, slider.Y+slider.H/2)
+	chip.Frame()
 	if a.turnOptions(nil).Effort != "high" {
 		t.Fatal(a.turnOptions(nil))
 	}
-	clickSetting(t, chip, "选择模型")
-	clickSetting(t, chip, "思考 · 默认")
+	chip.ClickAt(slider.X+12, slider.Y+slider.H/2)
+	chip.Frame()
 	if a.turnOptions(nil).Effort != "" {
 		t.Fatal(a.turnOptions(nil))
 	}
-	clickSetting(t, chip, "选择模型")
 	clickSetting(t, chip, "Team / second")
 	if opts, _ := a.modelEfforts(); len(opts) > 0 {
 		t.Fatal(opts)

@@ -480,8 +480,11 @@ func (a *App) modelChip(c *ui.Context) {
 	if a.agent == dshKind {
 		choice = choice.dshDefault(models)
 	}
-	_, selected := choice.efforts(a.agent, models)
+	options, selected := choice.efforts(a.agent, models)
 	effortText := a.effortLabel(selected)
+	if a.agent == dshKind && len(options) > 1 {
+		effortText = engineEffortLabel(dshKind, selected)
+	}
 	b := composerMenuButton(c)
 	b.Children(func() {
 		label := modelLabel(a.model)
@@ -531,31 +534,18 @@ func (a *App) modelChip(c *ui.Context) {
 			m.Item("首次发送后读取 DSH 模型列表").Disabled(true)
 			return
 		}
-		if a.agent == dshKind {
-			opts, current := choice.efforts(dshKind, models)
-			if len(opts) > 1 {
-				m.Separator()
-				for _, level := range opts {
-					if m.Item("思考 · " + engineEffortLabel(dshKind, level)).Checked(level == current).Chosen() {
-						choice.Effort = level
-						a.setChoice(dshKind, models, choice)
-					}
-				}
-			}
-			return
-		}
-		if opts, _ := a.modelEfforts(); len(opts) < 2 {
+		if len(options) < 2 {
 			return
 		}
 		if len(models) > 0 {
 			m.Separator()
 		}
 		m.Item("推理强度").Content(func(content ui.MenuItemContent) {
-			a.effortSlider(content.Context, a.agent, models, a.choiceFor(a.agent))
+			a.effortSlider(content.Context, a.agent, models, choice)
 		})
 	}, ui.PopoverMenuButtonOptions{Item: func(row ui.Element) {
 		// The slider follows the model rows. Separators do not call Item.
-		if a.agent != dshKind && rowIndex == len(models) {
+		if len(options) > 1 && rowIndex == len(models) {
 			row.Background(ui.Transparent)
 		}
 		rowIndex++
@@ -585,7 +575,10 @@ func (a *App) effortSlider(c *ui.Context, kind agentapi.Kind, models []codex.Mod
 		step := (r.W - knobSize) / float32(last)
 		start := r.X + knobSize/2
 		x := start + float32(value)*step
-		p.Fill(ui.Rect{X: track.X, Y: track.Y, W: x - track.X, H: track.H}, design.Accent, 9)
+		// At the first stop a short fill would protrude around the circular knob.
+		if value > 0 {
+			p.Fill(ui.Rect{X: track.X, Y: track.Y, W: x - track.X, H: track.H}, design.Accent, 9)
+		}
 		for i := int(value) + 1; i <= last; i++ {
 			x := start + float32(i)*step
 			p.Fill(ui.Rect{X: x - 1.5, Y: cy - 1.5, W: 3, H: 3}, design.Faint, 1.5)
