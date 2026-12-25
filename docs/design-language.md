@@ -4,7 +4,8 @@
 用 MyGo 的原生控件、绘制和布局 API 实现。界面字体与桌面控件密度沿用本项目的习惯。
 
 > 代码入口：`internal/design/design.go`（token）、`internal/design/fonts.go`（字体）、
-> `internal/kit/components.go`（原语）、`internal/kit/icons.go`（线性图标）。
+> `internal/kit/components.go`（原语）、`internal/kit/icons.go`（线性图标）、
+> `internal/brand/brand.go`（应用图标与侧栏 logo）。
 
 ---
 
@@ -156,6 +157,7 @@
 ### 8.1 侧栏（Sidebar Nav）
 
 - 侧栏默认宽 284 DIP，使用 `Page` 背景，顶部为窗口控件留出空间。
+- 左上角是应用图标（26 DIP，与打包后的应用图标同一绘制，黑底白记号）和「Yaha！」名称。
 - 「新建任务」按钮高 36 DIP，右侧显示快捷键。项目标题右侧提供搜索入口。
 
 - **项目行**（26）：13.5 的**文件夹图标**（展开 `FolderOpen`、收起 `FolderClosed`）、项目名（文件夹名）
@@ -414,6 +416,7 @@
 |---|---|---|
 | Token | `internal/design/design.go` | 两套 `Palette`、`SetMode`、`Look`、圆角、字号、动效、`Theme()`、`Shadow(level)` |
 | 字体 | `internal/design/fonts.go` | Inter ×4、JetBrains Mono ×2 的 embed 与注册 |
+| 品牌 | `internal/brand/brand.go` | 应用图标与侧栏 logo 共用的白色「Ya」记号、黑色圆角底；`tools/icon` 用它导出 `resources/icon.png` |
 | 原语 | `internal/kit/components.go` | `Striped`、`Hairline`、`Chip`、`Meta`、`Tag`、`ToolChip`、`PrimaryButton`、`SendButton`、`TaskRow`、`StatusDot`、`Dots`、`Key` |
 | 图标 | `internal/kit/icons.go` | 24 网格、1.8 描边的线性图标集（界面 chrome） |
 | 文件图标 | `internal/kit/fileicons.go` + `treeicons/`（生成的 `treeicons_gen.go`） | Material Icon Theme 的彩色图标与名字/扩展名映射 |
@@ -430,4 +433,5 @@
 | 终端 | `internal/agent/terminal.go` + `internal/shell` | 抽屉、pty、行缓冲解析 |
 
 修改视觉时只改 token 与原语；页面文件里不应该出现新的十六进制颜色 —— 目前 `internal/agent`
-与 `internal/kit` 里已经一个都没有，颜色全部来自 `design`。
+与 `internal/kit` 里已经一个都没有，颜色全部来自 `design`。应用图标的品牌色固定在
+`internal/brand`，不随明暗主题切换。

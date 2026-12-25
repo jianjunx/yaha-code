@@ -288,6 +288,7 @@ MYCODEX_REAL_TURN=1 go test ./internal/codex -run TestLiveImageInput -v # 图片
 main.go                   启动
 internal/codex            app-server 的传输与协议：JSON-RPC、线程/轮次、条目解析、审批
 internal/design           两套调色板、圆角、动效时长、MyGo 主题
+internal/brand            应用图标与侧栏 logo 共用的记号与绘制，tools/icon 由它导出 PNG
 internal/kit              按钮、标签、卡片、图标等可复用控件
 internal/kit/treeicons    Material Icon Theme（MIT）里裁出来的一套文件/文件夹图标
 internal/agent            窗口：状态、事件、侧栏、对话、输入框、审批卡片

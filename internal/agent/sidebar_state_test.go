@@ -99,6 +99,41 @@ func TestSidebarHeaderToggle(t *testing.T) {
 	}
 }
 
+// The sidebar logo is the packaged app icon: a black ground with the white
+// mark, not a separate blue or terminal mark.
+func TestSidebarBrandUsesAppIcon(t *testing.T) {
+	for _, mode := range []string{"light", "dark"} {
+		a := New()
+		a.themeMode = mode
+		a.collapsed = false
+		tt := ui.NewTester(a.view, 1180, 820)
+		tt.Frame()
+		icon, ok := tt.Find("应用图标")
+		if !ok {
+			t.Fatalf("%s: sidebar app icon missing", mode)
+		}
+		img := tt.Image()
+		black, white, blue := false, false, false
+		for y := int(icon.Y); y < int(icon.Y+icon.H); y++ {
+			for x := int(icon.X); x < int(icon.X+icon.W); x++ {
+				c := img.RGBAAt(x, y)
+				if c.B > 180 && int(c.B)-int(c.R) > 60 && c.G > 80 {
+					blue = true
+				}
+				if c.R < 40 && c.G < 40 && c.B < 40 {
+					black = true
+				}
+				if c.R > 220 && c.G > 220 && c.B > 220 {
+					white = true
+				}
+			}
+		}
+		if !black || !white || blue {
+			t.Fatalf("%s: sidebar logo is not the black-and-white app icon", mode)
+		}
+	}
+}
+
 func TestSidebarProjectHoverActions(t *testing.T) {
 	t.Setenv("MYCODEX_STATE", filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(flushState)

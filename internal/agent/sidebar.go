@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"my-codex/internal/agentapi"
+	"my-codex/internal/brand"
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
@@ -50,9 +51,7 @@ func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
 	col.Children(func() {
 		ui.Box(c).Height(barHeight(bar)).Shrink(0)
 		ui.Row(c).Height(36).PaddingX(16).Gap(10).Margin(0, 0, 12, 0).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(26, 26).Radius(design.RadiusControl).Background(design.Accent).Center().Children(func() {
-				ui.Icon(c, kit.Terminal).FontSize(16).TextColor(design.OnAccent)
-			})
+			brand.Icon(c, 26).Shrink(0).Label("应用图标")
 			ui.Text(c, "Yaha！").FontSize(16).FontWeight(600).TextColor(design.Ink)
 		})
 		a.sideActions(c)
