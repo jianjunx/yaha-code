@@ -134,8 +134,8 @@ Git 变更和警告使用独立的状态色。可在设置的「外观」中选�
 改变侧栏或面板的宽度，松手时记进 `state.json`（侧栏 190–420，面板 240–560）。
 
 - **资源管理器**：按真实目录懒加载文件树，行高 27、每层缩进 11，缩进线连通到上一层；
-  图标是 Material Icon Theme 那一套（`.gitignore`、`go.mod`、`Dockerfile` 各有自己的图标，
-  文件夹按名字变成蓝色 `docs`、粉色 `build`、开口的 `test`），彩色原样嵌入，不跟着明暗改色。
+  资源管理器使用 [Symbols](https://github.com/miguelsolorio/vscode-symbols) 原色图标。
+  文件树、搜索结果和标签栏共用文件名与扩展名映射，常用目录带有专属标记。
   点文件在标签里打开（单击是临时标签，双击才驻留），选中行有底色，改动的文件在名字右侧
   在行尾标出 Git 字母（`M/A/D/U/!`），和编辑器一样统一贴右边缘，名字不会因为状态跳动。
   根行右侧四个按钮是新建文件、新建文件夹、刷新、折叠全部；新建与重命名都是行内输入框，
@@ -292,7 +292,7 @@ internal/codex            app-server 的传输与协议：JSON-RPC、线程/轮�
 internal/design           两套调色板、圆角、动效时长、MyGo 主题
 internal/brand            应用图标与侧栏 logo 共用的记号与绘制，tools/icon 由它导出 PNG
 internal/kit              按钮、标签、卡片、图标等可复用控件
-internal/kit/treeicons    Material Icon Theme（MIT）里裁出来的一套文件/文件夹图标
+internal/kit/treeicons    Symbols 的 SVG 图标、主题映射和 MIT 授权文件
 internal/agent            窗口：状态、事件、侧栏、对话、输入框、审批卡片
 internal/agent/tabs.go    标签栏：任务/文件/diff/提交共用一条，开关与切换、拖拽
 internal/agent/projects.go 项目：每个项目的标签、置顶、最近、项目菜单

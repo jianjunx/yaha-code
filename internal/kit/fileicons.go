@@ -1,6 +1,8 @@
 package kit
 
 import (
+	"embed"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -8,68 +10,74 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The tree's marks come from Material Icon Theme: the drawings carry their
-// own colors, so a folder keeps its hue in both palettes and only the page
-// around it changes. treeicons_gen.go holds the name tables.
+//go:embed treeicons/symbol-icon-theme.json treeicons/icons
+var treeIconFS embed.FS
 
-var (
-	treeMu    sync.Mutex
-	treeCache = map[string]*ui.SVG{}
-)
+type symbolTheme struct {
+	File, Folder                           string
+	IconDefinitions                        map[string]struct{ IconPath string }
+	FileNames, FileExtensions, FolderNames map[string]string
+}
 
-// treeIcon parses a bundled drawing once and shares it across rows.
-func treeIcon(name string) *ui.SVG {
-	treeMu.Lock()
-	s, ok := treeCache[name]
-	treeMu.Unlock()
-	if ok {
-		return s
-	}
-	data, err := treeIconFS.ReadFile("treeicons/" + name + ".svg")
+var symbols = sync.OnceValue(func() *symbolTheme {
+	data, err := treeIconFS.ReadFile("treeicons/symbol-icon-theme.json")
 	if err != nil {
-		if name == fileIconDefault {
-			return nil
+		panic(err)
+	}
+	var t symbolTheme
+	if err := json.Unmarshal(data, &t); err != nil {
+		panic(err)
+	}
+	for _, names := range []map[string]string{t.FileNames, t.FileExtensions, t.FolderNames} {
+		for name, id := range names {
+			names[strings.ToLower(name)] = id
 		}
-		return treeIcon(fileIconDefault)
 	}
-	s = ui.MustParseSVG(data)
-	treeMu.Lock()
-	treeCache[name] = s
-	treeMu.Unlock()
-	return s
+	return &t
+})
+
+var treeCache sync.Map
+
+// Symbols uses the same artwork for both appearances. Decode only visible icons.
+func treeIcon(id string) *ui.SVG {
+	path := strings.TrimPrefix(symbols().IconDefinitions[id].IconPath, "./")
+	if glyph, ok := treeCache.Load(path); ok {
+		return glyph.(*ui.SVG)
+	}
+	data, err := treeIconFS.ReadFile("treeicons/" + path)
+	if err != nil {
+		panic(err)
+	}
+	glyph := ui.MustParseSVG(data)
+	treeCache.Store(path, glyph)
+	return glyph
 }
 
-// FolderGlyph is a folder's mark. Its name picks the color and the drawing:
-// agents get a robot, docs a page, and so on, as an editor's icon theme does.
-// An open folder keeps the same mark; its chevron already says it is open.
-func FolderGlyph(name string, open bool) *ui.SVG {
-	key := strings.ToLower(name)
-	icon, ok := folderIconByName[key]
-	if !ok {
-		icon, ok = folderIconByName[strings.TrimPrefix(key, ".")]
+func FolderGlyph(name string) *ui.SVG {
+	t := symbols()
+	if id := t.FolderNames[strings.ToLower(name)]; id != "" {
+		return treeIcon(id)
 	}
-	if !ok {
-		icon = folderIconDefault
-	}
-	return treeIcon(icon)
+	return treeIcon(t.Folder)
 }
 
-// FileGlyph is a file's mark, picked by its whole name first and then by
-// its extension.
-func FileGlyph(name string) *ui.SVG {
+func FileGlyph(name string) *ui.SVG { return treeIcon(fileIconName(name)) }
+
+func fileIconName(name string) string {
+	t := symbols()
 	base := strings.ToLower(filepath.Base(name))
-	if icon, ok := fileIconByName[base]; ok {
-		return treeIcon(icon)
+	if id := t.FileNames[base]; id != "" {
+		return id
 	}
-	if i := strings.IndexByte(base, '.'); i > 0 {
-		// "app.test.go" and "app.go" are both Go files.
-		if icon, ok := fileIconByName[base[:i]]; ok {
-			return treeIcon(icon)
+	// Match compound extensions such as test.ts and d.ts before ts.
+	for {
+		_, suffix, ok := strings.Cut(base, ".")
+		if !ok {
+			return t.File
 		}
+		if id := t.FileExtensions[suffix]; id != "" {
+			return id
+		}
+		base = suffix
 	}
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(base)), ".")
-	if icon, ok := fileIconByExt[ext]; ok {
-		return treeIcon(icon)
-	}
-	return treeIcon(fileIconDefault)
 }

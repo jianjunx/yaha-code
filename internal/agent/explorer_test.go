@@ -359,10 +359,10 @@ func TestNewFileFieldLinesUpWithTheNames(t *testing.T) {
 	if !ok {
 		t.Fatal("no inline field")
 	}
-	// A row's inset (10), the chevron's column (12), the icon (18) and the
+	// A row's inset (10), the chevron's column (12), the icon and the
 	// gap after it (6). The field carries the same skeleton, so it starts
 	// where the text of the row beside it does.
-	const nameColumn float32 = 10 + 12 + 18 + 6
+	const nameColumn float32 = 10 + 12 + panelFileIconSize + 6
 	if got := field.X - name.X; got != nameColumn {
 		t.Fatalf("the field starts %.0f DIP into the row, want %.0f", got, nameColumn)
 	}
@@ -390,7 +390,7 @@ func TestNewFolderFieldLinesUpAtItsDepth(t *testing.T) {
 	if !ok {
 		t.Fatal("no alpha.go row")
 	}
-	const deepColumn float32 = 10 + 11 + 12 + 18 + 6
+	const deepColumn float32 = 10 + 11 + 12 + panelFileIconSize + 6
 	if got := field.X - top.X; got != deepColumn {
 		t.Fatalf("the field starts %.0f DIP into the row, want %.0f", got, deepColumn)
 	}

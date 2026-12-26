@@ -215,10 +215,9 @@
 
 - 行 **27**，缩进每层 **11**，行内容左对齐（`ButtonBase` 默认居中，必须显式 `Justify(Start)`）；
   每层画一条 1 DIP `Line` 的缩进参考线，装在固定宽的列里，同一层永远同一个 x。
-- **图标用 Material Icon Theme**（MIT，内置 141 个 SVG）：文件夹按名字上色（`agent` 红机器人、
-  `docs` 蓝文档、`design` 蓝调色盘、`kit` 蓝工具、`resources` 黄资源、`test` 绿烧瓶、`.git` 橙），
-  文件按名字再按扩展名（`go.mod` 粉 GO、`main.go` 青 GO、`json` 橙花括号、`md` 蓝 MD、图片紫）。
-  彩色图标**不跟随明暗**（图标主题本来如此），用 `ui.Image` 而不是 `ui.Icon`——后者会当遮罩染成单色。
+- **文件树图标为 16 DIP**，明暗主题均使用 Symbols 原色。文件夹按目录名匹配，展开状态由箭头表示。
+  文件优先匹配完整文件名，再从长到短匹配扩展名，如 `test.ts` 优先于 `ts`。
+  SVG 按需解析和缓存，用 `ui.Image` 保留原色。
 - 选中 `Field` 底；Git 改动给彩色字母（`M/A/D/U/!`），**一律贴行的右边缘**（名字后一个
   `Spacer(Grow(1))` 把它们推过去），文件名为修改色，文件夹里有改动在行尾给橙点。
 - 新建与重命名是行内输入框（22 高、`Accent` 描边、自动聚焦），失败时不清空。
@@ -419,7 +418,7 @@
 | 品牌 | `internal/brand/brand.go` | 应用图标与侧栏 logo 共用的白色「Ya」记号、黑色圆角底；`tools/icon` 用它导出 `resources/icon.png` |
 | 原语 | `internal/kit/components.go` | `Striped`、`Hairline`、`Chip`、`Meta`、`Tag`、`ToolChip`、`PrimaryButton`、`SendButton`、`TaskRow`、`StatusDot`、`Dots`、`Key` |
 | 图标 | `internal/kit/icons.go` | 24 网格、1.8 描边的线性图标集（界面 chrome） |
-| 文件图标 | `internal/kit/fileicons.go` + `treeicons/`（生成的 `treeicons_gen.go`） | Material Icon Theme 的彩色图标与名字/扩展名映射 |
+| 文件图标 | `internal/kit/fileicons.go` + `treeicons/` | Symbols 文件和目录图标及主题映射 |
 | 骨架 | `internal/agent/app.go` | 窗口、侧栏/内容/右栏三栏、快捷键 |
 | 标签栏 | `internal/agent/tabs.go` | 任务/文件/diff/提交标签、开关与切换、拖拽排序 |
 | 项目 | `internal/agent/projects.go` | 每个项目的标签存取、置顶、最近、项目菜单、永久删除 |

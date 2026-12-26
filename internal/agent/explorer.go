@@ -499,7 +499,7 @@ func (a *App) treeRows(dir string, depth int) {
 
 func (a *App) dirRow(e workspace.Entry, depth int) {
 	if a.treeEdit != nil && a.treeEdit.kind == "rename" && a.treeEdit.target == e.Path {
-		a.editRow(depth, kit.FolderGlyph(e.Name, a.expanded[e.Path]))
+		a.editRow(depth, kit.FolderGlyph(e.Name))
 		return
 	}
 	open := a.expanded[e.Path]
@@ -507,7 +507,7 @@ func (a *App) dirRow(e workspace.Entry, depth int) {
 	row.Children(func() {
 		a.guides(depth)
 		a.chevron(open, true)
-		ui.Image(kit.FolderGlyph(e.Name, open)).Style(style.Width(panelFileIconSize), style.Height(panelFileIconSize), style.NoShrink(true))
+		ui.Image(kit.FolderGlyph(e.Name)).Style(style.Width(panelFileIconSize), style.Height(panelFileIconSize), style.NoShrink(true))
 		ui.Box().Style(style.Width(6))
 		nameColor := design.Text
 		if e.Hidden {
@@ -734,7 +734,7 @@ func (a *App) editRow(depth int, glyph *ui.SVG) {
 		glyph = kit.FileGlyph(edit.name)
 		placeholder = "文件名"
 	case "dir":
-		glyph = kit.FolderGlyph(edit.name, false)
+		glyph = kit.FolderGlyph(edit.name)
 		placeholder = "文件夹名"
 	}
 	row.Children(func() {

@@ -27,7 +27,7 @@ const railWidth float32 = 42
 
 const (
 	panelActionIconSize float32 = 16
-	panelFileIconSize   float32 = 18
+	panelFileIconSize   float32 = 16
 	panelChevronSize    float32 = 12
 )
 
