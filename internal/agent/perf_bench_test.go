@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/codex"
 	"my-codex/internal/workspace"
@@ -46,7 +47,7 @@ func perfApp(tb testing.TB, turns int) *App {
 		a.upsert(s, answer)
 		s.finishedTurns[turn] = finishedTurn{status: "completed", duration: 12 * time.Second}
 	}
-	s.list.ScrollTo(0, ui.Start)
+	s.list.ScrollTo(0, style.Start)
 	return a
 }
 
@@ -124,7 +125,7 @@ func TestPerfFrames(t *testing.T) {
 			// would allocate a 2x RGBA of the whole window for each.
 			// Ask for a frame every time, as a streaming reply or a spinner
 			// does: this is the cost to keep down.
-			tt := ui.NewTester(func(c *ui.Context) { a.view(c); c.Invalidate() }, 1180, 820)
+			tt := ui.NewTester(a.view, 1180, 820)
 			tt.SetScale(2)
 			tt.Frame()
 			runtime.GC()
@@ -133,6 +134,7 @@ func TestPerfFrames(t *testing.T) {
 			start := time.Now()
 			const frames = 60
 			for range frames {
+				a.refresh()
 				tt.Frame()
 			}
 			per := time.Since(start) / frames

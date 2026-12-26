@@ -9,6 +9,7 @@ import (
 
 	"my-codex/internal/agentapi"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,10 +33,11 @@ func TestUserInstalledPluginSources(t *testing.T) {
 }
 
 func TestExtensionSwitchWritesChangedValue(t *testing.T) {
+	a := New()
 	on, busy, calls := true, false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		extensionSwitch(c, "启用测试钩子", on, busy, func(enabled bool) { on = enabled; calls++ })
-	}, 200, 80)
+	tt := ui.NewTester(a.mount(func() {
+		a.extensionSwitch("启用测试钩子", on, busy, func(enabled bool) { on = enabled; calls++ })
+	}), 200, 80)
 	for _, want := range []bool{false, true} {
 		if err := tt.Click("启用测试钩子"); err != nil {
 			t.Fatal(err)
@@ -47,6 +49,7 @@ func TestExtensionSwitchWritesChangedValue(t *testing.T) {
 		}
 	}
 	busy = true
+	a.refresh()
 	tt.Frame()
 	_ = tt.Click("启用测试钩子")
 	if !on || calls != 2 {
@@ -67,13 +70,13 @@ func TestComposerHookPanel(t *testing.T) {
 		{Key: "plugin", Source: "plugin", SourcePath: path, EventName: "stop", StatusMessage: "插件钩子不显示"},
 		{Key: "parent", Source: "project", SourcePath: filepath.Join(filepath.Dir(a.cwd), ".codex", "hooks.json"), EventName: "stop", StatusMessage: "父项目钩子不显示"},
 	}}
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Spacer(c).Grow(1)
-			a.composer(c)
+	view := func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Spacer().Style(s.Grow(1))
+			a.composer()
 		})
 	}
-	tt := ui.NewTester(view, 650, 500)
+	tt := ui.NewTester(a.mount(view), 650, 500)
 	if err := tt.Click("项目钩子"); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +136,7 @@ func TestComposerHookPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.cwd = t.TempDir()
+	a.refresh()
 	tt.Frame()
 	if _, exists := tt.Find("项目钩子"); exists || a.hookPanelOpen || tt.HasText("会话开始") {
 		t.Fatal("previous project's hooks remained visible")
@@ -153,7 +157,7 @@ func TestHookSettingsUseSwitchesAndDeleteIcons(t *testing.T) {
 		{Key: path + ":stop:0:0", SourcePath: path, Source: "project", EventName: "stop", Enabled: true},
 		{Key: "custom:stop:0:0", Source: "plugin", PluginID: "custom@market", EventName: "sessionStart", Enabled: false},
 	}}
-	tt := ui.NewTester(a.hookSettings, 680, 550)
+	tt := ui.NewTester(a.mount(a.hookSettings), 680, 550)
 	for _, label := range []string{"本地钩子", "custom@market", "回复结束 启用", "会话开始 启用", "删除钩子"} {
 		if _, ok := tt.Find(label); !ok {
 			t.Fatalf("missing %s: %v", label, tt.Texts())
@@ -203,7 +207,7 @@ func TestProjectHookPathFilter(t *testing.T) {
 	a.cwd = root
 	for _, hooks := range [][]hookEntry{nil, {{Source: "user", SourcePath: local}}, {{Source: "project", SourcePath: filepath.Join(root, "nested", ".codex", "hooks.json")}}} {
 		a.hookReview = &hookReview{root: root, hooks: hooks}
-		tt := ui.NewTester(a.composer, 650, 220)
+		tt := ui.NewTester(a.mount(a.composer), 650, 220)
 		if _, exists := tt.Find("项目钩子"); exists {
 			t.Fatal("icon visible without project hooks")
 		}
@@ -249,7 +253,9 @@ func TestLocalHooksKeepEntryOnRPCFailure(t *testing.T) {
 	a.agent = agentapi.KindCodex
 	a.cwd = t.TempDir()
 	a.hookReview = &hookReview{root: a.cwd, local: true, err: "Codex 响应超时，可重试。"}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Justify(ui.End).Children(func() { a.composer(c) }) }, 650, 500)
+	tt := ui.NewTester(a.mount(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() { a.composer() })
+	}), 650, 500)
 	if err := tt.Click("项目钩子"); err != nil {
 		t.Fatalf("local hooks hidden by RPC error: %v", err)
 	}
@@ -259,6 +265,7 @@ func TestLocalHooksKeepEntryOnRPCFailure(t *testing.T) {
 		}
 	}
 	a.hookReview = &hookReview{root: a.cwd, local: true, hooks: []hookEntry{{Key: "stop", Source: "project", SourcePath: filepath.Join(a.cwd, ".codex", "hooks.json"), EventName: "stop", Enabled: true, CurrentHash: "hash", TrustStatus: "untrusted"}}}
+	a.refresh()
 	tt.Frame()
 	for _, label := range []string{"回复结束 启用"} {
 		if _, ok := tt.Find(label); !ok {
@@ -267,6 +274,7 @@ func TestLocalHooksKeepEntryOnRPCFailure(t *testing.T) {
 	}
 	a.hookReview.local = false
 	a.hookReview.hooks = nil
+	a.refresh()
 	tt.Frame()
 	if _, ok := tt.Find("项目钩子"); ok || a.hookPanelOpen {
 		t.Fatal("empty project kept the hook entry")
@@ -330,7 +338,9 @@ func TestProjectHookMenuHasOneCompactRowPerHook(t *testing.T) {
 	for _, event := range []string{"preToolUse", "postToolUse", "sessionStart", "userPromptSubmit", "subagentStart", "subagentStop", "stop"} {
 		a.hookReview.hooks = append(a.hookReview.hooks, hookEntry{Key: event, EventName: event, Source: "project", SourcePath: filepath.Join(a.cwd, ".codex", "hooks.json"), Enabled: true, CurrentHash: "version", TrustStatus: "untrusted"})
 	}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Justify(ui.End).Children(func() { a.composer(c) }) }, 650, 700)
+	tt := ui.NewTester(a.mount(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() { a.composer() })
+	}), 650, 700)
 	if err := tt.Click("项目钩子"); err != nil {
 		t.Fatal(err)
 	}

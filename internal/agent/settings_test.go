@@ -154,9 +154,12 @@ func TestTimedAutoSaveWritesAfterTheWait(t *testing.T) {
 	buf.Edit(editor.Edit{Start: 0, End: len(editorBody), Text: "package edit"})
 	tt.Frame()
 	tt.Advance(600 * time.Millisecond)
+	lastEdit := tt.Now()
 	buf.Edit(editor.Edit{Start: 12, End: 12, Text: "ed\n"})
 	tt.Frame()
-	tt.Advance(999 * time.Millisecond)
+	// Both Frame and Advance render one extra refresh interval in MyGo 1.0.
+	frame := tt.Now().Sub(lastEdit)
+	tt.Advance(999*time.Millisecond - 2*frame)
 	if got, err := os.ReadFile(path); err != nil || string(got) != editorBody {
 		t.Fatalf("file changed before the last edit's deadline: %q, %v", got, err)
 	}
@@ -236,7 +239,7 @@ func TestComposerEffortSlider(t *testing.T) {
 		{Model: "gpt-6-sol", DisplayName: "GPT-6 Sol"},
 		{Model: a.model, DisplayName: "GPT-6 Luna"},
 	}
-	tt := ui.NewTester(a.composer, 540, 220)
+	tt := ui.NewTester(a.mount(a.composer), 540, 220)
 	if !tt.HasText("GPT-6 Luna 高") {
 		t.Fatal("composer does not show the model and current effort")
 	}
@@ -252,7 +255,7 @@ func TestComposerEffortSlider(t *testing.T) {
 	}
 	x, y := slider.X+slider.W/2, slider.Y+slider.H/2
 	before := tt.Image().RGBAAt(int(x), int(slider.Y+1))
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	if after := tt.Image().RGBAAt(int(x), int(slider.Y+1)); after != before {
 		t.Fatalf("slider background changed on hover: %v to %v", before, after)
 	}
@@ -301,7 +304,7 @@ func TestExtensionSettingsScopes(t *testing.T) {
 		}
 		a.hookEditor.docs[scope] = readHookDocument(path)
 	}
-	tt := ui.NewTester(a.hookSettings, 680, 550)
+	tt := ui.NewTester(a.mount(a.hookSettings), 680, 550)
 	for _, label := range []string{"全局钩子", "项目钩子", "会话开始", "回复结束", "可见说明"} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing %q in %v", label, tt.Texts())
@@ -315,7 +318,7 @@ func TestExtensionSettingsScopes(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"config":{"mcp_servers":{"mine":{"command":"mine"},"managed":{"url":"https://example.test"}}},"layers":[{"name":{"type":"user","file":"/config.toml","profile":"work"},"config":{"mcp_servers":{"managed":{"url":"https://example.test"}}}},{"name":{"type":"user","file":"/config.toml"},"config":{"mcp_servers":{"mine":{"command":"mine"}}}}]}`), &a.extensionSettings.config); err != nil {
 		t.Fatal(err)
 	}
-	tt = ui.NewTester(a.extensionsPage, 680, 550)
+	tt = ui.NewTester(a.mount(a.extensionsPage), 680, 550)
 	for _, label := range []string{"mine", "managed", "由其他配置层管理", "添加 MCP"} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing %q in %v", label, tt.Texts())
@@ -364,7 +367,7 @@ func TestSettingsClickInsideAndOutside(t *testing.T) {
 	if !ok {
 		t.Fatal("settings header missing")
 	}
-	tt.ClickAt(title.X+title.W/2, title.Y+title.H/2)
+	tt.ClickAt(ui.Point{X: title.X + title.W/2, Y: title.Y + title.H/2})
 	if !a.settingsOpen {
 		t.Fatal("clicking inside the settings header dismissed the modal")
 	}
@@ -374,7 +377,7 @@ func TestSettingsClickInsideAndOutside(t *testing.T) {
 	if !a.settingsOpen || a.settingsTab != 3 {
 		t.Fatal("clicking settings navigation dismissed the modal")
 	}
-	tt.ClickAt(24, 110)
+	tt.ClickAt(ui.Point{X: 24, Y: 110})
 	if a.settingsOpen {
 		t.Fatal("clicking outside did not dismiss the modal")
 	}

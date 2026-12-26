@@ -19,6 +19,7 @@ import (
 	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -63,8 +64,8 @@ type Session struct {
 	started  time.Time
 	thinking map[string]bool
 	output   map[string]bool
-	list     ui.ListState
-	chatDock ui.Handle
+	list     chatList
+	chatDock ui.Element
 	// groups and visible are the transcript's rows and the items behind
 	// them, kept from frame to frame: chatGroups rebuilds them in place, so
 	// a frame of a long conversation does not allocate them anew.
@@ -107,7 +108,12 @@ type Approval struct {
 
 // App is the window's state.
 type App struct {
-	win *mygo.Window
+	images               map[imageKey]*imageLoad
+	revision             *ui.Signal[uint64]
+	sidebarAnimation     *ui.Animated
+	panelOpen, panelSwap *ui.Animated
+	sidebarScroll        *ui.ScrollState
+	win                  *mygo.Window
 	// cli is the engine the composer talks to: the one the new-task picker
 	// selected, or the one the open conversation belongs to. backends holds
 	// every engine that started, so a thread from either opens in its own.
@@ -166,6 +172,8 @@ type App struct {
 	// settingsOpen is the settings sheet over the window, settingsTab the
 	// page of it on screen.
 	settingsOpen    bool
+	settingsView    settingsViewState
+	inputs          map[*string]*inputBinding
 	settingsTab     int
 	settingsSection int
 	preferences     map[agentapi.Kind]agentapi.Preferences
@@ -182,6 +190,7 @@ type App struct {
 	// when it last changed, and autoSaveFocus whether the editor held the
 	// keyboard then: together they say when a save is due, in O(1) a
 	// frame, without an edit callback the editor does not have.
+	autoSaveCancel func()
 	autoSaveEditor *editor.State
 	autoSaveSeen   uint64
 	autoSaveAt     time.Time
@@ -204,7 +213,7 @@ type App struct {
 	mentionRoot       string
 	mentionFiles      []string
 	mentionIndex      mentionIndex
-	pickerList        ui.ListState
+	pickerList        *ui.ScrollState
 	hookReview        *hookReview
 	hookPanelOpen     bool
 	extensionSettings extensionSettings
@@ -247,14 +256,14 @@ type App struct {
 	projectRuntime   map[string]projectRuntime
 	projectGitJobs   map[string]*projectGitJobs
 	gitEpoch         uint64
-	treeScroll       ui.ScrollState
+	treeScroll       *ui.ScrollState
 	// findList and findRows are the search results' list and the rows it
 	// shows, reused frame to frame: a search can bring hundreds of hits.
-	findList ui.ListState
+	findList panelList
 	findRows []findRow
 	// gitList and gitRows are the changes panel's list and its rows, for
 	// the same reason: a refactor can touch hundreds of files.
-	gitList ui.ListState
+	gitList panelList
 	gitRows []gitEntry
 	// pinned threads and projects rise to the top of their list; a removed
 	// project stays out of the sidebar. All three survive a launch.
@@ -265,10 +274,9 @@ type App struct {
 	recentOpen     bool
 	recentArchived bool
 	// sideW and panelW are the widths the two dividers were left at.
-	sideW      float32
-	panelW     float32
-	resizing   bool
-	widthDirty bool
+	sideW  float32
+	panelW float32
+
 	// drop is a tab drag let go, applied before the next frame builds the
 	// strip: moving a tab while the loop that draws it runs would draw one
 	// twice and leave another out.
@@ -282,7 +290,7 @@ type App struct {
 	// show where the strip is, and tabReveal the tab the strip last
 	// scrolled to. tabHover shows that hairline while the pointer is on the
 	// bar, tabGrabbing keeps it while its thumb is dragged out of the bar.
-	tabScroll   ui.ScrollState
+	tabScroll   *ui.ScrollState
 	tabReveal   string
 	tabHover    bool
 	tabGrabbing bool
@@ -333,11 +341,11 @@ type App struct {
 	gitMarks         map[string]workspace.Change
 	gitLog           []workspace.CommitEntry
 	gitHistoryOpen   bool
-	gitHistoryScroll ui.ScrollState
+	gitHistoryScroll *ui.ScrollState
 	gitFolded        map[gitGroup]bool
 	gitQuick         *gitQuick
 	gitQuickOpen     bool
-	branchAnchor     ui.Handle
+	branchAnchor     ui.Element
 	branches         []string
 	branchTips       map[string]workspace.CommitEntry
 	// remotes is what the picker adds under the local branches: the
@@ -350,7 +358,7 @@ type App struct {
 	findFocus bool
 	// selPath is the tree row the pointer last chose, and treeEdit the row
 	// being named in place.
-	treeFocus  ui.Handle
+	treeFocus  ui.Element
 	treeReveal bool
 	selPath    string
 	treeEdit   *treeEdit
@@ -391,6 +399,7 @@ type App struct {
 // New creates the app state.
 func New() *App {
 	cwd, _ := os.Getwd()
+
 	app := &App{
 		sessions:       map[string]*Session{},
 		catalogs:       map[string]engineCatalog{},
@@ -871,7 +880,7 @@ func (a *App) update(fn func()) {
 		return
 	}
 	defer func() { _ = recover() }() // a window closing mid-update
-	win.Update(fn)
+	win.Update(func() { fn(); a.refresh() })
 }
 
 func (a *App) ensureSession(info codex.SessionInfo) *Session {
@@ -899,8 +908,6 @@ func (a *App) ensureSession(info codex.SessionInfo) *Session {
 		output:   map[string]bool{},
 	}
 	s.list.FollowEnd = true
-	s.list.FollowAnimation = &ui.Smooth
-	s.list.Key = func(i int) any { return s.Items[i].ID }
 	if info.ID != "" {
 		a.sessions[info.ID] = s
 	}
@@ -2101,9 +2108,10 @@ func (a *App) branch() string {
 	return ""
 }
 
-func (a *App) view(c *ui.Context) {
+func (a *App) windowContent() {
 	// The tokens are swapped in place before the frame builds, so every
 	// component reads the palette of this mode without knowing about it.
+	c := ui.Current()
 	dark := a.darkAppearance()
 	design.SetMode(dark)
 	c.SetTheme(design.Theme())
@@ -2112,13 +2120,14 @@ func (a *App) view(c *ui.Context) {
 	if t := a.activeTab(); t != nil && t.Temp && t.dirty() {
 		a.pinTab(a.tabIndex)
 	}
-	a.autoSaveTick(c)
+	a.autoSaveTick()
 	// The settings sheet owns the keyboard while it is up: Escape leaves
 	// it, ⌘, opens it from anywhere and closes it again. Everything else
 	// stands down, so a stray ⌘N does not start a task behind the sheet.
 	// The branch card is the same, one Escape smaller.
 	if a.imagePreview == nil {
-		c.OnShortcut(0, ui.KeyEscape, func() {
+
+		a.shortcut(0, ui.KeyEscape, func() {
 			if a.gitQuick != nil {
 				a.closeGitQuick()
 				return
@@ -2133,161 +2142,177 @@ func (a *App) view(c *ui.Context) {
 			}
 			if a.treeEdit != nil {
 				a.treeEdit = nil
-				a.treeFocus.Focus(c)
+				a.treeFocus.Focus()
 			}
 		})
-		c.OnShortcut(primaryModifier(), ui.KeyComma, a.toggleSettings)
+		a.shortcut(primaryModifier(), ui.KeyComma, a.toggleSettings)
 	}
 	if a.imagePreview == nil && !a.settingsOpen && a.gitQuick == nil {
-		c.OnShortcut(primaryModifier(), ui.KeyN, a.newThread)
-		c.OnShortcut(primaryModifier(), ui.KeyB, func() { a.togglePanel(PanelExplorer) })
-		c.OnShortcut(primaryModifier()|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
-		c.OnShortcut(ui.Ctrl, ui.KeyBackquote, a.toggleTerminal)
-		c.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
-		c.OnShortcut(primaryModifier(), ui.KeyW, func() { a.closeTab(a.tabIndex) })
+		a.shortcut(primaryModifier(), ui.KeyN, a.newThread)
+		a.shortcut(primaryModifier(), ui.KeyB, func() { a.togglePanel(PanelExplorer) })
+		a.shortcut(primaryModifier()|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
+		a.shortcut(ui.Ctrl, ui.KeyBackquote, a.toggleTerminal)
+		a.shortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
+		a.shortcut(primaryModifier(), ui.KeyW, func() { a.closeTab(a.tabIndex) })
 		// ⌘S writes the file of the tab on screen. The editor has no save
 		// binding, so the key is the window's wherever a file is open, and
 		// does nothing anywhere else.
-		c.OnShortcut(primaryModifier(), ui.KeyS, a.saveActiveFile)
+		a.shortcut(primaryModifier(), ui.KeyS, a.saveActiveFile)
 		// VSCode owns these two while the source editor has the keyboard:
 		// ⌘K opens a chord (⌘K ⌘0 folds all), ⌘⇧L selects every match. A
 		// window shortcut would claim the key before the editor saw it.
 		// Everywhere else they stay the app's search and appearance toggle.
 		if !a.codeEditorFocused() {
-			c.OnShortcut(primaryModifier(), ui.KeyK, func() { a.searching = true })
-			c.OnShortcut(primaryModifier()|ui.Shift, ui.KeyL, a.toggleAppearance)
+			a.shortcut(primaryModifier(), ui.KeyK, func() { a.searching = true })
+			a.shortcut(primaryModifier()|ui.Shift, ui.KeyL, a.toggleAppearance)
 		}
 		// The explorer's file shortcuts are the window's while its panel is
 		// up and nothing else wants the key: a panel opened with ⌘B answers
 		// ⌘C, ⌘X, ⌘V, ⌘⌫ and F2 without a click on a row first, as VSCode's
 		// explorer does. The same handlers also sit on the tree itself, so a
 		// row that has the keyboard takes them through the focus chain.
-		if a.explorerKeysLive(c) {
+		if a.explorerKeysLive() {
 			a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
-				c.OnShortcut(mods, key, func() {
+				a.shortcut(mods, key, func() {
 					fn()
 					if a.treeEdit == nil && key != ui.KeyEnter {
-						a.treeFocus.Focus(c)
+						a.treeFocus.Focus()
 					}
 				})
 			})
 		}
 		// The bar has no arrows any more; the two brackets still walk history.
-		c.OnShortcut(primaryModifier(), ui.KeyBracketLeft, a.back)
-		c.OnShortcut(primaryModifier(), ui.KeyBracketRight, a.forward)
+		a.shortcut(primaryModifier(), ui.KeyBracketLeft, a.back)
+		a.shortcut(primaryModifier(), ui.KeyBracketRight, a.forward)
 	}
-	if c.Vibrancy() {
-		c.Root().Background(design.Surface)
+
+	if c.Vibrancy().Peek() {
+		c.Root().Style(style.Background(design.Surface))
 	}
-	bar := c.TitleBar()
+
+	bar := c.TitleBar().Peek()
 	if debugLog {
 		a.mu.Lock()
 		if !a.dbg {
 			a.dbg = true
-			w, h := c.Size()
-			fmt.Fprintf(os.Stderr, "titlebar=%+v size=%vx%v zoom=%v\n", bar, w, h, c.Zoom())
+
+			size := c.Size().Peek()
+			fmt.Fprintf(os.Stderr, "titlebar=%+v size=%vx%v zoom=%v\n", bar, size.Width, size.Height, ui.Untrack(c.Zoom))
 		}
 		a.mu.Unlock()
 	}
-	visible := a.sidebarWidth(c)
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(design.Page).Children(func() {
+	visible := a.sidebarWidth()
+	// Resize the existing panes during a drag. Replacing the handle would
+	// release the pointer before the final mouse event.
+	sidebarWidth := ui.NewSignal(a.sideW)
+	panelWidth := ui.NewSignal(a.panelW)
+	windowWidth := c.Size().Peek().Width
+	fold := a.sidebarFold()
+	sidebarVisible := func() float32 { return sidebarWidth.Get() * (1 - fold) }
+	panelVisible := func() float32 { return panelWidthFor(panelWidth.Get(), windowWidth-sidebarVisible()) }
+	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch), style.Background(design.Page)).Children(func() {
 		// Keep the contents at their full width while sliding them out of
 		// view. Reflowing the project list would wrap text on every frame.
+
 		if visible > 0 {
-			ui.Column(c).Key("sidebar").Width(visible).Shrink(0).FillHeight().Clip().Children(func() {
-				a.sidebar(c, bar)
+
+			ui.Column().Key("sidebar").Style(style.Width(sidebarVisible), style.NoShrink(true), style.Height(style.Fill), style.Overflow(style.Clip)).Children(func() {
+				a.sidebar(bar, sidebarWidth)
 			})
 		}
 		// The tab strip is the window's bar: it runs from the sidebar to
 		// the window's right edge, over the tool panel, so tabs have the
 		// whole width and the panel starts under them.
-		main := ui.Column(c).Key("main").Grow(1).Background(design.Surface)
+		main := ui.Column().Key("main").Style(style.Width(0), style.Grow(1), style.Background(design.Surface))
 		if visible > 0 {
-			radius := design.RadiusWindow * (1 - a.sidebarFold(c))
-			main.Radius(radius, 0, 0, radius).
-				BorderWidth(0, 0, 0, 1).BorderColor(design.Line).Clip()
+			radius := design.RadiusWindow * (1 - a.sidebarFold())
+
+			main.Style(style.Radius(radius, 0, 0, radius), style.BorderWidth(0, 0, 0, 1), style.BorderColor(design.Line), style.Overflow(style.Clip))
 		}
 		main.Children(func() {
-			a.tabBar(c, bar)
-			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-				content := ui.Column(c).Grow(1).Background(design.Surface)
+			a.tabBar(bar)
+			ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
+				content := ui.Column().Style(style.Width(0), style.Grow(1), style.Background(design.Surface))
 				content.Children(func() {
-					ui.Column(c).Grow(1).Children(func() {
+					ui.Column().Style(style.Grow(1)).Children(func() {
 						if a.tabIndex >= 0 {
-							a.tabContent(c)
+							a.tabContent()
 							return
 						}
 						switch a.page {
 						case PageChat:
-							a.chat(c)
+							a.chat()
 						default:
-							a.home(c)
+							a.home()
 						}
 					})
 					// The terminal belongs to the window, not to one tab, so it
 					// stays put while files and conversations change above it.
 					if a.termOpen {
-						a.terminalDrawer(c)
+						a.terminalDrawer()
 					}
 				})
-				a.sidePanels(c)
+				a.sidePanels(panelVisible)
 			})
 		})
 		// The two dividers sit over the seams, last so they take the
 		// pointer the panes would.
-		a.dividers(c, bar)
-		a.sidebarToggle(c, bar)
+		a.dividers(bar, sidebarWidth, panelWidth, panelVisible)
+		a.sidebarToggle(bar, sidebarWidth)
 	})
-	a.overlays(c)
-	if edit := a.treeEdit; edit != nil && edit.kind == "rename" && !c.Resolve(edit.field).Valid() {
-		a.treeEdit = nil
-	}
+	a.overlays()
 }
 
 // dividers are the handles that size the sidebar and the tool panel. They
 // take no room: a 6 DIP band over the seam, and a 1 DIP accent line only
 // under the pointer, so the flat column keeps its flat look.
-func (a *App) dividers(c *ui.Context, bar ui.TitleBar) {
-	held := false
-	if !a.collapsed && a.sidebarFold(c) == 0 {
-		h := ui.Box(c).Absolute().Top(barHeight(bar)).Bottom(0).
-			Left(a.sideW - 3).Width(6).Cursor(ui.CursorResizeEW)
-		if a.dragWidth(h, &a.sideW, 1, 190, 420) {
-			held = true
-		}
+func (a *App) dividers(bar ui.TitleBar, sidebar, panel *ui.Signal[float32], panelVisible func() float32) {
+
+	if !a.collapsed && a.sidebarFold() == 0 {
+
+		h := ui.Box().Style(style.Position(style.Absolute), style.Top(barHeight(bar)), style.Bottom(0), style.Left(func() float32 { return sidebar.Get() - 3 }), style.Width(6), style.Cursor(style.CursorResizeEW))
+		a.dragWidth(h, sidebar, &a.sideW, 1, 190, 420)
 	}
+
 	if a.panel != PanelNone {
-		h := ui.Box(c).Absolute().Top(barHeight(bar)).Bottom(0).
-			Right(a.sideWidth(c) - 3).Width(6).Cursor(ui.CursorResizeEW)
+
+		h := ui.Box().Style(style.Position(style.Absolute), style.Top(barHeight(bar)), style.Bottom(0), style.Right(func() float32 { return railWidth + panelVisible()*a.panelOpen.Get() - 3 }), style.Width(6), style.Cursor(style.CursorResizeEW))
 		// The panel grows as the pointer goes left.
-		if a.dragWidth(h, &a.panelW, -1, 240, 560) {
-			held = true
-		}
-	}
-	// Both handles feed the one flag: the panes skip their size transition
-	// while either is held, and the width is written once on release.
-	a.resizing = held
-	if !held && a.widthDirty {
-		a.widthDirty = false
-		a.saveState()
+		a.dragWidth(h, panel, &a.panelW, -1, 240, 560)
 	}
 }
 
-// dragWidth lets a handle move one width, sign saying which way grows it,
-// and reports whether that handle is the one being dragged.
-func (a *App) dragWidth(h ui.Element, value *float32, sign, lo, hi float32) bool {
-	dx, _, held := h.Dragged()
-	if held {
-		*value = clampf(*value+sign*dx, lo, hi)
-		a.widthDirty = true
-	}
-	h.Draw(func(p *ui.Painter, r ui.Rect) {
-		if held || h.Hovered() {
-			p.Fill(ui.Rect{X: r.X + r.W/2 - 0.5, Y: r.Y + 10, W: 1, H: maxf(r.H-20, 0)},
-				design.Accent, 0)
+// Keep the handle mounted until release so it keeps pointer capture.
+func (a *App) dragWidth(h ui.Element, width *ui.Signal[float32], value *float32, sign, lo, hi float32) {
+	var start, original float32
+	var active bool
+	h.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			active = true
+			start, original = ev.Window.X, *value
+		case ui.PointerMove:
+			if active {
+				width.Set(clampf(original+sign*(ev.Window.X-start), lo, hi))
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if active {
+				active = false
+				*value = width.Peek()
+				if *value != original {
+					a.saveState()
+					a.refresh()
+				}
+			}
 		}
 	})
-	return held
+	h.Children(func() {
+		ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Margin(10, 0), style.Background(design.Accent))
+	})
+	h.Style(style.Align(style.Center), style.Opacity(0), style.Hover(style.Opacity(1)), style.Pressed(style.Opacity(1)))
 }
 
 // clampf keeps v between lo and hi.

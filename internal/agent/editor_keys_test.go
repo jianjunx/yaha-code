@@ -124,6 +124,7 @@ func TestTerminalYieldsToCodeEditor(t *testing.T) {
 	a.termHeight = 250
 	a.terms = []*termTab{{Name: "zsh", Hold: true}}
 	a.termIndex = 0
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	if !a.tabs[0].Ed.Focused() {
@@ -199,5 +200,18 @@ func TestSourceViewTakesEdits(t *testing.T) {
 	a.previewFileTab(filepath.Join(filepath.Dir(path), "other.go"), 0)
 	if len(a.tabs) != 2 || a.tabs[0].Path != path || a.tabs[0].Ed != st || !a.tabs[0].dirty() || !a.tabs[1].Temp {
 		t.Fatalf("opening another preview did not preserve the edited tab: %+v", a.tabs)
+	}
+}
+
+// A background update rebuilds the page without discarding the active
+// editor's selection. Typing still replaces the selected source.
+func TestEditorSelectionSurvivesWindowUpdate(t *testing.T) {
+	a, tt, _ := editorApp(t)
+	tt.Key(ui.Cmd, ui.KeyA)
+	a.refresh()
+	tt.Frame()
+	tt.Type("replacement")
+	if got := a.tabs[0].Ed.Buffer.String(); got != "replacement" {
+		t.Fatalf("editor lost its selection across a refresh: %q", got)
 	}
 }

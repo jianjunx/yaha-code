@@ -12,6 +12,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,45 +25,44 @@ type settingsForm struct {
 	expected                            []byte
 }
 
-func settingsSelect(c *ui.Context, label string, value *string, options []string, change func(string)) {
-	ui.Column(c).Key(label).Gap(6).Children(func() {
-		settingsHint(c, label)
-		ui.Select(c, value, options).Label("选择" + label).Height(34).FillWidth().FontSize(design.SizeMD).OnChange(func() { change(*value) })
+func (a *App) settingsSelect(label string, value *string, options []string, change func(string)) {
+	ui.Column().Key(label).Style(s.Gap(6)).Children(func() {
+		settingsHint(label)
+		selected := ui.NewSignal(*value)
+		ui.Select(selected, options).Label("选择"+label).Style(s.Height(34), s.Width(s.Fill), s.FontSize(design.SizeMD)).OnChange(func() { *value = selected.Peek(); change(*value); a.refresh() })
 	})
 }
 
-func settingsInput(c *ui.Context, label, hint string, value *string) {
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(design.SizeSM).TextColor(design.Ink2)
-		ui.TextInput(c, value).Label("输入" + label).Placeholder(hint).FillWidth().Height(34).FontSize(design.SizeMD)
+func (a *App) settingsInput(label, hint string, value *string) {
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Text(label).Style(s.FontSize(design.SizeSM), s.TextColor(design.Ink2))
+		ui.TextInput(a.inputSignal(value)).Placeholder(hint).Label("输入"+label).Style(s.Width(s.Fill), s.Height(34), s.FontSize(design.SizeMD))
 	})
 }
 
-func settingsArea(c *ui.Context, label, hint string, value *string, lines int) {
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(design.SizeSM).TextColor(design.Ink2)
-		ui.TextAreaBase(c, value).Label("输入"+label).Placeholder(hint).Lines(lines, 12).FillWidth().
-			Font(design.Mono).FontSize(design.SizeSM).TextColor(design.Ink).Padding(10).
-			Background(design.Inset).Radius(design.RadiusControl).Border(1, design.LineStrong)
+func (a *App) settingsArea(label, hint string, value *string, lines int) {
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Text(label).Style(s.FontSize(design.SizeSM), s.TextColor(design.Ink2))
+		ui.TextAreaBase(a.inputSignal(value)).Placeholder(hint).Lines(lines, 12).Label("输入"+label).Style(s.Width(s.Fill), s.Font(design.Mono), s.FontSize(design.SizeSM), s.TextColor(design.Ink), s.Padding(10), s.Background(design.Inset), s.Radius(design.RadiusControl), s.BorderWidth(1), s.BorderColor(design.LineStrong))
 	})
 }
 
-func settingsHint(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(design.SizeSM).TextColor(design.Ink2)
+func settingsHint(text string) {
+	ui.Text(text).Style(s.FontSize(design.SizeSM), s.TextColor(design.Ink2))
 }
 
-func (a *App) settingsFormCard(c *ui.Context, icon *ui.SVG, title string, f *settingsForm, fields func(), save func() error) {
-	settingsCard(c, icon, title, func() {
+func (a *App) settingsFormCard(icon *ui.SVG, title string, f *settingsForm, fields func(), save func() error) {
+	settingsCard(icon, title, func() {
 		if f.busy {
-			ui.Spinner(c).Size(16, 16)
+			ui.Spinner().Style(s.Width(16), s.Height(16))
 			return
 		}
-		kit.QuietButton(c, "取消", func() { a.settingsForm = nil })
+		kit.QuietButton("取消", a.action(func() { a.settingsForm = nil }))
 		label := "保存"
 		if f.remove {
 			label = "确认删除"
 		}
-		kit.PrimaryButton(c, label, func() {
+		kit.PrimaryButton(label, a.action(func() {
 			if err := save(); err != nil {
 				f.err = err.Error()
 				return
@@ -71,10 +71,10 @@ func (a *App) settingsFormCard(c *ui.Context, icon *ui.SVG, title string, f *set
 				a.settingsForm = nil
 			}
 			a.settingsQuery = ""
-		})
+		}))
 	}, func() {
 		if f.err != "" {
-			ui.Text(c, f.err).FontSize(design.SizeSM).TextColor(design.RedInk).Selectable()
+			ui.Text(f.err).Style(s.FontSize(design.SizeSM), s.TextColor(design.RedInk)).Selectable()
 		}
 		if !f.busy {
 			fields()
@@ -82,10 +82,13 @@ func (a *App) settingsFormCard(c *ui.Context, icon *ui.SVG, title string, f *set
 	})
 }
 
-func (a *App) searchSettings(c *ui.Context, count int, hint string) {
+func (a *App) searchSettings(count int, hint string, rows func()) {
+	query := a.inputSignal(&a.settingsQuery)
+
 	if count > 5 || a.settingsQuery != "" {
-		ui.TextInput(c, &a.settingsQuery).Placeholder(hint).Label(hint).FillWidth().Height(32).FontSize(design.SizeMD)
+		ui.TextInput(query).Placeholder(hint).Label(hint).Style(s.Width(s.Fill), s.Height(32), s.FontSize(design.SizeMD))
 	}
+	ui.Dynamic(func() { a.settingsQuery = query.Get(); rows() })
 }
 func (a *App) matchesSettings(text string) bool {
 	return strings.Contains(strings.ToLower(text), strings.ToLower(strings.TrimSpace(a.settingsQuery)))
@@ -206,7 +209,7 @@ func (a *App) updateModel(kind agentapi.Kind, raw []codex.Model, original string
 	return nil
 }
 
-func (a *App) modelSettings(c *ui.Context, kind agentapi.Kind, info engineInfo) {
+func (a *App) modelSettings(kind agentapi.Kind, info engineInfo) {
 	raw := info.models
 	if f := a.settingsForm; f != nil {
 		title := "添加模型"
@@ -216,16 +219,16 @@ func (a *App) modelSettings(c *ui.Context, kind agentapi.Kind, info engineInfo) 
 		if f.remove {
 			title = "删除模型"
 		}
-		a.settingsFormCard(c, kit.CPU, title, f, func() {
+		a.settingsFormCard(kit.CPU, title, f, func() {
 			if f.remove {
-				settingsHint(c, "从 Yaha Code 的模型列表删除「"+f.name+"」？")
+				settingsHint("从 Yaha Code 的模型列表删除「" + f.name + "」？")
 			} else {
-				settingsInput(c, "显示名称", "模型在列表中的名字", &f.name)
+				a.settingsInput("显示名称", "模型在列表中的名字", &f.name)
 				if f.custom {
-					settingsInput(c, "模型 ID", "服务支持的模型 ID", &f.target)
-					settingsHint(c, "仅添加到此 Agent 的模型列表。请使用已配置服务支持的 ID。")
+					a.settingsInput("模型 ID", "服务支持的模型 ID", &f.target)
+					settingsHint("仅添加到此 Agent 的模型列表。请使用已配置服务支持的 ID。")
 				} else {
-					settingsHint(c, "内置模型 · "+displayModelID(kind, f.original))
+					settingsHint("内置模型 · " + displayModelID(kind, f.original))
 				}
 			}
 		}, func() error {
@@ -249,72 +252,74 @@ func (a *App) modelSettings(c *ui.Context, kind agentapi.Kind, info engineInfo) 
 	if kind != a.agent {
 		choice = choice.normalized(kind, models, info.cfg)
 	}
-	settingsCard(c, kit.CPU, "模型", func() {
-		kit.SecondaryButton(c, "添加模型", func() { a.settingsForm = &settingsForm{custom: true} })
+	settingsCard(kit.CPU, "模型", func() {
+		kit.SecondaryButton("添加模型", a.action(func() { a.settingsForm = &settingsForm{custom: true} }))
 	}, func() {
 		if options, selected := choice.efforts(kind, models); len(options) > 1 && len(models) > 0 {
-			ui.Row(c).Gap(10).PaddingX(9).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "推理强度").FontSize(design.SizeMD).TextColor(design.Ink).Grow(1)
-				a.effortSlider(c, kind, models, choice)
-				ui.Text(c, engineEffortLabel(kind, selected)).FontSize(design.SizeSM).TextColor(design.Ink2)
+			ui.Row().Style(s.Gap(10), s.Padding(0, 9, 0, 9), s.Align(s.Center)).Children(func() {
+				ui.Text("推理强度").Style(s.FontSize(design.SizeMD), s.TextColor(design.Ink), s.Grow(1))
+				effort := ui.NewSignal(engineEffortLabel(kind, selected))
+				a.effortSlider(kind, models, choice, effort)
+				ui.Text(effort).Style(s.FontSize(design.SizeSM), s.TextColor(design.Ink2))
 			})
-			kit.Hairline(c)
+			kit.Hairline()
 		}
-		a.searchSettings(c, len(models), "搜索模型")
-		hidden := false
-		for _, entry := range a.preferences[kind].Models {
-			hidden = hidden || entry.Hidden
-		}
-		shown := 0
-		ui.Column(c).Gap(4).Children(func() {
-			for _, model := range models {
-				label := model.DisplayName
-				if label == "" {
-					label = model.Model
-				}
-				if !a.matchesSettings(label + " " + model.Model) {
-					continue
-				}
-				shown++
-				custom := slices.ContainsFunc(a.preferences[kind].Models, func(e agentapi.ModelEntry) bool { return e.ID == model.Model && e.Custom })
-				ui.Row(c).Key(model.Model).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).Children(func() {
-						settingsRadio(c, label, "", choice.Model == model.Model, func() {
-							a.setChoice(kind, models, engineChoice{Model: model.Model, Effort: choice.Effort})
+		a.searchSettings(len(models), "搜索模型", func() {
+			hidden := false
+			for _, entry := range a.preferences[kind].Models {
+				hidden = hidden || entry.Hidden
+			}
+			shown := 0
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				for _, model := range models {
+					label := model.DisplayName
+					if label == "" {
+						label = model.Model
+					}
+					if !a.matchesSettings(label + " " + model.Model) {
+						continue
+					}
+					shown++
+					custom := slices.ContainsFunc(a.preferences[kind].Models, func(e agentapi.ModelEntry) bool { return e.ID == model.Model && e.Custom })
+					ui.Row().Key(model.Model).Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+						ui.Column().Style(s.Grow(1)).Children(func() {
+							a.settingsRadio(label, "", choice.Model == model.Model, func() {
+								a.setChoice(kind, models, engineChoice{Model: model.Model, Effort: choice.Effort})
+							})
 						})
+						if model.Model == "" {
+							return
+						}
+						if custom {
+							kit.Tag("自定义", design.Ink2, design.Field)
+						}
+						kit.QuietButton("编辑", a.action(func() {
+							a.settingsForm = &settingsForm{original: model.Model, name: label, target: displayModelID(kind, model.Model), custom: custom}
+						})).Label("编辑模型 " + label)
+						if custom {
+							kit.IconButton(kit.Trash, "删除模型", a.action(func() { a.settingsForm = &settingsForm{original: model.Model, name: label, custom: true, remove: true} })).Label("删除模型 " + label)
+						} else {
+							kit.QuietButton("隐藏", a.action(func() {
+								_ = a.updateModel(kind, raw, model.Model, agentapi.ModelEntry{ID: model.Model, Label: label, Hidden: true}, false)
+							})).Label("隐藏模型 " + label)
+						}
 					})
-					if model.Model == "" {
-						return
+				}
+			})
+			if shown == 0 {
+				settingsHint("暂无匹配的模型")
+			}
+			if hidden {
+				kit.QuietButton("恢复隐藏的模型", a.action(func() {
+					prefs := a.preferences[kind]
+					prefs.Models = slices.Clone(prefs.Models)
+					for i := range prefs.Models {
+						prefs.Models[i].Hidden = false
 					}
-					if custom {
-						kit.Tag(c, "自定义", design.Ink2, design.Field)
-					}
-					kit.QuietButton(c, "编辑", func() {
-						a.settingsForm = &settingsForm{original: model.Model, name: label, target: displayModelID(kind, model.Model), custom: custom}
-					}).Label("编辑模型 " + label)
-					if custom {
-						kit.IconButton(c, kit.Trash, "删除模型", func() { a.settingsForm = &settingsForm{original: model.Model, name: label, custom: true, remove: true} }).Label("删除模型 " + label)
-					} else {
-						kit.QuietButton(c, "隐藏", func() {
-							_ = a.updateModel(kind, raw, model.Model, agentapi.ModelEntry{ID: model.Model, Label: label, Hidden: true}, false)
-						}).Label("隐藏模型 " + label)
-					}
-				})
+					a.preferences[kind] = prefs
+					a.saveState()
+				}))
 			}
 		})
-		if shown == 0 {
-			settingsHint(c, "暂无匹配的模型")
-		}
-		if hidden {
-			kit.QuietButton(c, "恢复隐藏的模型", func() {
-				prefs := a.preferences[kind]
-				prefs.Models = slices.Clone(prefs.Models)
-				for i := range prefs.Models {
-					prefs.Models[i].Hidden = false
-				}
-				a.preferences[kind] = prefs
-				a.saveState()
-			})
-		}
 	})
 }

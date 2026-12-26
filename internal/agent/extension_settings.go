@@ -19,6 +19,7 @@ import (
 	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -158,24 +159,26 @@ func (x *extensionSettings) read(ctx context.Context, cli *codex.Client, root st
 	return nil
 }
 
-func (a *App) extensionsPage(c *ui.Context) {
+func (a *App) extensionsPage() {
 	x := &a.extensionSettings
+
 	if x.busy {
-		ui.Text(c, "正在处理…").TextColor(design.Muted)
+		ui.Text("正在处理…").Style(s.TextColor(design.Muted))
 	}
+
 	if x.err != "" {
-		ui.Text(c, x.err).TextColor(design.RedInk).Selectable()
+		ui.Text(x.err).Style(s.TextColor(design.RedInk)).Selectable()
 	}
 	if x.root != a.workdir() {
 		return
 	}
 	switch x.section {
 	case 0:
-		a.pluginSettings(c)
+		a.pluginSettings()
 	case 1:
-		a.serverSettings(c, agentapi.KindCodex)
+		a.serverSettings(agentapi.KindCodex)
 	case 2:
-		a.skillList(c, agentapi.KindCodex, x.skills, x.busy)
+		a.skillList(agentapi.KindCodex, x.skills, x.busy)
 	}
 }
 
@@ -188,64 +191,70 @@ func builtinPlugin(id string) bool {
 	return market == "openai-bundled" || market == "openai-bundled-alpha" || market == "openai-primary-runtime"
 }
 
-func extensionSwitch(c *ui.Context, label string, on, busy bool, change func(bool)) ui.Element {
-	return ui.Switch(c, &on).Label(label).Tooltip(label).Disabled(busy).OnClick(func() { change(on) })
+func (a *App) extensionSwitch(label string, on, busy bool, change func(bool)) ui.Element {
+	enabled := ui.NewSignal(on)
+	return ui.Switch(enabled, "").Label(label).Tooltip(label).Disabled(busy).OnChange(a.action(func() { change(enabled.Peek()) }))
 }
 
-func (a *App) pluginSettings(c *ui.Context) {
+func (a *App) pluginSettings() {
 	x := &a.extensionSettings
-	settingsCard(c, kit.Layers, "插件", func() {
+	settingsCard(kit.Layers, "插件", func() {
 		label := "添加插件"
 		if x.catalog {
 			label = "已安装"
 		}
-		kit.QuietButton(c, label, func() {
+		kit.QuietButton(label, a.action(func() {
 			if !x.busy {
 				x.catalog = !x.catalog
 				x.query = ""
 				a.refreshExtensions()
 			}
-		})
+		}))
 	}, func() {
+		query := a.inputSignal(&x.query)
 		if x.catalog {
-			ui.TextInput(c, &x.query).Placeholder("搜索插件")
+			ui.TextInput(query).Placeholder("搜索插件")
 		}
-		for _, p := range x.plugins {
-			if p.Installed == x.catalog || p.ID == "" || !strings.Contains(strings.ToLower(p.Name), strings.ToLower(x.query)) {
-				continue
-			}
-			ui.Row(c).Key(p.ID).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, p.Name+" · "+p.Marketplace).Grow(1).SingleLine().Ellipsis("…")
-				if p.Installed {
-					extensionSwitch(c, p.Name+" 启用", p.Enabled, x.busy, func(enabled bool) {
-						a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
-							return writeSettings(ctx, cli, "plugins", map[string]any{p.ID: map[string]bool{"enabled": enabled}}, "upsert", "", "")
-						})
-					})
-					kit.IconButton(c, kit.Trash, "卸载 "+p.Name, func() {
-						a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
-							confirmed, err := confirmExtensionRemoval("卸载插件", p.Name, "卸载")
-							if err != nil || !confirmed {
-								return err
-							}
-							return cli.Call(ctx, "plugin/uninstall", map[string]any{"pluginId": p.ID}, nil)
-						})
-					}).Label("卸载 " + p.Name).Disabled(x.busy)
-				} else {
-					kit.QuietButton(c, "安装", func() {
-						a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
-							params := map[string]any{"pluginName": p.Name}
-							if p.MarketplacePath != "" {
-								params["marketplacePath"] = p.MarketplacePath
-							} else {
-								params["remoteMarketplaceName"] = p.Marketplace
-							}
-							return cli.Call(ctx, "plugin/install", params, nil)
-						})
-					})
+
+		ui.Dynamic(func() {
+			x.query = query.Get()
+			for _, p := range x.plugins {
+				if p.Installed == x.catalog || p.ID == "" || !strings.Contains(strings.ToLower(p.Name), strings.ToLower(x.query)) {
+					continue
 				}
-			})
-		}
+				ui.Row().Key(p.ID).Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text(p.Name+" · "+p.Marketplace).Style(s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
+					if p.Installed {
+						a.extensionSwitch(p.Name+" 启用", p.Enabled, x.busy, func(enabled bool) {
+							a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
+								return writeSettings(ctx, cli, "plugins", map[string]any{p.ID: map[string]bool{"enabled": enabled}}, "upsert", "", "")
+							})
+						})
+						kit.IconButton(kit.Trash, "卸载 "+p.Name, a.action(func() {
+							a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
+								confirmed, err := confirmExtensionRemoval("卸载插件", p.Name, "卸载")
+								if err != nil || !confirmed {
+									return err
+								}
+								return cli.Call(ctx, "plugin/uninstall", map[string]any{"pluginId": p.ID}, nil)
+							})
+						})).Label("卸载 " + p.Name).Disabled(x.busy)
+					} else {
+						kit.QuietButton("安装", a.action(func() {
+							a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
+								params := map[string]any{"pluginName": p.Name}
+								if p.MarketplacePath != "" {
+									params["marketplacePath"] = p.MarketplacePath
+								} else {
+									params["remoteMarketplaceName"] = p.Marketplace
+								}
+								return cli.Call(ctx, "plugin/install", params, nil)
+							})
+						}))
+					}
+				})
+			}
+		})
 	})
 }
 

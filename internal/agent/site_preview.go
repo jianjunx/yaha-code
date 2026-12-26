@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	bmpcodec "golang.org/x/image/bmp"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
@@ -228,7 +229,7 @@ func decodeIconDIB(frame []byte) *ui.Bitmap {
 	binary.LittleEndian.PutUint32(bmp[10:], uint32(14+offset))
 	copy(bmp[14:], frame[:mask])
 	binary.LittleEndian.PutUint32(bmp[22:], uint32(h))
-	img, _, err := image.Decode(bytes.NewReader(bmp))
+	img, err := bmpcodec.Decode(bytes.NewReader(bmp))
 	if err != nil {
 		return nil
 	}

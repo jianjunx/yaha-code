@@ -27,7 +27,6 @@ func treeApp(t *testing.T) (*App, *ui.Tester, string) {
 	write("alpha.go", "package main\n")
 	write("notes.md", "# notes\n")
 	write(filepath.Join("sub", "inner.go"), "package sub\n")
-
 	a := New()
 	a.cwd = dir
 	a.conn = ConnReady
@@ -87,13 +86,11 @@ func settle(t *testing.T, tt *ui.Tester, ok func() bool) {
 func TestTreeKeysClipTheSelectedRow(t *testing.T) {
 	a, tt, dir := treeApp(t)
 	pick(t, tt, "alpha.go")
-
 	tt.Key(ui.Cmd, ui.KeyC)
 	tt.Frame()
 	if a.fileClip == nil || a.fileClip.cut || len(a.fileClip.paths) != 1 || a.fileClip.paths[0] != filepath.Join(dir, "alpha.go") {
 		t.Fatalf("⌘C: clip %+v", a.fileClip)
 	}
-
 	tt.Key(ui.Cmd, ui.KeyX)
 	tt.Frame()
 	if a.fileClip == nil || !a.fileClip.cut {
@@ -107,7 +104,6 @@ func TestTreeKeysPasteIntoTheFolder(t *testing.T) {
 	a, tt, dir := treeApp(t)
 	pick(t, tt, "sub")
 	a.fileClip = &fileClip{paths: []string{filepath.Join(dir, "alpha.go")}, cut: true}
-
 	tt.Key(ui.Cmd, ui.KeyV)
 	sub := filepath.Join(dir, "sub")
 	settle(t, tt, func() bool {
@@ -149,15 +145,15 @@ func TestTreeRowDropsIntoAFolder(t *testing.T) {
 	}
 	mx, my := center(from)
 	tx, ty := center(onto)
-	tt.Move(mx, my)
+	tt.MoveTo(ui.Point{X: mx, Y: my})
 	tt.Frame()
-	tt.Press(mx, my)
+	tt.Press(ui.Point{X: mx, Y: my}, 0)
 	tt.Frame()
 	for i := 1; i <= 6; i++ {
-		tt.Move(mx+(tx-mx)*float32(i)/6, my+(ty-my)*float32(i)/6)
+		tt.MoveTo(ui.Point{X: mx + (tx-mx)*float32(i)/6, Y: my + (ty-my)*float32(i)/6})
 		tt.Frame()
 	}
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	tt.Frame()
 	if _, err := os.Stat(filepath.Join(dir, "sub", "alpha.go")); err != nil {
@@ -179,7 +175,7 @@ func TestFinderFilesDropIntoAFolder(t *testing.T) {
 		t.Fatal("no row for sub")
 	}
 	x, y := center(onto)
-	tt.DropFiles(x, y, src)
+	tt.DropFiles(ui.Point{X: x, Y: y}, src)
 	settle(t, tt, func() bool {
 		_, err := os.Stat(filepath.Join(dir, "sub", "brought.md"))
 		return err == nil
@@ -271,7 +267,7 @@ func TestMoveEntryFollowsOpenTabs(t *testing.T) {
 // picking a row: a click somewhere that does not take text.
 func awayFromTheTree(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	tt.ClickAt(500, 200)
+	tt.ClickAt(ui.Point{X: 500, Y: 200})
 	tt.Frame()
 	tt.Frame()
 }
@@ -285,20 +281,17 @@ func TestExplorerKeysNeedNoClickFirst(t *testing.T) {
 	a, tt, dir := treeApp(t)
 	pick(t, tt, "alpha.go")
 	awayFromTheTree(t, tt)
-
 	tt.Key(ui.Cmd, ui.KeyC)
 	tt.Frame()
 	if a.fileClip == nil || len(a.fileClip.paths) != 1 ||
 		a.fileClip.paths[0] != filepath.Join(dir, "alpha.go") || a.fileClip.cut {
 		t.Fatalf("⌘C copied %+v, want alpha.go", a.fileClip)
 	}
-
 	tt.Key(ui.Cmd, ui.KeyX)
 	tt.Frame()
 	if a.fileClip == nil || !a.fileClip.cut {
 		t.Fatalf("⌘X cut %+v, want a cut clipboard", a.fileClip)
 	}
-
 	tt.Key(0, ui.KeyF2)
 	tt.Frame()
 	if a.treeEdit == nil {
@@ -359,6 +352,7 @@ func TestNewFileFieldLinesUpWithTheNames(t *testing.T) {
 		t.Fatal("no alpha.go row")
 	}
 	a.beginCreate(dir, "file")
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	field, ok := tt.Find("新建文件")
@@ -380,6 +374,7 @@ func TestNewFolderFieldLinesUpAtItsDepth(t *testing.T) {
 	a, tt, dir := treeApp(t)
 	sub := filepath.Join(dir, "sub")
 	a.beginCreate(sub, "dir")
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	field, ok := tt.Find("新建文件夹")
@@ -466,12 +461,14 @@ func TestExplorerRenameCancelsWhenFocusLeaves(t *testing.T) {
 		}},
 		{"explorer closes", func(_ *testing.T, a *App, _ *ui.Tester) {
 			a.panel = PanelNone
+			a.refresh()
 		}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			a, tt, root := treeApp(t)
 			path := filepath.Join(root, "alpha.go")
 			a.beginRename(workspace.Entry{Path: path, Name: "alpha.go"})
+			a.refresh()
 			tt.Frame()
 			if !tt.Focused("重命名") {
 				t.Fatal("rename input did not take focus")
@@ -479,6 +476,11 @@ func TestExplorerRenameCancelsWhenFocusLeaves(t *testing.T) {
 			tt.Type("draft")
 			if a.treeEdit == nil || a.treeEdit.name == "alpha.go" {
 				t.Fatal("rename input did not retain the draft while focused")
+			}
+			a.refresh()
+			tt.Frame()
+			if a.treeEdit == nil || !tt.Focused("重命名") {
+				t.Fatal("refresh canceled the active rename")
 			}
 			scenario.blur(t, a, tt)
 			tt.Frame()

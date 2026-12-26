@@ -14,6 +14,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,94 +22,105 @@ const defaultSidebarWidth float32 = 284
 
 // All panes sample the same window-local animation at the frame's timestamp.
 // Animate the fraction so a width drag still tracks the pointer exactly.
-func (a *App) sidebarFold(c *ui.Context) float32 {
-	var target float32
-	if a.collapsed {
-		target = 1
+func (a *App) sidebarFold() float32 {
+	if a.sidebarAnimation != nil {
+		return a.sidebarAnimation.Peek()
 	}
-	return c.Root().AnimateTo("sidebar-fold", target, design.EaseInOut)
+	if a.collapsed {
+		return 1
+	}
+	return 0
 }
 
-func (a *App) sidebarWidth(c *ui.Context) float32 { return a.sideW * (1 - a.sidebarFold(c)) }
+func (a *App) sidebarWidth() float32 { return a.sideW * (1 - a.sidebarFold()) }
 
 // One button follows the sidebar edge into the tab bar. Keep it alive so
 // a second click can reverse an in-flight animation without losing focus.
-func (a *App) sidebarToggle(c *ui.Context, bar ui.TitleBar) {
+func (a *App) sidebarToggle(bar ui.TitleBar, width *ui.Signal[float32]) {
 	label := "收起侧栏"
 	if a.collapsed {
 		label = "展开侧栏"
 	}
-	fold := a.sidebarFold(c)
-	left := (a.sideW-tabButton-8)*(1-fold) + (bar.Left+8)*fold
-	c.Key("sidebar-toggle")
-	kit.IconButtonSized(c, kit.PanelLeft, tabButton, 16, design.Ink2, label, a.toggleSidebar).
-		Absolute().Left(left).Top(tabButtonTop(bar)).Label(label)
+	fold := a.sidebarFold()
+	left := func() float32 { return (width.Get()-tabButton-8)*(1-fold) + (bar.Left+8)*fold }
+
+	kit.IconButtonSized(kit.PanelLeft, tabButton, 16, design.Ink2, label, a.action(a.toggleSidebar)).Key("sidebar-toggle").
+		Style(style.Position(style.Absolute), style.Left(left), style.Top(tabButtonTop(bar))).Label(label)
 }
 
-func (a *App) sidebar(c *ui.Context, bar ui.TitleBar) {
-	col := ui.Column(c).Absolute().Top(0).Right(0).Bottom(0).Width(a.sideW).Background(design.Page)
+func (a *App) sidebar(bar ui.TitleBar, width *ui.Signal[float32]) {
+	col := ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Width(width), style.Background(design.Page))
 	col.DragWindow()
 	col.Children(func() {
-		ui.Box(c).Height(barHeight(bar)).Shrink(0)
-		ui.Row(c).Height(36).PaddingX(16).Gap(10).Margin(0, 0, 12, 0).AlignItems(ui.Center).Children(func() {
-			brand.Icon(c, 26).Shrink(0).Label("应用图标")
-			ui.Text(c, "Yaha！").FontSize(16).FontWeight(600).TextColor(design.Ink)
+		ui.Box().Style(style.Height(barHeight(bar)), style.NoShrink(true))
+		ui.Row().Style(style.Height(36), style.Padding(0, 16, 0, 16), style.Gap(10), style.Margin(0, 0, 12, 0), style.Align(style.Center)).Children(func() {
+			brand.Icon(26).Style(style.NoShrink(true)).Label("应用图标")
+			ui.Text("Yaha！").Style(style.FontSize(16), style.FontWeight(600), style.TextColor(design.Ink))
 		})
-		a.sideActions(c)
+		a.sideActions()
 
 		// Sessions header. Searching takes the row over instead of adding a
 		// field under it, so the list below stays where it is.
+
+		var search *ui.Signal[string]
 		if a.searching {
-			ui.Row(c).Padding(2, 8, 2, 8).AlignItems(ui.Center).Children(func() {
-				a.searchField(c)
+			focus := a.inputs[&a.search] == nil && !a.settingsOpen
+			search = a.inputSignal(&a.search)
+			ui.Row().Style(style.Padding(2, 8, 2, 8), style.Align(style.Center)).Children(func() {
+				a.searchField(search, focus)
 			})
 		} else {
-			ui.Row(c).Padding(6, 8, 6, 14).AlignItems(ui.Center).Children(func() {
-				kit.SectionLabel(c, "项目").Grow(1)
-				kit.IconButtonSized(c, kit.Search, 24, 13, design.Ink3, shortcutLabel("搜索任务  ⌘K"), func() {
+			ui.Row().Style(style.Padding(6, 8, 6, 14), style.Align(style.Center)).Children(func() {
+				kit.SectionLabel("项目").Style(style.Grow(1))
+				kit.IconButtonSized(kit.Search, 24, 13, design.Ink3, shortcutLabel("搜索任务  ⌘K"), a.action(func() {
 					a.searching = true
-				})
+				}))
 			})
 		}
 
-		ui.Scroll(c).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(0, 8, 12, 8).Children(func() {
-			a.sessionList(c)
+		ui.ScrollView().TrackScroll(scrollState(&a.sidebarScroll)).Style(style.Grow(1), style.Padding(0, 8, 12, 8)).ScrollbarStyle(design.PaneScrollbar).Children(func() {
+			if search == nil {
+				a.sessionList()
+				return
+			}
+			ui.DynamicOn(search.Get, func(query string) { a.search = query; a.sessionList() })
 		})
 
-		a.sidebarFooter(c)
+		a.sidebarFooter()
 	})
 }
 
 // searchField replaces the sidebar header and keeps the close button inside the field.
-func (a *App) searchField(c *ui.Context) {
-	filledInput(ui.Row(c).Grow(1).Height(32).PaddingX(9).AlignItems(ui.Center)).Children(func() {
-		ui.TextInputBase(c, &a.search).Placeholder("搜索任务…").FontSize(13).
-			Grow(1).Height(26).TextColor(design.Text).PlaceholderColor(design.Ink3).AutoFocus()
-		kit.IconButtonSized(c, kit.X, 22, 12, design.Muted, "关闭搜索", func() {
+func (a *App) searchField(search *ui.Signal[string], focus bool) {
+	filledInput(ui.Row().Style(style.Grow(1), style.Height(32), style.Padding(0, 9, 0, 9), style.Align(style.Center))).Children(func() {
+		field := ui.TextInputBase(search).Placeholder("搜索任务…").Style(style.FontSize(13), style.Grow(1), style.Height(26), style.TextColor(design.Text), style.PlaceholderColor(design.Ink3))
+		if focus {
+			field.AutoFocus()
+		}
+		kit.IconButtonSized(kit.X, 22, 12, design.Muted, "关闭搜索", a.action(func() {
 			a.searching = false
 			a.search = ""
-		})
+		}))
 	})
 }
 
 // sideActions keeps the new task shortcut above the project list.
-func (a *App) sideActions(c *ui.Context) {
-	ui.Column(c).PaddingX(8).Gap(1).Children(func() {
-		newBtn := ui.ButtonBase(c).Height(36).PaddingX(10).Gap(8).Radius(design.RadiusControl).
-			FillWidth().Cursor(ui.CursorPointer).Border(1, design.LineStrong)
+func (a *App) sideActions() {
+	ui.Column().Style(style.Padding(0, 8, 0, 8), style.Gap(1)).Children(func() {
+		newBtn := ui.ButtonBase().Style(style.Height(36), style.Padding(0, 10, 0, 10), style.Gap(8), style.Radius(design.RadiusControl), style.Width(style.Fill), style.Cursor(style.CursorPointer), style.BorderWidth(1), style.BorderColor(design.LineStrong))
 		hoverSurface(newBtn, design.Elevated, design.Hover, design.Hover2)
 		newBtn.Children(func() {
-			ui.Icon(c, kit.Plus).FontSize(16).TextColor(design.Accent)
-			ui.Text(c, "新建任务").FontSize(design.SizeMD).FontWeight(500).TextColor(design.Ink).Grow(1)
-			kit.Key(c, shortcutLabel("⌘N"))
+			ui.Icon(kit.Plus).Style(style.FontSize(16), style.TextColor(design.Accent))
+			ui.Text("新建任务").Style(style.FontSize(design.SizeMD), style.FontWeight(500), style.TextColor(design.Ink), style.Grow(1))
+			kit.Key(shortcutLabel("⌘N"))
 		})
 		newBtn.Label("新建任务")
-		newBtn.OnClick(a.newThread)
-		ui.Box(c).Height(8)
+		newBtn.OnClick(a.action(a.newThread))
+		ui.Box().Style(style.Height(8))
 	})
 }
 
-func hoverSurface(e ui.Element, rest, hov, act ui.Color) {
+func hoverSurface(e ui.Element, rest, hov, act style.Color) {
 	kit.Hover(e, rest, hov, act)
 }
 
@@ -129,18 +141,21 @@ type projectGroup struct {
 // sessionList draws the projects, then 最近: the conversations of every
 // project, newest first, folded away until asked for. Rows are single
 // lines: the list is a navigation index, not a dashboard.
-func (a *App) sessionList(c *ui.Context) {
+func (a *App) sessionList() {
 	const projectInset, folderWidth, folderGap = 6, 14, 8
 	groups := a.groups()
+
 	for _, g := range groups {
 		group := g
 		folded := a.folded[group.path]
 		pinned := a.projectPinned(group.path)
-		head := ui.ButtonBase(c).Height(28).Padding(0, projectInset).Gap(folderGap).Radius(design.RadiusChip).
-			FillWidth().Cursor(ui.CursorPointer).Key("group:" + group.path).Label(group.name)
-		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+		head := ui.ButtonBase().Style(style.Height(28), style.Padding(0, projectInset), style.Gap(folderGap), style.Radius(design.RadiusChip), style.Width(style.Fill), style.Cursor(style.CursorPointer)).Key("group:" + group.path).Label(group.name)
+		hoverSurface(head, style.Transparent, design.Hover, design.Hover2)
 		menu := a.projectActions(group, pinned)
-		menuOpen := ui.Local(head, "project-menu-open", func() bool { return false })
+
+		menuOpen := ui.NewSignal(false)
+		hover := ui.NewSignal(false)
+		head.OnHover(hover.Set)
 		head.Children(func() {
 			// The folder is the fold: open while its conversations show,
 			// closed when they are put away.
@@ -148,35 +163,35 @@ func (a *App) sessionList(c *ui.Context) {
 			if !folded {
 				folder = kit.FolderOpen
 			}
-			ui.Icon(c, folder).Width(folderWidth).Shrink(0).FontSize(14).TextColor(design.Ink3)
-			ui.Text(c, group.name).FontSize(design.SizeMD).FontWeight(600).TextColor(design.Ink).
-				SingleLine().Ellipsis("…").Grow(1)
+			ui.Icon(folder).Style(style.Width(folderWidth), style.NoShrink(true), style.FontSize(14), style.TextColor(design.Ink3))
+			ui.Text(group.name).Style(style.FontSize(design.SizeMD), style.FontWeight(600), style.TextColor(design.Ink), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1))
 			if pinned {
-				ui.Icon(c, kit.Pin).FontSize(10.5).TextColor(design.Ink3)
+				ui.Icon(kit.Pin).Style(style.FontSize(10.5), style.TextColor(design.Ink3))
 			}
-			if head.Hovered() || head.FocusWithin() || *menuOpen {
-				add := kit.IconButtonSized(c, kit.Plus, 22, 14, design.Ink2, "新建对话", func() {
+
+			ui.Show(func() bool { return hover.Get() || head.FocusWithin() || menuOpen.Get() }, func() {
+				add := kit.IconButtonSized(kit.Plus, 22, 14, design.Ink2, "新建对话", a.action(func() {
 					a.guardClick()
 					a.changeProject(group.path, a.resetThread)
-				})
+				}))
 				add.Label("新建对话")
-				more := kit.IconButtonSized(c, kit.More, 22, 15, design.Ink2, "项目操作", a.guardClick)
+				more := kit.IconButtonSized(kit.More, 22, 15, design.Ink2, "项目操作", a.guardClick)
 				more.Label("项目操作")
 				more.PopoverMenuButton(menu, ui.PopoverMenuButtonOptions{
-					At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: menuOpen,
+					Placement: ui.Placement{Align: style.End}, Open: menuOpen,
 				})
-			}
+			})
 		})
-		head.OnClick(func() {
+		head.OnClick(a.action(func() {
 			if !a.clickGuarded() {
 				a.folded[group.path] = !folded
 				a.saveState()
 			}
-		})
+		}))
 		head.Tooltip(group.path)
 		head.PopoverMenu(menu)
 
-		ui.Column(c).Key("group-body:" + group.path).Gap(1).Children(func() {
+		ui.Column().Key("group-body:" + group.path).Style(style.Gap(1)).Children(func() {
 			if folded {
 				return
 			}
@@ -187,45 +202,44 @@ func (a *App) sessionList(c *ui.Context) {
 				shown = items[:groupLimit]
 			}
 			for _, id := range shown {
-				a.sessionRow(c, id, projectInset+folderWidth+folderGap)
+				a.sessionRow(id, projectInset+folderWidth+folderGap)
 			}
 			if len(items) > groupLimit {
-				a.groupMoreRow(c, group.path, len(items)-groupLimit, open)
+				a.groupMoreRow(group.path, len(items)-groupLimit, open)
 			}
-			ui.Box(c).Height(8)
+			ui.Box().Style(style.Height(8))
 		})
 	}
 
-	a.recentSection(c)
+	a.recentSection()
 
 	if len(groups) == 0 && !a.recentOpen && a.conn == ConnReady {
 		msg := "还没有任务，从上方开始。"
 		if a.search != "" {
 			msg = "没有匹配的任务。"
 		}
-		ui.Text(c, msg).FontSize(design.SizeSM).TextColor(design.Ink2).Padding(6, 6)
+		ui.Text(msg).Style(style.FontSize(design.SizeSM), style.TextColor(design.Ink2), style.Padding(6, 6))
 	}
 }
 
 // groupMoreRow is the one row a long project grows at its end: the first
 // groupLimit conversations are the index, and the rest sit behind it. It says
 // how many are waiting, and turns into 收起 once they are out.
-func (a *App) groupMoreRow(c *ui.Context, path string, hidden int, open bool) {
-	b := ui.ButtonBase(c).Height(24).Padding(0, 7, 0, 20).Gap(5).Radius(design.RadiusChip).
-		FillWidth().Cursor(ui.CursorPointer).AlignItems(ui.Center).Justify(ui.Start).Key("group-more:" + path)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+func (a *App) groupMoreRow(path string, hidden int, open bool) {
+	b := ui.ButtonBase().Style(style.Height(24), style.Padding(0, 7, 0, 20), style.Gap(5), style.Radius(design.RadiusChip), style.Width(style.Fill), style.Cursor(style.CursorPointer), style.Align(style.Center), style.Justify(style.Start)).Key("group-more:" + path)
+	hoverSurface(b, style.Transparent, design.Hover, design.Hover2)
 	label := fmt.Sprintf("更多 %d 个", hidden)
 	if open {
 		label = "收起"
 	}
 	b.Children(func() {
-		chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Ink3)
+		chev := ui.Icon(kit.ChevronRight).Style(style.FontSize(9.5), style.TextColor(design.Ink3))
 		if open {
-			chev.Rotate(90)
+			chev.Style(style.Rotate(90))
 		}
-		ui.Text(c, label).FontSize(design.SizeSM).TextColor(design.Ink2)
+		ui.Text(label).Style(style.FontSize(design.SizeSM), style.TextColor(design.Ink2))
 	})
-	b.OnClick(func() { a.groupExpanded[path] = !open; a.saveState() })
+	b.OnClick(a.action(func() { a.groupExpanded[path] = !open; a.saveState() }))
 }
 
 func (a *App) projectActions(g projectGroup, pinned bool) func(*ui.Menu) {
@@ -234,93 +248,90 @@ func (a *App) projectActions(g projectGroup, pinned bool) func(*ui.Menu) {
 		if pinned {
 			label = "取消置顶"
 		}
-		if m.Item(label).Chosen() {
+		m.Item(label).OnClick(a.action(func() {
 			if pinned {
 				a.unpinProject(g.path)
 			} else {
 				a.pinProject(g.path)
 			}
 			a.saveState()
-		}
-		if m.Item(revealFileLabel()).Chosen() {
+		}))
+		m.Item(revealFileLabel()).OnClick(a.action(func() {
 			a.revealFile(g.path)
-		}
+		}))
 		m.Separator()
-		if m.Item("归档聊天").Chosen() {
+		m.Item("归档聊天").OnClick(a.action(func() {
 			a.archiveProject(g)
-		}
-		if m.Item("移除项目").Danger().Chosen() {
+		}))
+		m.Item("移除项目").Danger().OnClick(a.action(func() {
 			a.removeProject(g.path)
-		}
+		}))
 	}
 }
 
 // recentSection is 最近: the last conversations of every project, with the
 // archived ones behind the same row.
-func (a *App) recentSection(c *ui.Context) {
+func (a *App) recentSection() {
 	// The badge counts everything; the list shows the newest few.
 	all := a.recentThreads(0)
 	rows := all
 	if len(rows) > recentLimit {
 		rows = rows[:recentLimit]
 	}
-	row := ui.ButtonBase(c).Height(28).Padding(0, 6).Gap(6).Radius(design.RadiusChip).
-		FillWidth().Cursor(ui.CursorPointer).Key("recent")
-	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
+	row := ui.ButtonBase().Style(style.Height(28), style.Padding(0, 6), style.Gap(6), style.Radius(design.RadiusChip), style.Width(style.Fill), style.Cursor(style.CursorPointer)).Key("recent")
+	hoverSurface(row, style.Transparent, design.Hover, design.Hover2)
 	row.Children(func() {
-		ui.Icon(c, kit.Clock).FontSize(12.5).TextColor(design.Ink3)
-		ui.Text(c, "最近").FontSize(12.5).TextColor(design.Ink2).Grow(1)
-		ui.Text(c, fmt.Sprint(len(all))).Font(design.Mono).FontSize(9.8).TextColor(design.Faint)
-		chev := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Ink3)
+		ui.Icon(kit.Clock).Style(style.FontSize(12.5), style.TextColor(design.Ink3))
+		ui.Text("最近").Style(style.FontSize(12.5), style.TextColor(design.Ink2), style.Grow(1))
+		ui.Text(fmt.Sprint(len(all))).Style(style.Font(design.Mono), style.FontSize(9.8), style.TextColor(design.Faint))
+		chev := ui.Icon(kit.ChevronRight).Style(style.FontSize(10), style.TextColor(design.Ink3))
 		if a.recentOpen {
-			chev.Rotate(90)
+			chev.Style(style.Rotate(90))
 		}
 	})
 	row.Label("最近")
-	row.OnClick(func() {
+	row.OnClick(a.action(func() {
 		a.recentOpen = !a.recentOpen
 		a.saveState()
-	})
+	}))
 	row.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("显示已归档任务").Checked(a.recentArchived).Chosen() {
+		m.Item("显示已归档任务").Checked(a.recentArchived).OnClick(a.action(func() {
 			a.recentArchived = !a.recentArchived
 			a.saveState()
-		}
+		}))
 	})
 	if !a.recentOpen {
 		return
 	}
-	ui.Column(c).Gap(1).Children(func() {
+	ui.Column().Style(style.Gap(1)).Children(func() {
 		if len(rows) == 0 {
-			ui.Text(c, "最近没有任务。").FontSize(11.2).TextColor(design.Faint).Padding(4, 20)
+			ui.Text("最近没有任务。").Style(style.FontSize(11.2), style.TextColor(design.Faint), style.Padding(4, 20))
 			return
 		}
 		for _, info := range rows {
-			a.recentRow(c, info)
+			a.recentRow(info)
 		}
-		ui.Box(c).Height(8)
+		ui.Box().Style(style.Height(8))
 	})
 }
 
 // recentRow is one line of 最近: the conversation, and the project it
 // belongs to at the right.
-func (a *App) recentRow(c *ui.Context, info codex.SessionInfo) {
+func (a *App) recentRow(info codex.SessionInfo) {
 	if a.renaming == info.ID {
-		a.renameRow(c, info.ID, 20)
+		a.renameRow(info.ID, 20)
 		return
 	}
-	b := ui.ButtonBase(c).Height(26).Radius(design.RadiusChip).FillWidth().
-		Padding(0, 6, 0, 20).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	b := ui.ButtonBase().Style(style.Height(26), style.Radius(design.RadiusChip), style.Width(style.Fill), style.Padding(0, 6, 0, 20), style.Gap(6), style.Cursor(style.CursorPointer), style.Align(style.Center))
+	hoverSurface(b, style.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Text(c, info.DisplayName()).FontSize(12.2).TextColor(design.Ink2).
-			SingleLine().Ellipsis("…").Grow(1)
+		ui.Text(info.DisplayName()).Style(style.FontSize(12.2), style.TextColor(design.Ink2), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1))
 		if dir := filepath.Base(info.CWD); dir != "" && dir != "." {
-			ui.Text(c, dir).FontSize(9.6).TextColor(design.Faint).SingleLine()
+			ui.Text(dir).Style(style.FontSize(9.6), style.TextColor(design.Faint), style.SingleLine(true))
 		}
 	})
 	b.Label(info.DisplayName())
-	b.OnClick(func() { a.openThread(info.ID) })
+	b.OnClick(a.action(func() { a.openThread(info.ID) }))
 	a.threadMenu(b, info.ID, info.DisplayName(), false, info.Archived)
 }
 
@@ -441,22 +452,21 @@ func foldSame(r, want rune) bool {
 	return false
 }
 
-func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
+func (a *App) sessionRow(id string, indent float32) {
 	s := a.sessions[id]
 	if s == nil {
 		return
 	}
 	if a.renaming == id {
-		a.renameRow(c, id, indent)
+		a.renameRow(id, indent)
 		return
 	}
 	active := a.current == s
-	b := ui.ButtonBase(c).Key("session:"+id).Height(32).Radius(design.RadiusControl).FillWidth().
-		Padding(0, 7, 0, indent).Gap(6).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	b := ui.ButtonBase().Key("session:"+id).Style(style.Height(32), style.Radius(design.RadiusControl), style.Width(style.Fill), style.Padding(0, 7, 0, indent), style.Gap(6), style.Cursor(style.CursorPointer), style.Align(style.Center))
 	if active {
-		b.Background(design.AccentTint)
+		b.Style(style.Background(design.AccentTint))
 	} else {
-		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+		hoverSurface(b, style.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		weight := 400
@@ -476,45 +486,48 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 			if busy {
 				tint = design.Info
 			}
-			kit.StatusMark(c, engineIcon(kind), 14, tint, busy).Shrink(0).Label(tip).Tooltip(tip)
+			kit.StatusMark(engineIcon(kind), 14, tint, busy).Style(style.NoShrink(true)).Label(tip).Tooltip(tip)
 		}
-		ui.Text(c, s.Info.DisplayName()).FontSize(13).FontWeight(weight).TextColor(color).
-			SingleLine().Ellipsis("…").Grow(1)
+		ui.Text(s.Info.DisplayName()).Style(style.FontSize(13), style.FontWeight(style.Weight(weight)), style.TextColor(color), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1))
 		// The row's right end is the conversation's own: a pin, and the
 		// menu. Keep the menu anchor mounted while the pointer is over the menu.
 		pinned := a.pinned[id]
-		menuOpen := ui.Local(b, "task-menu-open", func() bool { return false })
-		if b.Hovered() || *menuOpen {
+
+		menuOpen := ui.NewSignal(false)
+		hover := ui.NewSignal(false)
+		b.OnHover(hover.Set)
+
+		ui.Show(func() bool { return hover.Get() || menuOpen.Get() }, func() {
 			pinColor := design.Ink2
 			pinTip := "置顶聊天"
 			if pinned {
 				pinColor, pinTip = design.AccentInk, "取消置顶"
 			}
-			pin := kit.IconButtonSized(c, kit.Pin, 24, 15, pinColor, pinTip, func() {
+			pin := kit.IconButtonSized(kit.Pin, 24, 15, pinColor, pinTip, a.action(func() {
 				a.guardClick()
 				a.togglePin(id)
-			})
+			}))
 			pin.Label(pinTip)
 			// The ⋯ opens on the press, so the row must not also open the
 			// conversation under it: guard here, ask above.
-			more := kit.IconButtonSized(c, kit.More, 24, 16, design.Ink2, "任务操作", a.guardClick)
+			more := kit.IconButtonSized(kit.More, 24, 16, design.Ink2, "任务操作", a.guardClick)
 			more.Label("任务操作")
 			more.PopoverMenuButton(a.threadActions(id, s.Info.DisplayName(), s.Active, false),
-				ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: menuOpen,
-					Item: func(it ui.Element) { it.FontSize(12.5) }})
-			return
-		}
-		if pinned {
-			ui.Icon(c, kit.Pin).FontSize(15).TextColor(design.Ink2)
-		}
+				ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: style.End}, Open: menuOpen,
+					Item: style.FontSize(12.5)})
+		}, func() {
+			if pinned {
+				ui.Icon(kit.Pin).Style(style.FontSize(15), style.TextColor(design.Ink2))
+			}
+		})
 	})
 	b.Label(s.Info.DisplayName())
-	b.OnClick(func() {
+	b.OnClick(a.action(func() {
 		if a.clickGuarded() {
 			return
 		}
 		a.openThread(id)
-	})
+	}))
 	if s.Active {
 		b.Tooltip("正在运行")
 	}
@@ -522,20 +535,25 @@ func (a *App) sessionRow(c *ui.Context, id string, indent float32) {
 }
 
 // renameRow is the inline field a row becomes while it is being renamed.
-func (a *App) renameRow(c *ui.Context, id string, indent float32) {
-	ui.Row(c).Key("rename:"+id).Height(32).FillWidth().Padding(4, 8, 4, indent-8).Children(func() {
-		field := ui.TextInput(c, &a.renameDraft).FontSize(12.5).Height(26).Padding(0, 8, 0, 8).
-			Radius(design.RadiusControl).Background(design.Surface).Border(1, design.LineStrong)
-		field.AutoFocus()
+func (a *App) renameRow(id string, indent float32) {
+	ui.Row().Key("rename:"+id).Style(style.Height(32), style.Width(style.Fill), style.Padding(4, 8, 4, indent-8)).Children(func() {
+		focus := a.inputs[&a.renameDraft] == nil && !a.settingsOpen
+		field := ui.TextInput(a.inputSignal(&a.renameDraft))
+		field.Style(style.FontSize(12.5), style.Height(26), style.Padding(0, 8, 0, 8), style.Radius(design.RadiusControl), style.Background(design.Surface), style.BorderWidth(1), style.BorderColor(design.LineStrong))
+		if focus {
+			field.AutoFocus()
+		}
 		field.OnTextKey(func(k ui.TextKey) bool {
 			switch k.Key {
 			case ui.KeyEnter:
 				name := strings.TrimSpace(k.Text())
 				a.renaming = ""
+				a.refresh()
 				a.renameThread(id, name)
 				return true
 			case ui.KeyEscape:
 				a.renaming = ""
+				a.refresh()
 				return true
 			}
 			return false
@@ -543,26 +561,27 @@ func (a *App) renameRow(c *ui.Context, id string, indent float32) {
 	})
 }
 
-func (a *App) sidebarFooter(c *ui.Context) {
+func (a *App) sidebarFooter() {
 	if a.conn != ConnConnecting && a.conn != ConnFailed {
 		return
 	}
-	ui.Column(c).Padding(6, 8, 8, 8).Gap(2).Children(func() {
-		kit.Hairline(c).Margin(0, 2, 7, 2)
+	ui.Column().Style(style.Padding(6, 8, 8, 8), style.Gap(2)).Children(func() {
+		kit.Hairline().Style(style.Margin(0, 2, 7, 2))
+
 		switch a.conn {
 		case ConnConnecting:
-			ui.Row(c).Gap(7).PaddingX(6).Height(26).AlignItems(ui.Center).Children(func() {
-				ui.Progress(c, -1).Width(12)
-				ui.Text(c, "正在连接 Agent…").FontSize(11.5).TextColor(design.Muted)
+			ui.Row().Style(style.Gap(7), style.Padding(0, 6, 0, 6), style.Height(26), style.Align(style.Center)).Children(func() {
+				ui.ProgressBar(-1).Style(style.Width(12))
+				ui.Text("正在连接 Agent…").Style(style.FontSize(11.5), style.TextColor(design.Muted))
 			})
 		case ConnFailed:
-			col := ui.Column(c).Gap(2).Padding(2, 6, 4, 6)
+			col := ui.Column().Style(style.Gap(2), style.Padding(2, 6, 4, 6))
 			col.Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, kit.Alert).FontSize(11).TextColor(design.Red)
-					ui.Text(c, "未连接 Agent").FontSize(11.5).TextColor(design.Text)
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Icon(kit.Alert).Style(style.FontSize(11), style.TextColor(design.Red))
+					ui.Text("未连接 Agent").Style(style.FontSize(11.5), style.TextColor(design.Text))
 				})
-				ui.Text(c, shortErr(a.errText)).FontSize(10.5).TextColor(design.Muted).MaxLines(2)
+				ui.Text(shortErr(a.errText)).Style(style.FontSize(10.5), style.TextColor(design.Muted), style.MaxLines(2))
 			})
 			col.Tooltip(a.errText)
 		}

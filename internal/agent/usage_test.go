@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
@@ -23,9 +24,10 @@ func TestUsageRingMatchesRemainingAllowance(t *testing.T) {
 	preview := image.NewRGBA(image.Rect(0, 0, 360, 120))
 	for index, used := range []float64{0, 50, 100} {
 		a.usage = codex.RateLimits{Primary: &codex.RateWindow{UsedPercent: used}}
-		img := ui.Render(func(c *ui.Context) {
+		img := ui.Render(func() {
+			c := ui.Current()
 			c.SetTheme(design.Theme())
-			ui.Box(c).Size(30, 30).Background(design.Surface).Children(func() { a.usageButton(c) })
+			ui.Box().Style(s.Width(30), s.Height(30), s.Background(design.Surface)).Children(func() { a.usageButton() })
 		}, 30, 30, 4)
 		count := 0
 		for y := 0; y < 120; y++ {

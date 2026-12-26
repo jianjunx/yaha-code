@@ -103,7 +103,7 @@ func TestAgentChipSwitchesEngine(t *testing.T) {
 	a.agent = agentapi.KindCodex
 	a.cli = a.backends[agentapi.KindCodex]
 
-	tt := ui.NewTester(a.home, 1000, 760)
+	tt := ui.NewTester(a.mount(a.home), 1000, 760)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Codex") {
@@ -240,6 +240,7 @@ func TestConversationTitlesMarkTheirEngine(t *testing.T) {
 	}
 
 	a.openThread("claude-1")
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Claude 适配：权限映射") {
@@ -283,7 +284,7 @@ func TestClaudePermissionMenuIsClaudesOwn(t *testing.T) {
 	a.cli = a.backends[agentapi.KindClaude]
 	a.claudeMode = "default"
 
-	tt := ui.NewTester(a.home, 1000, 800)
+	tt := ui.NewTester(a.mount(a.home), 1000, 800)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("逐项询问") {
@@ -336,7 +337,7 @@ func TestAgentChipMarksMissingEngine(t *testing.T) {
 	a.agent = agentapi.KindClaude
 	a.cli = a.backends[agentapi.KindClaude]
 
-	tt := ui.NewTester(a.home, 1000, 760)
+	tt := ui.NewTester(a.mount(a.home), 1000, 760)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click("选择 Agent"); err != nil {
@@ -357,7 +358,7 @@ func TestMissingEnginesListInstallCommands(t *testing.T) {
 	a.engineMissing = true
 	a.agent = agentapi.KindNone
 	a.themeMode = "light"
-	tt := ui.NewTester(a.home, 1000, 820)
+	tt := ui.NewTester(a.mount(a.home), 1000, 820)
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{"安装一个 Agent 后即可开始", "npm install -g @deepseek-ai/dsh", "npm install -g @openai/codex", "npm install -g @anthropic-ai/claude-code"} {
@@ -490,7 +491,7 @@ func TestDeepSeekPickerAndRouting(t *testing.T) {
 	}
 	a.agent = agentapi.KindCodex
 	a.cli = a.backends[a.agent]
-	tt := ui.NewTester(a.home, 1000, 760)
+	tt := ui.NewTester(a.mount(a.home), 1000, 760)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click("选择 Agent"); err != nil {
@@ -545,7 +546,7 @@ func TestAgentInstallRows(t *testing.T) {
 	a.cli = a.backends[a.agent]
 	u := a.updateFor(agentapi.KindClaude)
 	u.current, u.latest = "2.1.0", "2.2.0"
-	tt := ui.NewTester(a.home, 1000, 680)
+	tt := ui.NewTester(a.mount(a.home), 1000, 680)
 	tt.Frame()
 	if err := tt.Click("选择 Agent"); err != nil {
 		t.Fatal(err)
@@ -577,6 +578,7 @@ func TestAgentInstallRows(t *testing.T) {
 	snapshot("agent-install")
 	dsh := a.updateFor(agentapi.KindDeepSeek)
 	dsh.busy = true
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	_, stillButton := tt.Find("安装DeepSeek Harness")
@@ -587,6 +589,7 @@ func TestAgentInstallRows(t *testing.T) {
 	u.restart = true
 	dsh.busy = false
 	a.backends[agentapi.KindDeepSeek] = stubEngine{agentapi.KindDeepSeek}
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("重启生效") || tt.HasText("升级") || tt.HasText("安装") {

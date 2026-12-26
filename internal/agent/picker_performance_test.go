@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/codex"
 )
@@ -75,7 +76,9 @@ func TestLargeDollarPickerKeyboardAndCommands(t *testing.T) {
 	for i := range 600 {
 		a.dollars.items = append(a.dollars.items, codex.UserPart{Type: "skill", Name: fmt.Sprintf("skill%03d", i), Path: fmt.Sprintf("/skills/%d/SKILL.md", i)})
 	}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Justify(ui.End).Children(func() { a.composer(c) }) }, 620, 470)
+	tt := ui.NewTester(a.mount(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() { a.composer() })
+	}), 620, 470)
 	if err := tt.Click("描述你要做的事"); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +87,7 @@ func TestLargeDollarPickerKeyboardAndCommands(t *testing.T) {
 		tt.Key(0, ui.KeyDown)
 	}
 	if !tt.HasText("$skill025") {
-		t.Fatal("keyboard did not scroll the virtual list to the selected result")
+		t.Fatal("keyboard did not scroll the virtual list to the selected result", a.pickerIndex, tt.Texts())
 	}
 	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" {
 		f, err := os.Create(filepath.Join(dir, "picker-large-catalog.png"))

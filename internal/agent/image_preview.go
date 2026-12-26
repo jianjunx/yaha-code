@@ -2,203 +2,244 @@ package agent
 
 import (
 	"fmt"
-	"sync/atomic"
+	"time"
 
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-type imageLoad struct {
+type imageKey struct {
 	path, url string
-	result    atomic.Pointer[imageLoadResult]
+	side      int
 }
 
 type imageLoadResult struct{ bitmap *ui.Bitmap }
 
-func (job *imageLoad) start(services ui.Services, maxSide int) {
-	go func() {
-		job.result.Store(&imageLoadResult{bitmap: loadMessageBitmap(job.path, job.url, maxSide)})
-		services.Invalidate()
-	}()
+type imageLoad struct {
+	result   *ui.Signal[*imageLoadResult]
+	users    int
+	lastUsed time.Time
 }
 
-func (a *App) imageThumbnail(c *ui.Context, source messageAttachment, bitmap *ui.Bitmap, width, height float32, label string, remove func()) {
-	cell := ui.Box(c).Size(width, height).Shrink(0)
-	var unavailable bool
+// A virtual list can release a row before its replacement is laid out.
+// Keep a small cache across that gap, never evicting a mounted image.
+func (a *App) loadImage(source messageAttachment, side int) *ui.Signal[*imageLoadResult] {
+	key := imageKey{source.path, source.url, side}
+	c := ui.Current()
+	load := a.images[key]
+	if load == nil {
+		if a.images == nil {
+			a.images = make(map[imageKey]*imageLoad)
+		}
+		load = &imageLoad{result: ui.NewSignal[*imageLoadResult](nil)}
+		a.images[key] = load
+		go func() {
+			bitmap := loadMessageBitmap(key.path, key.url, side)
+			c.Post(func() {
+				if a.images[key] == load {
+					load.result.Set(&imageLoadResult{bitmap})
+				}
+			})
+		}()
+	}
+	load.lastUsed = time.Now()
+	load.users++
+	ui.OnCleanup(func() {
+		load.users--
+		if len(a.images) > 12 && load.users == 0 {
+			var oldest *imageLoad
+			var victim imageKey
+			for key, entry := range a.images {
+				if entry.users == 0 && (oldest == nil || entry.lastUsed.Before(oldest.lastUsed)) {
+					oldest, victim = entry, key
+				}
+			}
+			delete(a.images, victim)
+		}
+	})
+	return load.result
+}
+
+func (a *App) imageThumbnail(source messageAttachment, bitmap *ui.Bitmap, width, height float32, label string, remove func()) {
+	c := ui.Current()
+	cell := ui.Box().Style(s.Width(width), s.Height(height), s.NoShrink(true))
+	var load *ui.Signal[*imageLoadResult]
 	if bitmap == nil {
-		load := ui.Local(cell, "image-load", func() *imageLoad { return nil })
-		if *load == nil || (*load).path != source.path || (*load).url != source.url {
-			*load = &imageLoad{path: source.path, url: source.url}
-			(*load).start(c.Services(), 512)
-		}
-		if result := (*load).result.Load(); result != nil {
-			bitmap, unavailable = result.bitmap, result.bitmap == nil
-		}
+		load = a.loadImage(source, 512)
+	}
+	hovered := ui.NewSignal(false)
+	if remove != nil {
+		cell.OnHover(hovered.Set)
 	}
 	cell.Children(func() {
-		var keyboardFocused bool
-		if bitmap != nil {
-			services := c.Services()
-			thumb := ui.ButtonBase(c).Fill().Radius(design.RadiusControl).Clip().
-				Background(design.Inset).Border(1, design.Line).Label(label).Cursor(ui.CursorPointer)
-			thumb.OnClick(func() {
-				a.openImagePreview(services, source, bitmap)
-			})
-			thumb.Children(func() {
-				ui.Image(c, bitmap).Fill().Fit(ui.Cover)
-			})
-			keyboardFocused = thumb.FocusVisible()
-		} else {
-			status := "正在读取图片…"
-			if unavailable {
-				status = "图片不可用"
+		ui.Dynamic(func() {
+			var unavailable bool
+			if load != nil {
+				if result := load.Get(); result != nil {
+					bitmap, unavailable = result.bitmap, result.bitmap == nil
+				}
 			}
-			ui.Box(c).Fill().Radius(design.RadiusControl).Background(design.Inset).
-				Center().Label(status).Tooltip(status).Children(func() {
-				ui.Icon(c, kit.Layers).FontSize(15).TextColor(design.Ink3)
-			})
-		}
-		if remove != nil {
-			focus := ui.Local(cell, "remove-focus", func() ui.Handle { return ui.Handle{} })
-			if !cell.Hovered() && !keyboardFocused && !focus.Focused(c) {
-				return
+			var thumb ui.Element
+			if bitmap != nil {
+				thumb = ui.ButtonBase().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(design.RadiusControl), s.Overflow(s.Clip), s.Background(design.Inset), s.BorderWidth(1), s.BorderColor(design.Line), s.Cursor(s.CursorPointer)).Label(label)
+				thumb.OnClick(a.action(func() {
+					a.openImagePreview(c, source, bitmap)
+				}))
+				thumb.Children(func() {
+					ui.Image(bitmap).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
+			} else {
+				status := "正在读取图片…"
+				if unavailable {
+					status = "图片不可用"
+				}
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(design.RadiusControl), s.Background(design.Inset), s.Align(s.Center), s.Justify(s.Center)).Label(status).Tooltip(status).Children(func() {
+					ui.Icon(kit.Layers).Style(s.FontSize(15), s.TextColor(design.Ink3))
+				})
 			}
-			c.Key("remove-image")
-			b := ui.ButtonBase(c).Absolute().Top(-3).Right(-3).ZIndex(1).Size(16, 16).Radius(8).Bind(focus).
-				Cursor(ui.CursorPointer).Label("移除图片").Tooltip("移除图片").OnClick(remove)
-			hoverSurface(b, design.Ink3, design.Ink2, design.Ink3)
-			b.Children(func() { ui.Icon(c, kit.X).FontSize(10).TextColor(design.Surface) })
-		}
+
+			if remove != nil {
+				ui.Show(func() bool { return hovered.Get() || thumb.Valid() && thumb.FocusVisible() || cell.FocusWithin() }, func() {
+					b := ui.ButtonBase().Style(s.Position(s.Absolute), s.Top(-3), s.Right(-3), s.ZIndex(1), s.Width(16), s.Height(16), s.Radius(8), s.Cursor(s.CursorPointer)).Key("remove-image").
+						Label("移除图片").Tooltip("移除图片").OnClick(a.action(remove))
+					hoverSurface(b, design.Ink3, design.Ink2, design.Ink3)
+					b.Children(func() { ui.Icon(kit.X).Style(s.FontSize(10), s.TextColor(design.Surface)) })
+				})
+			}
+		})
 	})
 }
 
 type imagePreview struct {
-	title    string
-	bitmap   *ui.Bitmap
-	original *imageLoad
-	open     bool
-	zoom     float32
-	scroll   ui.ScrollState
+	title  string
+	image  *ui.Signal[ui.ImageSource]
+	zoom   *ui.Signal[float32]
+	scroll *ui.ScrollState
 }
 
-func (a *App) openImagePreview(services ui.Services, source messageAttachment, bitmap *ui.Bitmap) {
+func (a *App) openImagePreview(c *ui.Context, source messageAttachment, bitmap *ui.Bitmap) {
 	title := source.name
 	if title == "" {
 		title = "图片预览"
 	}
-	preview := &imagePreview{title: title, bitmap: bitmap, open: true, zoom: 1}
-	if source.path != "" || source.url != "" {
-		preview.original = &imageLoad{path: source.path, url: source.url}
-		preview.original.start(services, 3072)
-	}
+	preview := &imagePreview{title: title, image: ui.NewSignal[ui.ImageSource](bitmap), zoom: ui.NewSignal(float32(1)), scroll: ui.NewScrollState()}
 	a.imagePreview = preview
+	if source.path != "" || source.url != "" {
+		go func() {
+			full := loadMessageBitmap(source.path, source.url, 3072)
+			c.Post(func() {
+				if a.imagePreview == preview && full != nil {
+					preview.image.Set(full)
+				}
+			})
+		}()
+	}
 }
 
-func (a *App) imagePreviewDialog(c *ui.Context) {
+func (a *App) imagePreviewDialog() {
+	c := ui.Current()
 	p := a.imagePreview
 	if p == nil {
 		return
 	}
-	bitmap := p.bitmap
-	if p.original != nil {
-		if result := p.original.result.Load(); result != nil && result.bitmap != nil {
-			bitmap = result.bitmap
-		}
-	}
-	winW, winH := c.Size()
+	size := c.Size().Peek()
+	winW, winH := size.Width, size.Height
 	width, height := minf(winW-40, 1280), minf(winH-32, 960)
 	stageW, stageH := width, height-96
-	w, h := ui.ImageSize(bitmap)
+	w, h := ui.ImageSize(p.image.Peek())
 	fit := minf((stageW-24)/w, (stageH-24)/h)
 	imageW, imageH := w*fit, h*fit
 	setZoom := func(zoom float32) {
-		p.zoom = minf(maxf(zoom, .25), 4)
-		p.scroll.X = maxf(0, imageW*p.zoom+24-stageW) / 2
-		p.scroll.Y = maxf(0, imageH*p.zoom+24-stageH) / 2
+		zoom = minf(maxf(zoom, .25), 4)
+		p.zoom.Set(zoom)
+		p.scroll.ScrollTo(maxf(0, imageW*zoom+24-stageW)/2, maxf(0, imageH*zoom+24-stageH)/2)
 	}
-	closePreview := func() { a.imagePreview = nil }
-	panel := ui.DialogBase(c, &p.open, func(backdrop, panel ui.Element) {
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v && a.imagePreview == p {
+			a.imagePreview = nil
+			a.refresh()
+		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		// Only the controls have a surface. Keep the conversation visible
 		// through the same scrim on both sides of the image.
 		opacity := float32(.74)
 		if design.DarkMode() {
 			opacity = .56
 		}
-		backdrop.Background(ui.RGBA(10, 13, 19, opacity))
-		panel.Size(width, height).Background(ui.Transparent).Label("图片预览")
-		ink := ui.Hex("#f5f6f8")
-		controls := ui.RGBA(24, 27, 34, .84)
-		edge := ui.RGBA(255, 255, 255, .15)
+
+		backdrop.Style(s.Background(s.RGBA(10, 13, 19, opacity)))
+
+		panel.Style(s.Width(width), s.Height(height), s.Background(s.Transparent)).Label("图片预览")
+		ink := s.Hex("#f5f6f8")
+		controls := s.RGBA(24, 27, 34, .84)
+		edge := s.RGBA(255, 255, 255, .15)
 		control := func(icon *ui.SVG, label string, action func()) ui.Element {
-			b := ui.ButtonBase(c).Size(32, 32).Radius(16).Center().Label(label).Tooltip(label).Cursor(ui.CursorPointer)
-			hoverSurface(b, ui.Transparent, ui.RGBA(255, 255, 255, .13), ui.RGBA(255, 255, 255, .2))
-			b.Children(func() { ui.Icon(c, icon).FontSize(15).TextColor(ink) })
+			b := ui.ButtonBase().Style(s.Width(32), s.Height(32), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(label).Tooltip(label)
+			hoverSurface(b, s.Transparent, s.RGBA(255, 255, 255, .13), s.RGBA(255, 255, 255, .2))
+			b.Children(func() { ui.Icon(icon).Style(s.FontSize(15), s.TextColor(ink)) })
 			return b.OnClick(action)
 		}
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Height(48).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, kit.FileImage).FontSize(16).TextColor(ink)
-				ui.Text(c, p.title).FontSize(13).FontWeight(500).TextColor(ink).SingleLine().Ellipsis("…").Grow(1)
-				ui.Box(c).Radius(17).Border(1, edge).Background(controls).Children(func() {
-					control(kit.X, "关闭预览", closePreview)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Row().Style(s.Height(48), s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(kit.FileImage).Style(s.FontSize(16), s.TextColor(ink))
+				ui.Text(p.title).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1))
+				ui.Box().Style(s.Radius(17), s.BorderWidth(1), s.BorderColor(edge), s.Background(controls)).Children(func() {
+					control(kit.X, "关闭预览", func() { open.Set(false) })
 				})
 			})
-			ui.ScrollBoth(c).TrackScroll(&p.scroll).Size(stageW, stageH).ScrollbarStyle(design.PaneScrollbar).
-				Background(ui.Transparent).Clip().Children(func() {
-				ui.Box(c).Size(maxf(stageW, imageW*p.zoom+24), maxf(stageH, imageH*p.zoom+24)).
-					Center().Children(func() {
-					ui.Image(c, bitmap).Size(imageW*p.zoom, imageH*p.zoom).Shrink(0).
-						Fit(ui.Contain).Radius(6).Clip().Label("预览图片")
-				})
-			})
-			ui.Row(c).Height(48).FillWidth().Center().Children(func() {
-				ui.Row(c).Padding(3, 5).Gap(3).AlignItems(ui.Center).Radius(20).Background(controls).Border(1, edge).
-					Shadow(0, 3, 10, -2, ui.RGBA(0, 0, 0, .24)).Children(func() {
-					control(kit.Minus, "缩小", func() { setZoom(p.zoom - .25) }).Disabled(p.zoom <= .25)
-					reset := ui.ButtonBase(c).Size(60, 30).Center().Radius(10).Label("适合窗口").Tooltip("恢复适合窗口尺寸").Cursor(ui.CursorPointer)
-					hoverSurface(reset, ui.Transparent, ui.RGBA(255, 255, 255, .13), ui.RGBA(255, 255, 255, .2))
-					reset.OnClick(func() { setZoom(1) }).Children(func() {
-						ui.Text(c, fmt.Sprintf("%.0f%%", p.zoom*100)).Font(design.Mono).FontSize(12).TextColor(ink)
+
+			ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Width(stageW), s.Height(stageH), s.Background(s.Transparent)).TrackScroll(p.scroll).ScrollbarStyle(design.PaneScrollbar).
+				Children(func() {
+					ui.Box().Style(s.Width(func() float32 { return maxf(stageW, imageW*p.zoom.Get()+24) }), s.Height(func() float32 { return maxf(stageH, imageH*p.zoom.Get()+24) }), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Image(p.image).Fit(ui.Contain).Style(s.Width(func() float32 { return imageW * p.zoom.Get() }), s.Height(func() float32 { return imageH * p.zoom.Get() }), s.NoShrink(true), s.Radius(6), s.Overflow(s.Clip)).Label("预览图片")
 					})
-					control(kit.Plus, "放大", func() { setZoom(p.zoom + .25) }).Disabled(p.zoom >= 4)
+				})
+			ui.Row().Style(s.Height(48), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Row().Style(s.Padding(3, 5), s.Gap(3), s.Align(s.Center), s.Radius(20), s.Background(controls), s.BorderWidth(1), s.BorderColor(edge), s.Shadow(s.BoxShadow{X: 0, Y: 3, Blur: 10, Spread: -2, Color: s.RGBA(0, 0, 0, .24)})).Children(func() {
+					control(kit.Minus, "缩小", func() { setZoom(p.zoom.Peek() - .25) }).Disabled(func() bool { return p.zoom.Get() <= .25 })
+					reset := ui.ButtonBase().Style(s.Width(60), s.Height(30), s.Align(s.Center), s.Justify(s.Center), s.Radius(10), s.Cursor(s.CursorPointer)).Label("适合窗口").Tooltip("恢复适合窗口尺寸")
+					hoverSurface(reset, s.Transparent, s.RGBA(255, 255, 255, .13), s.RGBA(255, 255, 255, .2))
+					reset.OnClick(func() { setZoom(1) }).Children(func() {
+						ui.Text(func() string { return fmt.Sprintf("%.0f%%", p.zoom.Get()*100) }).Style(s.Font(design.Mono), s.FontSize(12), s.TextColor(ink))
+					})
+					control(kit.Plus, "放大", func() { setZoom(p.zoom.Peek() + .25) }).Disabled(func() bool { return p.zoom.Get() >= 4 })
 				})
 			})
 		})
 	})
-	if panel.Dismissed() {
-		closePreview()
-	}
 }
 
 // replyImage shares the attachment decoder and preview, but keeps the whole
 // image visible at its native aspect ratio within the conversation column.
-func (a *App) replyImage(c *ui.Context, source messageAttachment) {
-	cell := ui.Column(c).FillWidth().Margin(4, 0)
-	load := ui.Local(cell, "reply-image", func() *imageLoad { return nil })
-	services := c.Services()
-	if *load == nil || (*load).path != source.path || (*load).url != source.url {
-		*load = &imageLoad{path: source.path, url: source.url}
-		(*load).start(services, 1536)
-	}
-	result := (*load).result.Load()
+func (a *App) replyImage(source messageAttachment) {
+	c := ui.Current()
+	cell := ui.Column().Style(s.Width(s.Fill), s.Margin(4, 0))
+
+	load := a.loadImage(source, 1536)
 	cell.Children(func() {
-		if result == nil || result.bitmap == nil {
-			label := "正在读取图片…"
-			if result != nil {
-				label = source.name + " · 图片不可用"
+		ui.Dynamic(func() {
+			result := load.Get()
+			if result == nil || result.bitmap == nil {
+				label := "正在读取图片…"
+				if result != nil {
+					label = source.name + " · 图片不可用"
+				}
+				ui.Text(label).Style(s.FontSize(12), s.TextColor(design.Muted))
+				return
 			}
-			ui.Text(c, label).FontSize(12).TextColor(design.Muted)
-			return
-		}
-		bitmap := result.bitmap
-		w, h := ui.ImageSize(bitmap)
-		// Bound portrait screenshots as well as wide images, without enlarging small ones.
-		scale := minf(1, minf(360/w, 240/h))
-		button := ui.ButtonBase(c).AlignSelf(ui.Start).Width(w * scale).MaxWidthPercent(100).AspectRatio(w / h).
-			Radius(design.RadiusControl).Clip().Label(source.name).Cursor(ui.CursorPointer)
-		button.OnClick(func() { a.openImagePreview(services, source, bitmap) })
-		button.Children(func() { ui.Image(c, bitmap).Fill().Fit(ui.Contain) })
+			bitmap := result.bitmap
+			w, h := ui.ImageSize(bitmap)
+			// Bound portrait screenshots as well as wide images, without enlarging small ones.
+			scale := minf(1, minf(360/w, 240/h))
+
+			button := ui.ButtonBase().Style(s.AlignSelf(s.Start), s.Width(w*scale), s.MaxWidth(s.Percent(100)), s.AspectRatio(w/h), s.Radius(design.RadiusControl), s.Overflow(s.Clip), s.Cursor(s.CursorPointer)).Label(source.name)
+			button.OnClick(a.action(func() { a.openImagePreview(c, source, bitmap) }))
+			button.Children(func() { ui.Image(bitmap).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill)) })
+		})
 	})
 }

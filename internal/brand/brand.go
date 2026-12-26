@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -232,26 +233,25 @@ func barsDown(m markSpec, dy float32) *ui.SVG {
 
 // icon draws glyph as an app icon at size: the white squircle ground with
 // the mark centred on it.
-func icon(c *ui.Context, glyph *ui.SVG, size float32) ui.Element {
-	return ui.Box(c).Size(size, size).Radius(size * radius / Canvas).
-		Background(ui.Hex(ground)).
-		Justify(ui.Center).AlignItems(ui.Center).
+func icon(glyph *ui.SVG, size float32) ui.Element {
+	return ui.Box().Style(s.Width(size), s.Height(size), s.Radius(size*radius/Canvas), s.Background(s.Hex(ground)), s.Justify(s.Center), s.Align(s.Center)).
 		Children(func() {
-			ui.Image(c, glyph).Size(size*markRatio, size*markRatio)
+			ui.Image(glyph).Style(s.Width(size*markRatio), s.Height(size*markRatio))
 		})
 }
 
 // Icon draws the app icon at size. The sidebar logo uses this same drawing
 // as the packaged application icon.
-func Icon(c *ui.Context, size float32) ui.Element {
-	return icon(c, Mark, size)
+func Icon(size float32) ui.Element {
+	return icon(Mark, size)
 }
 
 // IconView draws glyph as an app icon filling the context, for rendering
 // the icon (and the alternative marks) to an image.
-func IconView(glyph *ui.SVG) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		w, h := c.Size()
-		icon(c, glyph, min(w, h))
+func IconView(glyph *ui.SVG) func() {
+	return func() {
+		c := ui.Current()
+
+		ui.Dynamic(func() { size := c.Size().Get(); icon(glyph, min(size.Width, size.Height)) })
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -110,7 +111,7 @@ func (a *App) updateServer(kind agentapi.Kind, original, action string, s agenta
 	return nil
 }
 
-func (a *App) serverSettings(c *ui.Context, kind agentapi.Kind) {
+func (a *App) serverSettings(kind agentapi.Kind) {
 	isCodex := kind == agentapi.KindCodex
 	x := &a.extensionSettings
 	busy := isCodex && x.busy
@@ -122,20 +123,20 @@ func (a *App) serverSettings(c *ui.Context, kind agentapi.Kind) {
 		if f.remove {
 			title, action = "删除 MCP", "remove"
 		}
-		a.settingsFormCard(c, kit.Wrench, title, f, func() {
+		a.settingsFormCard(kit.Wrench, title, f, func() {
 			if f.remove {
-				settingsHint(c, "删除服务器「"+f.name+"」？")
+				settingsHint("删除服务器「" + f.name + "」？")
 			} else {
 				if isCodex && f.original != "" {
-					settingsHint(c, "服务器名称 · "+f.name)
+					settingsHint("服务器名称 · " + f.name)
 				} else {
-					settingsInput(c, "服务器名称", "例如 docs", &f.name)
+					a.settingsInput("服务器名称", "例如 docs", &f.name)
 				}
-				settingsInput(c, "地址或命令", "https://… 或可执行文件路径", &f.target)
+				a.settingsInput("地址或命令", "https://… 或可执行文件路径", &f.target)
 				if !strings.Contains(f.target, "://") || f.detail != "" {
-					settingsArea(c, "命令参数", "每行一个参数，无需引号", &f.detail, 3)
+					a.settingsArea("命令参数", "每行一个参数，无需引号", &f.detail, 3)
 				}
-				settingsHint(c, "本地命令将以当前用户身份执行。请仅添加可信服务，避免在参数中填写密钥。")
+				settingsHint("本地命令将以当前用户身份执行。请仅添加可信服务，避免在参数中填写密钥。")
 			}
 		}, func() error {
 			if f.remove {
@@ -149,16 +150,16 @@ func (a *App) serverSettings(c *ui.Context, kind agentapi.Kind) {
 		})
 		return
 	}
-	settingsCard(c, kit.Wrench, "MCP 服务器", func() {
-		kit.SecondaryButton(c, "添加 MCP", func() { a.settingsForm = &settingsForm{} }).Disabled(busy)
+	settingsCard(kit.Wrench, "MCP 服务器", func() {
+		kit.SecondaryButton("添加 MCP", a.action(func() { a.settingsForm = &settingsForm{} })).Disabled(busy)
 	}, func() {
 		switch kind {
 		case agentapi.KindClaude:
-			settingsHint(c, "这里管理 Yaha Code 附加的服务。下次发送时加载，保留 Claude Code 原有配置。")
+			settingsHint("这里管理 Yaha Code 附加的服务。下次发送时加载，保留 Claude Code 原有配置。")
 		case agentapi.KindDeepSeek:
-			settingsHint(c, "这里管理 Yaha Code 附加的服务。新建或重新连接 ACP 会话时加载。")
+			settingsHint("这里管理 Yaha Code 附加的服务。新建或重新连接 ACP 会话时加载。")
 		default:
-			settingsHint(c, "修改 Codex 用户配置后自动重载。其他配置层的服务仅供查看。")
+			settingsHint("修改 Codex 用户配置后自动重载。其他配置层的服务仅供查看。")
 		}
 		servers := a.preferences[kind].Servers
 		if isCodex {
@@ -178,39 +179,41 @@ func (a *App) serverSettings(c *ui.Context, kind agentapi.Kind) {
 				servers = append(servers, agentapi.MCPServer{Name: name, Command: cmd, URL: endpoint, Args: args, Disabled: ok && !on})
 			}
 		}
-		a.searchSettings(c, len(servers), "搜索 MCP")
-		shown := 0
-		for _, s := range servers {
-			if !a.matchesSettings(s.Name) {
-				continue
-			}
-			shown++
-			ui.Row(c).Key(s.Name).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.Name).FontSize(design.SizeMD).Grow(1).SingleLine().Ellipsis("…")
-				if isCodex && x.config.userMCP()[s.Name] == nil {
-					settingsHint(c, "由其他配置层管理")
-					return
+		a.searchSettings(len(servers), "搜索 MCP", func() {
+			shown := 0
+
+			for _, s := range servers {
+				if !a.matchesSettings(s.Name) {
+					continue
 				}
-				target, transport := s.Command, "stdio"
-				if s.URL != "" {
-					target, transport = s.URL, "HTTP"
-				}
-				kit.Tag(c, transport, design.Ink2, design.Field)
-				extensionSwitch(c, s.Name+" 启用", !s.Disabled, busy, func(bool) { _ = a.updateServer(kind, s.Name, "toggle", s) })
-				kit.QuietButton(c, "编辑", func() {
-					a.settingsForm = &settingsForm{original: s.Name, name: s.Name, target: target, detail: strings.Join(s.Args, "\n")}
-				}).Label("编辑 MCP " + s.Name).Disabled(busy)
-				kit.IconButton(c, kit.Trash, "删除 "+s.Name, func() {
-					if isCodex {
-						a.editMCP(s.Name, "remove", nil)
+				shown++
+				ui.Row().Key(s.Name).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Text(s.Name).Style(style.FontSize(design.SizeMD), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
+					if isCodex && x.config.userMCP()[s.Name] == nil {
+						settingsHint("由其他配置层管理")
 						return
 					}
-					a.settingsForm = &settingsForm{original: s.Name, name: s.Name, remove: true}
-				}).Label("删除 " + s.Name).Disabled(busy)
-			})
-		}
-		if shown == 0 && !busy {
-			settingsHint(c, "暂无匹配的服务器")
-		}
+					target, transport := s.Command, "stdio"
+					if s.URL != "" {
+						target, transport = s.URL, "HTTP"
+					}
+					kit.Tag(transport, design.Ink2, design.Field)
+					a.extensionSwitch(s.Name+" 启用", !s.Disabled, busy, func(bool) { _ = a.updateServer(kind, s.Name, "toggle", s) })
+					kit.QuietButton("编辑", a.action(func() {
+						a.settingsForm = &settingsForm{original: s.Name, name: s.Name, target: target, detail: strings.Join(s.Args, "\n")}
+					})).Label("编辑 MCP " + s.Name).Disabled(busy)
+					kit.IconButton(kit.Trash, "删除 "+s.Name, a.action(func() {
+						if isCodex {
+							a.editMCP(s.Name, "remove", nil)
+							return
+						}
+						a.settingsForm = &settingsForm{original: s.Name, name: s.Name, remove: true}
+					})).Label("删除 " + s.Name).Disabled(busy)
+				})
+			}
+			if shown == 0 && !busy {
+				settingsHint("暂无匹配的服务器")
+			}
+		})
 	})
 }

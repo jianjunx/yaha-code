@@ -16,6 +16,7 @@ import (
 
 	"my-codex/internal/codex"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,7 +24,7 @@ func TestInlineComposerCaretLinksAndFiles(t *testing.T) {
 	a := New()
 	a.cwd = t.TempDir()
 	a.draft = "前后"
-	tt := ui.NewTester(a.composer, 640, 280)
+	tt := ui.NewTester(a.mount(a.composer), 640, 280)
 	if err := tt.Click("描述你要做的事"); err != nil {
 		t.Fatal(err)
 	}
@@ -109,15 +110,15 @@ func TestSitePreviewUsesPageTitleAndRelativeIcon(t *testing.T) {
 
 func TestComposerContextMenuPastesLinkAsOneEdit(t *testing.T) {
 	a := New()
-	tt := ui.NewTester(a.composer, 640, 280)
+	tt := ui.NewTester(a.mount(a.composer), 640, 280)
 	field, ok := tt.Find("描述你要做的事")
 	if !ok {
 		t.Fatal("missing composer")
 	}
-	tt.ClickAt(field.X+5, field.Y+6)
+	tt.ClickAt(ui.Point{X: field.X + 5, Y: field.Y + 6})
 	tt.Type("查看 ")
 	tt.SetClipboard("https://example.org/docs")
-	tt.RightClickAt(field.X+70, field.Y+6)
+	tt.RightClickAt(ui.Point{X: field.X + 70, Y: field.Y + 6})
 	if err := tt.ChooseMenuItem("Paste"); err != nil {
 		t.Fatalf("%v: %s", tt.Menu(), err)
 	}
@@ -139,7 +140,7 @@ func TestComposerRestoresLegacyFileAndSkill(t *testing.T) {
 	skill := codex.UserPart{Type: "skill", Name: "review", Path: filepath.Join(a.cwd, "SKILL.md")}
 	a.dollars.chosen = []codex.UserPart{skill}
 	a.attachments = []Attachment{{Path: file, Name: "notes.md"}}
-	tt := ui.NewTester(a.composer, 640, 280)
+	tt := ui.NewTester(a.mount(a.composer), 640, 280)
 	tt.Frame()
 	prompt, refs := composerPrompt(a.draft)
 	if len(a.attachments) != 0 || len(a.composition.editor.Replacements()) != 2 || !slices.Equal(refs, []codex.UserPart{skill}) || prompt != "用 $review 检查 $review-other "+fileChipText(file) {
@@ -180,8 +181,9 @@ func TestInlineImageOnlyAttachesWhileSelectedReferenceExists(t *testing.T) {
 	if !slices.Equal(a.attachmentImages(), []string{path}) {
 		t.Fatal("picked image missing")
 	}
-	tt := ui.NewTester(a.composer, 640, 280)
+	tt := ui.NewTester(a.mount(a.composer), 640, 280)
 	a.focusComposer = true
+	a.refresh()
 	tt.Frame()
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
@@ -195,7 +197,7 @@ func TestPickerReplacesOnlyQueryBeforeCaret(t *testing.T) {
 	a.cwd = t.TempDir()
 	a.mentionIndex = mentionIndex{root: a.cwd, files: []string{"main.go"}, loaded: time.Now()}
 	a.draft = "请检查后文"
-	tt := ui.NewTester(a.composer, 640, 280)
+	tt := ui.NewTester(a.mount(a.composer), 640, 280)
 	if err := tt.Click("描述你要做的事"); err != nil {
 		t.Fatal(err)
 	}
@@ -213,11 +215,12 @@ func TestAdjacentComposerChipsHaveSpaceOnEachSide(t *testing.T) {
 	a := New()
 	a.draft = commandChipText("/new") + commandChipText("/copy")
 	var space float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.composer(c)
+	tt := ui.NewTester(func() {
+		a.composer()
 		font := a.composition.editor.Font
-		double, _ := c.MeasureText(0, ui.Span{Text: "i  i", Font: font.Family, Size: font.Size})
-		single, _ := c.MeasureText(0, ui.Span{Text: "i i", Font: font.Family, Size: font.Size})
+
+		double := ui.ShapeText("i  i", s.Of(s.Font(font.Family), s.FontSize(font.Size)), 0).Width
+		single := ui.ShapeText("i i", s.Of(s.Font(font.Family), s.FontSize(font.Size)), 0).Width
 		space = double - single
 	}, 640, 280)
 	tt.Frame()
@@ -233,12 +236,39 @@ func TestSkillChipAtCaret(t *testing.T) {
 	a := New()
 	a.draft = "数字" + skillChipText(codex.UserPart{Type: "skill", Name: "ams", Path: "/skills/ams/SKILL.md"})
 	a.focusComposer = true
-	tt := ui.NewTester(a.composer, 400, 150)
+	tt := ui.NewTester(a.mount(a.composer), 400, 150)
 	tt.Frame()
 	if _, ok := tt.Find("$ams"); !ok || a.composition.editor.Theme.MatchingBracket.A != 0 || a.codeTheme().MatchingBracket.A == 0 {
 		t.Fatal("skill chip should display without the source editor's bracket outline")
 	}
 	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" {
 		writeActivityShot(t, tt, dir, "skill-chip.png")
+	}
+}
+
+func TestComposerKeepsCaretAcrossChatUpdates(t *testing.T) {
+	a := New()
+	a.collapsed = true
+	s := a.ensureSession(codex.SessionInfo{ID: "composer-update"})
+	a.current = s
+	a.draft = "前后"
+	tt := ui.NewTester(a.mount(a.chat), 720, 540)
+	const field = "描述你要做的事"
+	if err := tt.Click(field); err != nil {
+		t.Fatal(err)
+	}
+	st := a.composition.editor
+	st.Select(len("前"), len("前"))
+	for _, word := range []string{"一", "二", "三"} {
+		s.Items = append(s.Items, &codex.Item{ID: word, Kind: codex.KindAgentMessage, Text: word})
+		a.refresh()
+		tt.Frame()
+		if !tt.Focused(field) {
+			t.Fatal("incoming text took focus from the editor")
+		}
+		tt.Type(word)
+	}
+	if a.composition.editor != st || a.draft != "前一二三后" {
+		t.Fatalf("draft after incoming updates: %q", a.draft)
 	}
 }

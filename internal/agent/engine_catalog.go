@@ -8,6 +8,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -88,23 +89,24 @@ func catalogItems(catalog engineCatalog) []codex.UserPart {
 // conversation. That CLI keeps its own plugins, MCP servers and skills under
 // ~/.claude, and its config is not the Codex config API this page drives, so
 // the honest thing is to report what the session actually loaded.
-func (a *App) claudeExtensions(c *ui.Context) {
+func (a *App) claudeExtensions() {
 	catalog, ok := a.currentCatalog()
-	settingsCard(c, kit.Wrench, "Claude Code 扩展", nil, func() {
+	settingsCard(kit.Wrench, "Claude Code 扩展", nil, func() {
+
 		if !a.claudeSession() || !ok {
-			ui.Text(c, "打开 Claude Code 会话后，可查看该会话加载的插件、MCP 服务与技能。").
-				TextColor(design.Muted).FontSize(design.SizeSM).Selectable()
+			ui.Text("打开 Claude Code 会话后，可查看该会话加载的插件、MCP 服务与技能。").
+				Style(s.TextColor(design.Muted), s.FontSize(design.SizeSM)).Selectable()
 			return
 		}
-		ui.Text(c, "插件、MCP 服务与技能由 Claude Code 自己从 ~/.claude 读取，这里只列出本会话实际加载了什么。").
-			TextColor(design.Muted).FontSize(12).Selectable()
+		ui.Text("插件、MCP 服务与技能由 Claude Code 自己从 ~/.claude 读取，这里只列出本会话实际加载了什么。").
+			Style(s.TextColor(design.Muted), s.FontSize(12)).Selectable()
 		line := func(label, value string) {
 			if value == "" {
 				return
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(12).TextColor(design.Ink3).Width(48)
-				ui.Text(c, value).FontSize(12).TextColor(design.Ink).Grow(1).Selectable()
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(label).Style(s.FontSize(12), s.TextColor(design.Ink3), s.Width(48))
+				ui.Text(value).Style(s.FontSize(12), s.TextColor(design.Ink), s.Grow(1)).Selectable()
 			})
 		}
 		line("模型", catalog.Model)

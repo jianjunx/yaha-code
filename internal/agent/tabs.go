@@ -11,6 +11,7 @@ import (
 	"my-codex/internal/kit"
 	"my-codex/internal/workspace"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -188,6 +189,11 @@ func (a *App) codeEditorFocused() bool {
 func (t *Tab) dirty() bool {
 	return t.Kind == TabFile && t.Ed != nil && t.Ed.Buffer != nil &&
 		t.Ed.Buffer.Version() != t.saved
+}
+
+// unsaved follows edits inside retained toolbar bindings.
+func (t Tab) unsaved() bool {
+	return t.Kind == TabFile && t.Ed != nil && t.Ed.Buffer != nil && t.Ed.Version() != t.saved
 }
 
 // tabByKey is the tab a key names, or nil: the strip is a slice, so a
@@ -514,43 +520,38 @@ func (a *App) closeTabsUnder(path string) {
 // tabBar is the window's own bar: the open tabs, and the button that folds
 // the tool panel. There is no address bar above it; a tab already says where
 // you are.
-func (a *App) tabBar(c *ui.Context, bar ui.TitleBar) {
+func (a *App) tabBar(bar ui.TitleBar) {
 	h := barHeight(bar)
-	col := ui.Column(c).FillWidth().Shrink(0).Background(design.Surface).
-		BorderWidth(0, 0, 1, 0).BorderColor(design.Line)
+	col := ui.Column().Style(style.Width(style.Fill), style.NoShrink(true), style.Background(design.Surface), style.BorderColor(design.Line), style.BorderWidth(0, 0, 1, 0))
 	col.Children(func() {
-		lane := a.tabScrollbar(c)
-		row := ui.Row(c).Height(h-tabLane).FillWidth().
-			Padding(0, 10, 0, 8+a.tabOffset(c)).AlignItems(ui.Center)
+		lane := a.tabScrollbar()
+		row := ui.Row().Style(style.Height(h-tabLane), style.Width(style.Fill), style.Padding(0, 10, 0, 8+a.tabOffset()), style.Align(style.Center))
 		row.DragWindow()
 		var strip ui.Element
 		row.Children(func() {
-			strip = ui.ScrollHorizontal(c).Width(a.tabStripWidth(c)).Height(32).Gap(4).
-				AlignItems(ui.Center).Padding(1, 2, 1, 2).Scrollbars(false).
-				TrackScroll(&a.tabScroll)
+
+			strip = ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(a.tabStripWidth()), style.Height(32), style.Gap(4), style.Align(style.Center), style.Padding(1, 2, 1, 2)).Scrollbars(false).
+				TrackScroll(scrollState(&a.tabScroll))
 			// A wheel over the tabs scrolls them sideways; a horizontal
 			// container has nothing to do with a vertical notch of its own.
-			strip.HandleInput(a.tabWheel)
+			strip.OnScroll(a.tabWheel)
 			strip.Children(func() {
 				for i := range a.tabs {
-					a.tabItem(c, i)
+					a.tabItem(i)
 				}
 			})
 			// A tab let go past the last one goes to the end.
-			if from, ok := ui.Drop[tabDrag](strip); ok {
-				a.drop = &tabDrop{from: from.key}
-			}
+			strip.OnDrop(func(from tabDrag, _ ui.Point) { a.drop = &tabDrop{from: from.key}; a.refresh() })
 		})
 		// The bar's fixed end: the window's one corner button. It rides over
 		// the strip, so a long row of tabs cannot push it off the bar.
-		tools := ui.Row(c).Absolute().Right(tabInset).Top(tabButtonTop(bar)).Height(tabButton).
-			Gap(tabGap).AlignItems(ui.Center)
+		tools := ui.Row().Style(style.Position(style.Absolute), style.Right(tabInset), style.Top(tabButtonTop(bar)), style.Height(tabButton), style.Gap(tabGap), style.Align(style.Center))
 		tools.Children(func() {
-			a.sideToggle(c)
+			a.sideToggle()
 		})
 		// The indicator shows while the pointer is on the bar, the way a
 		// scroll bar of the system does, and stays while it is dragged.
-		a.tabHover = a.tabGrabbing || lane.Hovered() || strip.Hovered()
+		col.OnHover(func(on bool) { a.tabHover = on; lane.Repaint() })
 	})
 }
 
@@ -570,8 +571,9 @@ const (
 	tabMark = 15
 )
 
-func (a *App) tabOffset(c *ui.Context) float32 {
-	return a.sidebarFold(c) * (c.TitleBar().Left + tabButton + 6)
+func (a *App) tabOffset() float32 {
+	c := ui.Current()
+	return a.sidebarFold() * (c.TitleBar().Peek().Left + tabButton + 6)
 }
 
 func tabButtonTop(bar ui.TitleBar) float32 { return (barHeight(bar) + tabLane - tabButton) / 2 }
@@ -580,9 +582,11 @@ func tabButtonTop(bar ui.TitleBar) float32 { return (barHeight(bar) + tabLane - 
 // the sidebar, the bar's own insets and its fixed end. The strip scrolls
 // inside that rather than growing to its content and pushing the buttons off
 // the bar.
-func (a *App) tabStripWidth(c *ui.Context) float32 {
-	w, _ := c.Size()
-	w -= a.sidebarWidth(c) + a.tabOffset(c)
+func (a *App) tabStripWidth() float32 {
+	c := ui.Current()
+
+	w := c.Size().Peek().Width
+	w -= a.sidebarWidth() + a.tabOffset()
 	// The bar's left inset, its fixed end, and a little air between them so
 	// a clipped tab does not touch the button.
 	w -= tabInset + tabEnd + 4
@@ -593,34 +597,45 @@ func (a *App) tabStripWidth(c *ui.Context) float32 {
 // than a bar inside them: the system's bar would take a lane away from the
 // names. It shows while the pointer is on the bar, and the whole lane takes
 // a drag, so the thumb does not have to be hit on its own few DIPs.
-func (a *App) tabScrollbar(c *ui.Context) ui.Element {
-	w := a.tabStripWidth(c)
-	offset := a.tabOffset(c)
+func (a *App) tabScrollbar() ui.Element {
+	w := a.tabStripWidth()
+	offset := a.tabOffset()
 	// The lane is always there, so the strip does not grow a few DIPs the
 	// moment the tabs start to overflow, nor when the indicator appears. It
 	// covers exactly the strip's box, so the thumb's math and its lane
 	// agree.
-	lane := ui.Row(c).Height(tabLane).Margin(0, 0, 0, offset).Width(w+tabInset).Padding(0, tabInset, 0, 0).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	lane.HandleInput(a.tabWheel)
+	lane := ui.Row().Style(style.Height(tabLane), style.Margin(0, 0, 0, offset), style.Width(w+tabInset), style.Padding(0, tabInset, 0, 0), style.Align(style.Center), style.Cursor(style.CursorPointer))
+	lane.OnScroll(a.tabWheel)
 	// Dragging scrolls as far as the pointer goes: the content moves by the
 	// lane's share of what the thumb cannot.
-	dx, _, held := lane.Dragged()
-	a.tabGrabbing = held
-	if held && a.tabScroll.MaxX > 0 {
-		thumb := a.tabThumb(w)
-		a.tabScroll.X = clampf(a.tabScroll.X+dx*a.tabScroll.MaxX/maxf(w-thumb, 1),
-			0, a.tabScroll.MaxX)
-	}
+
+	scroll := scrollState(&a.tabScroll)
+	ui.Effect(func() { scroll.X(); scroll.MaxX(); lane.Repaint() })
+	var start, offsetX float32
+	lane.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			start, offsetX = ev.Window.X, scroll.X()
+			a.tabGrabbing = true
+		case ui.PointerMove:
+			if a.tabGrabbing && scroll.MaxX() > 0 {
+				thumb := a.tabThumb(w)
+				scroll.ScrollTo(clampf(offsetX+(ev.Window.X-start)*scroll.MaxX()/maxf(w-thumb, 1), 0, scroll.MaxX()), 0)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			a.tabGrabbing = false
+		}
+		lane.Repaint()
+	})
 	lane.Draw(func(p *ui.Painter, r ui.Rect) {
-		if !a.tabHover || a.tabScroll.MaxX <= 0 || w <= 0 {
+		if (!a.tabHover && !a.tabGrabbing) || a.tabScroll.MaxX() <= 0 || w <= 0 {
 			return
 		}
 		thumb := a.tabThumb(w)
-		at := (w - thumb) * (a.tabScroll.X / a.tabScroll.MaxX)
+		at := (w - thumb) * (a.tabScroll.X() / a.tabScroll.MaxX())
 		h := float32(3)
 		col := design.Ink3
-		if a.tabGrabbing || lane.Hovered() {
+		if a.tabGrabbing || p.Hovered() {
 			// The lane is four DIP; the thicker bar fills it instead of
 			// spilling over the tabs below.
 			h, col = tabLane, design.Ink2
@@ -633,28 +648,25 @@ func (a *App) tabScrollbar(c *ui.Context) ui.Element {
 // tabThumb is how much of the lane the visible part of the tabs takes, wide
 // enough to hold.
 func (a *App) tabThumb(w float32) float32 {
-	return minf(maxf(28, w*w/(w+a.tabScroll.MaxX)), w)
+	return minf(maxf(28, w*w/(w+a.tabScroll.MaxX())), w)
 }
 
 // tabWheel turns the wheel over the bar into a sideways scroll: a strip of
 // tabs has nothing to scroll up and down, and the wheel is what a pointer
 // over it has.
-func (a *App) tabWheel(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputScroll {
-		return false
-	}
+func (a *App) tabWheel(ev ui.ScrollEvent) bool {
 	d := ev.DX
 	if d == 0 {
 		d = ev.DY
 	}
-	if d == 0 || a.tabScroll.MaxX <= 0 {
+	if d == 0 || a.tabScroll.MaxX() <= 0 {
 		return false
 	}
-	to := clampf(a.tabScroll.X+d, 0, a.tabScroll.MaxX)
-	if to == a.tabScroll.X {
+	to := clampf(a.tabScroll.X()+d, 0, a.tabScroll.MaxX())
+	if to == a.tabScroll.X() {
 		return false
 	}
-	a.tabScroll.X = to
+	a.tabScroll.ScrollTo(to, 0)
 	return true
 }
 
@@ -712,16 +724,15 @@ func (a *App) moveTab(key string, to int) {
 // tabItem is one tab: icon, name, and a close button on the active or
 // hovered tab. A tab drags to another slot, and the one temporary tab of a
 // file says so in italic.
-func (a *App) tabItem(c *ui.Context, i int) {
+func (a *App) tabItem(i int) {
 	t := a.tabs[i]
 	active := i == a.tabIndex
 	title := t.tabTitle()
-	btn := ui.ButtonBase(c).Height(28).PaddingX(10).Gap(6).Radius(design.RadiusControl).
-		Shrink(0).MaxWidth(210).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	btn := ui.ButtonBase().Style(style.Height(28), style.Padding(0, 10, 0, 10), style.Gap(6), style.Radius(design.RadiusControl), style.NoShrink(true), style.MaxWidth(210), style.Cursor(style.CursorPointer), style.Align(style.Center))
 	if active {
-		btn.Background(design.AccentTint)
+		btn.Style(style.Background(design.AccentTint))
 	} else {
-		hoverSurface(btn, ui.Transparent, design.Hover, design.Hover2)
+		hoverSurface(btn, style.Transparent, design.Hover, design.Hover2)
 	}
 	btn.Children(func() {
 		ink := design.Ink2
@@ -732,38 +743,38 @@ func (a *App) tabItem(c *ui.Context, i int) {
 		// The mark keeps its lane whatever it shows, so the pointer turning
 		// it into the close button does not widen the tab and shove the
 		// rest of the strip along.
-		mark := ui.Row(c).Width(tabMark).Height(tabMark).Shrink(0).
-			Justify(ui.Center).AlignItems(ui.Center)
+		mark := ui.Row().Style(style.Width(tabMark), style.Height(tabMark), style.NoShrink(true), style.Justify(style.Center), style.Align(style.Center))
 		mark.Children(func() {
-			if btn.Hovered() {
-				kit.IconButtonSized(c, kit.X, tabMark, 9, design.Ink3, shortcutLabel("关闭  ⌘W"), func() {
+			hover := ui.NewSignal(false)
+			btn.OnHover(hover.Set)
+			ui.Show(hover, func() {
+				kit.IconButtonSized(kit.X, tabMark, 9, design.Ink3, shortcutLabel("关闭  ⌘W"), a.action(func() {
 					a.closeTab(i)
-				})
-				return
-			}
-			switch {
-			case t.Kind == TabFile:
-				ui.Image(c, kit.FileGlyph(filepath.Base(t.Path))).Size(14, 14).Shrink(0)
-			default:
-				busy := t.Kind == TabThread && t.S != nil && t.S.Active
-				// Same ink as the tab's title, accent and breathing while the
-				// conversation runs: the icon is the status.
-				tint := ink
-				if busy {
-					tint = design.Info
+				}))
+			}, func() {
+				switch {
+				case t.Kind == TabFile:
+					ui.Image(kit.FileGlyph(filepath.Base(t.Path))).Style(style.Width(14), style.Height(14), style.NoShrink(true))
+				default:
+					busy := t.Kind == TabThread && t.S != nil && t.S.Active
+					// Same ink as the tab's title, accent and breathing while the
+					// conversation runs: the icon is the status.
+					tint := ink
+					if busy {
+						tint = design.Info
+					}
+					kit.StatusMark(t.icon(), 13, tint, busy)
 				}
-				kit.StatusMark(c, t.icon(), 13, tint, busy)
-			}
+			})
 		})
-		name := ui.Text(c, title).FontSize(design.SizeMD).FontWeight(weight).TextColor(ink).
-			SingleLine().Ellipsis("…").MaxWidth(150)
+		name := ui.Text(title).Style(style.FontSize(design.SizeMD), style.FontWeight(style.Weight(weight)), style.TextColor(ink), style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(150))
 		if t.Temp {
-			name.Italic()
+			name.Style(style.Italic(true))
 		}
 		// The dot says the file has edits that are not on disk yet, the
 		// way an editor's tab does; saving takes it away.
-		if t.dirty() {
-			kit.StatusDot(c, design.Info, false)
+		if t.Ed != nil {
+			ui.Show(t.unsaved, func() { kit.StatusDot(design.Info, false) })
 		}
 	})
 	btn.Label(title).AccessSelected(active)
@@ -775,69 +786,68 @@ func (a *App) tabItem(c *ui.Context, i int) {
 			a.tabReveal = key
 			// At once, not glided: the tab was chosen, so it should be
 			// there when the frame lands.
-			btn.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
+			btn.ScrollIntoView(ui.ScrollIntoViewOptions{})
 		}
 	}
-	btn.OnClick(func() {
+	btn.OnClick(a.action(func() {
 		if a.clickGuarded() {
 			return
 		}
 		a.activateTab(i)
-	})
+	}))
 	// A double click keeps the temporary tab, as an editor does.
-	if btn.DoubleClicked() && a.tabs[i].Temp {
-		a.activateTab(i)
-		a.pinTab(a.tabIndex)
-	}
-	btn.Drag(tabDrag{key: t.key()})
-	if from, ok := ui.Drop[tabDrag](btn); ok {
-		a.drop = &tabDrop{from: from.key, onto: t.key()}
-	}
-	if btn.Dragging() {
-		btn.Opacity(.55)
-	}
-	btn.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("关闭标签").Shortcut(primaryModifier(), ui.KeyW).Chosen() {
-			a.closeTab(i)
+	btn.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 && t.Temp {
+			a.activateTab(i)
+			a.pinTab(a.tabIndex)
+			a.refresh()
 		}
-		if m.Item("关闭其他标签").Chosen() {
+	})
+	drag := ui.NewSignal(false)
+	btn.Drag(tabDrag{key: t.key()}).OnDragging(drag.Set).Style(style.When(drag, style.Opacity(.55)))
+	btn.OnDrop(func(from tabDrag, _ ui.Point) { a.drop = &tabDrop{from: from.key, onto: t.key()}; a.refresh() })
+	btn.PopoverMenu(func(m *ui.Menu) {
+		m.Item("关闭标签").Shortcut(primaryModifier(), ui.KeyW).OnClick(a.action(func() {
+			a.closeTab(i)
+		}))
+		m.Item("关闭其他标签").OnClick(a.action(func() {
 			a.activateTab(i)
 			a.closeOtherTabs()
-		}
-		if m.Item("关闭全部标签").Chosen() {
+		}))
+		m.Item("关闭全部标签").OnClick(a.action(func() {
 			a.closeAllTabs()
-		}
+		}))
 		if t.Temp {
-			if m.Item("固定标签").Chosen() {
+			m.Item("固定标签").OnClick(a.action(func() {
 				a.activateTab(i)
 				a.pinTab(i)
-			}
+			}))
 		}
 		if t.Kind == TabThread && t.S != nil {
 			m.Separator()
-			if m.Item("重命名任务").Chosen() {
+			m.Item("重命名任务").OnClick(a.action(func() {
 				a.renaming = t.S.Info.ID
 				a.renameDraft = t.S.Info.DisplayName()
-			}
-			if m.Item("复制任务 ID").Chosen() {
+			}))
+			m.Item("复制任务 ID").OnClick(a.action(func() {
 				if err := a.clipboard(t.S.Info.ID); err != nil {
 					a.setNotice("复制失败：" + err.Error())
 				} else {
 					a.setNotice("已复制任务 ID")
 				}
-			}
-			if m.Item("复制对话").Chosen() {
+			}))
+			m.Item("复制对话").OnClick(a.action(func() {
 				a.copyTranscript()
-			}
+			}))
 		}
 		if t.Path != "" && t.Kind != TabThread {
 			m.Separator()
-			if m.Item("复制路径").Chosen() {
+			m.Item("复制路径").OnClick(a.action(func() {
 				a.copyToClipboard(t.Path, "已复制路径")
-			}
-			if m.Item(revealFileLabel()).Chosen() {
+			}))
+			m.Item(revealFileLabel()).OnClick(a.action(func() {
 				a.revealFile(a.absPath(t.Path))
-			}
+			}))
 		}
 	})
 }
@@ -875,21 +885,21 @@ func (a *App) tabTip(t Tab) string {
 }
 
 // tabContent draws the tab on screen.
-func (a *App) tabContent(c *ui.Context) {
+func (a *App) tabContent() {
 	t := a.activeTab()
 	if t == nil {
-		a.home(c)
+		a.home()
 		return
 	}
 	switch t.Kind {
 	case TabThread:
-		a.chat(c)
+		a.chat()
 	case TabFile:
-		a.fileView(c, t)
+		a.fileView(t)
 	case TabDiff, TabTurnDiff:
-		a.diffTab(c, t)
+		a.diffTab(t)
 	case TabCommit:
-		a.commitTab(c, t)
+		a.commitTab(t)
 	}
 }
 

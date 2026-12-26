@@ -14,6 +14,7 @@ import (
 func TestTurnChangesFollowReplyAndHover(t *testing.T) {
 	a := New()
 	a.collapsed = true
+	a.panel = PanelNone
 	s := a.ensureSession(codex.SessionInfo{ID: "files", CWD: "/project"})
 	a.current = s
 	s.Items = []*codex.Item{
@@ -30,14 +31,14 @@ func TestTurnChangesFollowReplyAndHover(t *testing.T) {
 	if len(rows) != 3 || rows[1].key != "answer" || len(rows[2].files) != 5 || rows[2].files[0].added != 1 {
 		t.Fatalf("turn rows: %+v", rows)
 	}
-	tt := ui.NewTester(a.chat, 620, 520)
+	tt := ui.NewTester(a.mount(a.chat), 620, 520)
 	tt.Frame()
 	reply, _ := tt.Find("文件已更新。")
 	chip, ok := tt.Find("src/ChurnSchedule.tsx")
 	if !ok || chip.Y < reply.Y+reply.H || tt.HasText("four.go") {
 		t.Fatalf("footer position: %+v %+v %v", reply, chip, tt.Texts())
 	}
-	tt.Move(chip.X+chip.W/2, chip.Y+chip.H/2)
+	tt.MoveTo(ui.Point{X: chip.X + chip.W/2, Y: chip.Y + chip.H/2})
 	tt.Advance(time.Second)
 	if !tt.HasText("const windows = slots;") || !tt.HasText(");") {
 		t.Fatalf("diff missing on hover: %v", tt.Texts())
@@ -45,7 +46,7 @@ func TestTurnChangesFollowReplyAndHover(t *testing.T) {
 	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" {
 		writeActivityShot(t, tt, dir, "turn-change-hover.png")
 	}
-	tt.Move(2, 2)
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
 	tt.Frame()
 	if tt.HasText(");") {
 		t.Fatal("hover panel stayed after leaving")
@@ -65,7 +66,7 @@ func TestTurnChangesFollowReplyAndHover(t *testing.T) {
 	if err := tt.Click("收起"); err != nil {
 		t.Fatal(err)
 	}
-	tt.SetSize(1000, 520)
+	tt.Resize(1000, 520)
 	tt.Frame()
 	if !tt.HasText("five.go") || tt.HasText("收起") {
 		t.Fatalf("wide row did not show all files: %v", tt.Texts())
@@ -75,7 +76,7 @@ func TestTurnChangesFollowReplyAndHover(t *testing.T) {
 	if last.Y != first.Y {
 		t.Fatal("collapsed files wrapped to another line")
 	}
-	tt.SetSize(360, 520)
+	tt.Resize(360, 520)
 	tt.Frame()
 	first, _ = tt.Find("flavors.css")
 	more, ok := tt.Find("+4 更多")
@@ -120,6 +121,7 @@ func TestHistoryChangeKindsAndFailedEdits(t *testing.T) {
 func TestRestoredTurnDiffsKeepSeparateFileOperations(t *testing.T) {
 	a := New()
 	a.collapsed = true
+	a.panel = PanelNone
 	s := a.ensureSession(codex.SessionInfo{ID: "chat", CWD: t.TempDir()})
 	a.current = s
 	s.Items = []*codex.Item{
@@ -130,7 +132,7 @@ func TestRestoredTurnDiffsKeepSeparateFileOperations(t *testing.T) {
 		{ID: "reply", TurnID: "turn", Kind: codex.KindAgentMessage, Complete: true, Text: "完成"},
 	}
 	s.finishTurn("turn", "completed", time.Second)
-	tt := ui.NewTester(a.chat, 700, 500)
+	tt := ui.NewTester(a.mount(a.chat), 700, 500)
 	for i, want := range [][]string{{"-A", "+B"}, {"-B", "+C"}} {
 		if err := tt.Click(fmt.Sprintf("a.go · 第 %d 次", i+1)); err != nil {
 			t.Fatal(err)

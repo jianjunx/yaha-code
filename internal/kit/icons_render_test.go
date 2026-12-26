@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,10 +23,11 @@ func TestRenderIcons(t *testing.T) {
 		FileData, FileImage, FileConfig, GitCommit, GitCompare, Trash,
 		Hook, Maximize, Rows, CaseSensitive, Refresh, Copy, X, Stop, Plus,
 	}
-	img := ui.Render(func(c *ui.Context) {
-		ui.Row(c).Fill().Padding(10).Gap(10).Wrap().Children(func() {
+	img := ui.Render(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10), s.Gap(10), s.Wrap(true)).Children(func() {
+
 			for _, ic := range icons {
-				ui.Icon(c, ic).FontSize(22).TextColor(ui.Hex("#1b1b1d"))
+				ui.Icon(ic).Style(s.FontSize(22), s.TextColor(s.Hex("#1b1b1d")))
 			}
 		})
 	}, 320, 120, 2)

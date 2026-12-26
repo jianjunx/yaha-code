@@ -108,6 +108,7 @@ func TestSettingsProviderPicker(t *testing.T) {
 	m := d.picker
 	m.err = ""
 	m.populate([]deepseek.ProviderModel{{ID: "already"}, {ID: "beta"}, {ID: "alpha"}, {ID: "beta"}, {ID: "alpha-next"}}, d.p.Models)
+	a.refresh()
 	tt.Frame()
 	if len(m.rows) != 4 || !tt.HasText("已添加") {
 		t.Fatal(tt.Texts())
@@ -164,7 +165,7 @@ func TestSettingsDSHDefaultModel(t *testing.T) {
 	a.current = &Session{Info: codex.SessionInfo{ID: "dsh:1", Agent: string(dshKind)}}
 	a.providers.data.Providers = []deepseek.Provider{{ID: "vendor", Name: "Team", Models: []deepseek.ProviderModel{{ID: "first"}, {ID: "second"}}}}
 	a.model = ""
-	chip := ui.NewTester(a.modelChip, 600, 360)
+	chip := ui.NewTester(a.mount(a.modelChip), 600, 360)
 	chip.Frame()
 	first := dshID("vendor", "first")
 	if !chip.HasText("Team / first") || a.turnOptions(nil).Model != first {
@@ -176,6 +177,7 @@ func TestSettingsDSHDefaultModel(t *testing.T) {
 		t.Fatal("manual selection lost")
 	}
 	a.providers.data.Providers[0].Models = a.providers.data.Providers[0].Models[:1]
+	a.refresh()
 	chip.Frame()
 	if !chip.HasText("Team / first") || a.turnOptions(nil).Model != first {
 		t.Fatal("missing fallback")
@@ -185,7 +187,7 @@ func TestSettingsDSHDefaultModel(t *testing.T) {
 func TestSettingsDSHControls(t *testing.T) {
 	a, tt := newSettingsWindow(t, dshKind)
 	a.providers.data.Providers = []deepseek.Provider{{ID: "gateway", Name: "Team", Models: []deepseek.ProviderModel{{ID: "first", Efforts: []string{"low", "high"}}, {ID: "second"}}}}
-	chip := ui.NewTester(a.modelChip, 600, 400)
+	chip := ui.NewTester(a.mount(a.modelChip), 600, 400)
 	chip.Frame()
 	clickSetting(t, chip, "选择模型")
 	slider, ok := chip.Find("推理强度")
@@ -201,12 +203,12 @@ func TestSettingsDSHControls(t *testing.T) {
 			t.Fatalf("unexpected minimum fill at %d: %v vs %v", dy, edge, track)
 		}
 	}
-	chip.ClickAt(slider.X+slider.W-12, slider.Y+slider.H/2)
+	chip.ClickAt(ui.Point{X: slider.X + slider.W - 12, Y: slider.Y + slider.H/2})
 	chip.Frame()
 	if a.turnOptions(nil).Effort != "high" {
 		t.Fatal(a.turnOptions(nil))
 	}
-	chip.ClickAt(slider.X+12, slider.Y+slider.H/2)
+	chip.ClickAt(ui.Point{X: slider.X + 12, Y: slider.Y + slider.H/2})
 	chip.Frame()
 	if a.turnOptions(nil).Effort != "" {
 		t.Fatal(a.turnOptions(nil))
@@ -221,7 +223,7 @@ func TestSettingsDSHControls(t *testing.T) {
 	if a.turnOptions(nil).DSHTeam != "on" || a.currentProjectOptions().DSHTeam != "on" {
 		t.Fatal(a.dshTeam)
 	}
-	team := ui.NewTester(a.teamChip, 120, 48)
+	team := ui.NewTester(a.mount(a.teamChip), 120, 48)
 	team.Frame()
 	clickSetting(t, team, "关闭智能体团队协作")
 	if a.turnOptions(nil).DSHTeam != "off" {

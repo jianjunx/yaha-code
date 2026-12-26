@@ -25,6 +25,7 @@ import (
 func (a *App) menuAction(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 	return func(_ *mygo.MenuItem, win *mygo.Window) {
 		fn()
+		a.refresh()
 		// Native menu actions do not pass through the UI's input redraw.
 		if win == nil {
 			win = a.win

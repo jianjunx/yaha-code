@@ -18,6 +18,7 @@ import (
 	"my-codex/internal/kit"
 	"my-codex/internal/workspace"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -130,18 +131,19 @@ func (a *App) loadLocalSkills(kind agentapi.Kind) {
 	}()
 }
 
-func (a *App) localSkillSettings(c *ui.Context, kind agentapi.Kind) {
+func (a *App) localSkillSettings(kind agentapi.Kind) {
 	x := a.localSkills
 	if x.kind != kind || x.root != a.workdir() {
 		return
 	}
+
 	if x.err != "" {
-		ui.Text(c, x.err).TextColor(design.RedInk)
+		ui.Text(x.err).Style(s.TextColor(design.RedInk))
 	}
 	if x.busy {
-		settingsHint(c, "正在读取技能…")
+		settingsHint("正在读取技能…")
 	}
-	a.skillList(c, kind, x.skills, x.busy)
+	a.skillList(kind, x.skills, x.busy)
 }
 
 var skillName = regexp.MustCompile("^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -271,33 +273,34 @@ func (a *App) editSkill(kind agentapi.Kind, root string, skill settingsSkill) {
 	}()
 }
 
-func (a *App) skillList(c *ui.Context, kind agentapi.Kind, skills []settingsSkill, busy bool) {
+func (a *App) skillList(kind agentapi.Kind, skills []settingsSkill, busy bool) {
 	root := a.workdir()
 	if kind == agentapi.KindDeepSeek && a.localSkills.project != "" {
 		root = a.localSkills.project
 	}
+
 	if f := a.settingsForm; f != nil {
 		title := "新建技能"
 		if f.original != "" {
 			title = "编辑技能 · " + f.name
 		}
-		a.settingsFormCard(c, kit.Book, title, f, func() {
+		a.settingsFormCard(kit.Book, title, f, func() {
 			if f.original == "" {
 				scope := 0
 				if f.global {
 					scope = 1
 				}
-				kit.Segmented(c, []string{"当前项目", "全局"}, scope, func(i int) { f.global = i == 1 })
-				ui.Text(c, skillRoot(kind, root, f.global)).Font(design.Mono).FontSize(design.SizeXS).TextColor(design.Ink2).Selectable()
-				settingsInput(c, "名称", "例如 code-review", &f.name)
-				settingsInput(c, "描述", "何时使用这个技能", &f.target)
-				settingsArea(c, "技能指令", "用 Markdown 编写具体步骤", &f.detail, 4)
+				kit.Segmented([]string{"当前项目", "全局"}, scope, func(i int) { defer a.refresh(); f.global = i == 1 })
+				ui.Text(skillRoot(kind, root, f.global)).Style(s.Font(design.Mono), s.FontSize(design.SizeXS), s.TextColor(design.Ink2)).Selectable()
+				a.settingsInput("名称", "例如 code-review", &f.name)
+				a.settingsInput("描述", "何时使用这个技能", &f.target)
+				a.settingsArea("技能指令", "用 Markdown 编写具体步骤", &f.detail, 4)
 			} else {
-				ui.Text(c, f.original).Font(design.Mono).FontSize(design.SizeXS).TextColor(design.Ink2).Selectable()
+				ui.Text(f.original).Style(s.Font(design.Mono), s.FontSize(design.SizeXS), s.TextColor(design.Ink2)).Selectable()
 				if f.expected == nil {
 					return
 				}
-				settingsArea(c, "SKILL.md", "保留文件头中的名称和描述", &f.detail, 9)
+				a.settingsArea("SKILL.md", "保留文件头中的名称和描述", &f.detail, 9)
 			}
 		}, func() error {
 			if f.original != "" && f.expected == nil {
@@ -309,65 +312,66 @@ func (a *App) skillList(c *ui.Context, kind agentapi.Kind, skills []settingsSkil
 		})
 		return
 	}
-	settingsCard(c, kit.Book, "Skills", func() {
-		b := kit.QuietButton(c, "导入目录", nil).Disabled(busy)
+	settingsCard(kit.Book, "Skills", func() {
+		b := kit.QuietButton("导入目录", nil).Disabled(busy)
 		b.PopoverMenuButton(func(menu *ui.Menu) {
 			for i, title := range []string{"导入当前项目", "导入全局"} {
-				if menu.Item(title).Chosen() {
+				menu.Item(title).OnClick(a.action(func() {
 					target := skillRoot(kind, root, i == 1)
 					a.skillJob(kind, nil, func() error { return importSkill(root, target) })
-				}
+				}))
 			}
 		})
-		kit.SecondaryButton(c, "新建技能", func() { a.settingsForm = &settingsForm{} }).Disabled(busy)
+		kit.SecondaryButton("新建技能", a.action(func() { a.settingsForm = &settingsForm{} })).Disabled(busy)
 	}, func() {
 		switch kind {
 		case agentapi.KindCodex:
-			settingsHint(c, "新技能写入 .agents/skills，其他兼容工具也可以发现。")
+			settingsHint("新技能写入 .agents/skills，其他兼容工具也可以发现。")
 		case agentapi.KindClaude:
-			settingsHint(c, "管理 .claude/skills 下的项目和个人技能。插件技能请在扩展中查看。")
+			settingsHint("管理 .claude/skills 下的项目和个人技能。插件技能请在扩展中查看。")
 		case agentapi.KindDeepSeek:
-			settingsHint(c, "管理 .dsh/skills 下的独立技能。共享的 .agents/skills 目录保持原样。")
+			settingsHint("管理 .dsh/skills 下的独立技能。共享的 .agents/skills 目录保持原样。")
 		}
-		a.searchSettings(c, len(skills), "搜索技能")
-		shown := 0
-		for _, skill := range skills {
-			if !a.matchesSettings(skill.Name) {
-				continue
+		a.searchSettings(len(skills), "搜索技能", func() {
+			shown := 0
+			for _, skill := range skills {
+				if !a.matchesSettings(skill.Name) {
+					continue
+				}
+				shown++
+				ui.Row().Key(skill.Path).Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text(skill.Name).Style(s.Grow(1), s.FontSize(design.SizeMD), s.SingleLine(true), s.Ellipsis("…")).Tooltip(skill.Path)
+					folder := removableSkill(kind, root, skill)
+					scope := "全局"
+					if folder == "" {
+						scope = "托管"
+					} else if filepath.Dir(folder) == skillRoot(kind, root, false) {
+						scope = "项目"
+					}
+					kit.Tag(scope, design.Ink2, design.Field)
+					if kind == agentapi.KindCodex {
+						a.extensionSwitch(skill.Name+" 启用", skill.Enabled, busy, func(enabled bool) {
+							a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
+								return cli.Call(ctx, "skills/config/write", map[string]any{"path": skill.Path, "enabled": enabled}, nil)
+							})
+						})
+					}
+					if folder != "" {
+						kit.QuietButton("编辑", a.action(func() { a.editSkill(kind, root, skill) })).Label("编辑技能 " + skill.Name).Disabled(busy)
+						kit.IconButton(kit.Trash, "删除 "+skill.Name, a.action(func() {
+							a.skillJob(kind, nil, func() error {
+								if err := checkSkillPath(filepath.Dir(folder), folder, skill.Path); err != nil {
+									return err
+								}
+								return trashSkill(folder)
+							})
+						})).Label("删除 " + skill.Name).Disabled(busy)
+					}
+				})
 			}
-			shown++
-			ui.Row(c).Key(skill.Path).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, skill.Name).Grow(1).FontSize(design.SizeMD).SingleLine().Ellipsis("…").Tooltip(skill.Path)
-				folder := removableSkill(kind, root, skill)
-				scope := "全局"
-				if folder == "" {
-					scope = "托管"
-				} else if filepath.Dir(folder) == skillRoot(kind, root, false) {
-					scope = "项目"
-				}
-				kit.Tag(c, scope, design.Ink2, design.Field)
-				if kind == agentapi.KindCodex {
-					extensionSwitch(c, skill.Name+" 启用", skill.Enabled, busy, func(enabled bool) {
-						a.extensionJob(func(ctx context.Context, cli *codex.Client) error {
-							return cli.Call(ctx, "skills/config/write", map[string]any{"path": skill.Path, "enabled": enabled}, nil)
-						})
-					})
-				}
-				if folder != "" {
-					kit.QuietButton(c, "编辑", func() { a.editSkill(kind, root, skill) }).Label("编辑技能 " + skill.Name).Disabled(busy)
-					kit.IconButton(c, kit.Trash, "删除 "+skill.Name, func() {
-						a.skillJob(kind, nil, func() error {
-							if err := checkSkillPath(filepath.Dir(folder), folder, skill.Path); err != nil {
-								return err
-							}
-							return trashSkill(folder)
-						})
-					}).Label("删除 " + skill.Name).Disabled(busy)
-				}
-			})
-		}
-		if shown == 0 && !busy {
-			settingsHint(c, "暂无匹配的技能")
-		}
+			if shown == 0 && !busy {
+				settingsHint("暂无匹配的技能")
+			}
+		})
 	})
 }

@@ -31,7 +31,12 @@ func (a *App) setAutoSaveDelay(ms int) {
 
 // autoSaveTick is the frame's look at whether a save is due. It reads
 // the tab on screen: the editor's focus, and the version of its buffer.
-func (a *App) autoSaveTick(c *ui.Context) {
+func (a *App) autoSaveTick() {
+	c := ui.Current()
+	if a.autoSaveCancel != nil {
+		a.autoSaveCancel()
+		a.autoSaveCancel = nil
+	}
 	if a.autoSave == "off" {
 		a.autoSaveFocus = false
 		return
@@ -59,7 +64,7 @@ func (a *App) autoSaveTick(c *ui.Context) {
 	case a.autoSave == "delay" && !a.autoSaveAt.IsZero():
 		remaining := time.Duration(a.autoSaveDelay)*time.Millisecond - c.Now().Sub(a.autoSaveAt)
 		if remaining > 0 {
-			c.After(remaining)
+			a.autoSaveCancel = c.After(remaining, a.autoSaveTick)
 		} else {
 			// Only submit once while the asynchronous write is in flight.
 			a.autoSaveAt = time.Time{}

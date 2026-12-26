@@ -18,6 +18,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -164,36 +165,39 @@ func (a *App) refreshHookSettings() {
 	}()
 }
 
-func (a *App) hookSettings(c *ui.Context) {
+func (a *App) hookSettings() {
 	state := &a.hookEditor
 	review := a.hookReview
 	for scope, title := range []string{"全局钩子", "项目钩子"} {
-		settingsCard(c, kit.Wrench, title, func() {
+		settingsCard(kit.Wrench, title, func() {
 			if state.loaded && !state.busy && state.root == a.workdir() && state.docs[scope].err == nil {
-				kit.QuietButton(c, "添加钩子", func() { state.draft = &hookDraft{scope: scope, event: hookEvents[0], group: -1} })
+				kit.QuietButton("添加钩子", a.action(func() { state.draft = &hookDraft{scope: scope, event: hookEvents[0], group: -1} }))
 			}
 			if scope == 0 {
-				kit.QuietButton(c, "刷新", a.refreshHookSettings)
+				kit.QuietButton("刷新", a.action(a.refreshHookSettings))
 			}
 		}, func() {
 			if !state.loaded || state.root != a.workdir() {
-				ui.Text(c, "正在读取本地钩子…").TextColor(design.Muted)
+				ui.Text("正在读取本地钩子…").Style(s.TextColor(design.Muted))
 				return
 			}
 			doc := state.docs[scope]
+
 			if doc.err != nil {
-				ui.Text(c, settingsError(doc.err)).TextColor(design.RedInk)
+				ui.Text(settingsError(doc.err)).Style(s.TextColor(design.RedInk))
 				return
 			}
+
 			if len(doc.events) == 0 {
-				ui.Text(c, "暂无本地钩子").TextColor(design.Muted)
+				ui.Text("暂无本地钩子").Style(s.TextColor(design.Muted))
 			}
+
 			for _, event := range slices.Sorted(maps.Keys(doc.events)) {
 				for group := range doc.events[event] {
 					for index, record := range doc.handlers(event, group) {
 						key := fmt.Sprintf("%s:%d:%d", event, group, index)
-						ui.Row(c).Key(key).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, hookEventLabel(event)).Grow(1).FontWeight(600)
+						ui.Row().Key(key).Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Text(hookEventLabel(event)).Style(s.Grow(1), s.FontWeight(600))
 							label := hookString(record, "statusMessage")
 							if label == "" {
 								switch hookString(record, "type") {
@@ -205,29 +209,30 @@ func (a *App) hookSettings(c *ui.Context) {
 									label = "钩子处理程序"
 								}
 							}
-							ui.Text(c, label).FontSize(11).TextColor(design.Muted).SingleLine().Ellipsis("…")
+							ui.Text(label).Style(s.FontSize(11), s.TextColor(design.Muted), s.SingleLine(true), s.Ellipsis("…"))
 							matched := false
 							if review != nil && review.root == state.root {
 								for _, hook := range review.hooks {
 									if filepath.Clean(hook.SourcePath) == filepath.Clean(doc.path) && strings.EqualFold(hook.EventName, event) && strings.HasSuffix(hook.Key, fmt.Sprintf(":%d:%d", group, index)) {
-										a.hookSwitch(c, review, hook)
+										a.hookSwitch(review, hook)
 										matched = true
 										break
 									}
 								}
 							}
 							if !matched {
-								extensionSwitch(c, hookEventLabel(event)+" 启用（状态不可用）", false, true, func(bool) {})
+								a.extensionSwitch(hookEventLabel(event)+" 启用（状态不可用）", false, true, func(bool) {})
 							}
 
-							kit.IconButton(c, kit.Trash, "删除钩子", func() {
+							kit.IconButton(kit.Trash, "删除钩子", a.action(func() {
 								a.saveHookDraft(hookDraft{scope: scope, event: event, group: group, index: index}, true)
-							}).Label("删除钩子").Disabled(state.busy)
+							})).Label("删除钩子").Disabled(state.busy)
 
 						})
 					}
 				}
 			}
+
 			if review != nil && review.settings && review.root == state.root {
 				source := "user"
 				if scope == 1 {
@@ -238,55 +243,60 @@ func (a *App) hookSettings(c *ui.Context) {
 						continue
 					}
 					if filepath.Clean(hook.SourcePath) != filepath.Clean(doc.path) {
-						ui.Row(c).Key(hook.Key).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, hookEventLabel(hook.EventName)+" · 来自其他配置").Grow(1).TextColor(design.Muted)
-							a.hookSwitch(c, review, hook)
+						ui.Row().Key(hook.Key).Style(s.Align(s.Center)).Children(func() {
+							ui.Text(hookEventLabel(hook.EventName)+" · 来自其他配置").Style(s.Grow(1), s.TextColor(design.Muted))
+							a.hookSwitch(review, hook)
 						})
 					}
 
 				}
 			}
 			if draft := state.draft; draft != nil && draft.scope == scope {
-				a.hookForm(c, draft)
+				a.hookForm(draft)
 			}
+
 			if scope == 0 && state.err != "" {
-				ui.Text(c, state.err).TextColor(design.RedInk)
+				ui.Text(state.err).Style(s.TextColor(design.RedInk))
 			}
 		})
 	}
-	settingsCard(c, kit.Layers, "插件钩子", nil, func() {
+	settingsCard(kit.Layers, "插件钩子", nil, func() {
 		if review == nil || !review.settings || review.root != state.root {
-			ui.Text(c, "连接 Codex 后可查看").TextColor(design.Muted)
+			ui.Text("连接 Codex 后可查看").Style(s.TextColor(design.Muted))
 			return
 		}
+
 		if review.err != "" {
-			ui.Text(c, "暂时无法读取 Codex 钩子状态，请刷新重试。").TextColor(design.Muted)
+			ui.Text("暂时无法读取 Codex 钩子状态，请刷新重试。").Style(s.TextColor(design.Muted))
 			return
 		}
+
 		if review.busy {
-			ui.Text(c, "正在读取 Codex 状态…").TextColor(design.Muted)
+			ui.Text("正在读取 Codex 状态…").Style(s.TextColor(design.Muted))
 			return
 		}
 		found := false
+
 		for _, hook := range review.hooks {
 			if hook.Source == "user" || hook.Source == "project" {
 				continue
 			}
 			found = true
-			ui.Row(c).Key(hook.Key).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, hookEventLabel(hook.EventName)).Grow(1)
-				ui.Text(c, hook.PluginID).FontSize(11).TextColor(design.Muted)
-				a.hookSwitch(c, review, hook)
+			ui.Row().Key(hook.Key).Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(hookEventLabel(hook.EventName)).Style(s.Grow(1))
+				ui.Text(hook.PluginID).Style(s.FontSize(11), s.TextColor(design.Muted))
+				a.hookSwitch(review, hook)
 			})
 		}
 		if !found {
-			ui.Text(c, "暂无钩子").TextColor(design.Muted)
+			ui.Text("暂无钩子").Style(s.TextColor(design.Muted))
 		}
 	})
 }
 
-func (a *App) hookForm(c *ui.Context, draft *hookDraft) {
-	kit.Hairline(c)
+func (a *App) hookForm(draft *hookDraft) {
+	kit.Hairline()
+
 	if draft.group < 0 {
 		if draft.eventLabel == "" {
 			draft.eventLabel = hookEventLabel(draft.event)
@@ -295,27 +305,31 @@ func (a *App) hookForm(c *ui.Context, draft *hookDraft) {
 		for i, event := range hookEvents {
 			labels[i] = hookEventLabel(event)
 		}
-		settingsSelect(c, "触发事件", &draft.eventLabel, labels, func(v string) {
+		a.settingsSelect("触发事件", &draft.eventLabel, labels, func(v string) {
 			if i := slices.Index(labels, v); i >= 0 {
 				draft.event = hookEvents[i]
 			}
 		})
-		ui.TextInput(c, &draft.matcher).Placeholder("匹配条件（可选）")
+
+		ui.TextInput(a.inputSignal(&draft.matcher)).Placeholder("匹配条件（可选）")
 	} else {
-		ui.Text(c, "触发事件 · "+hookEventLabel(draft.event)).FontWeight(600)
+		ui.Text("触发事件 · " + hookEventLabel(draft.event)).Style(s.FontWeight(600))
 		if draft.matcher != "" {
-			ui.Text(c, "匹配条件 · "+draft.matcher).TextColor(design.Muted)
+			ui.Text("匹配条件 · " + draft.matcher).Style(s.TextColor(design.Muted))
 		}
 	}
-	ui.TextInput(c, &draft.command).Placeholder("执行命令")
-	ui.TextInput(c, &draft.status).Placeholder("运行时显示的说明（可选）")
-	ui.TextInput(c, &draft.timeout).Placeholder("超时秒数（可选）")
-	ui.Row(c).Gap(8).Children(func() {
-		kit.QuietButton(c, "保存钩子", func() { a.saveHookDraft(*draft, false) })
+
+	ui.TextInput(a.inputSignal(&draft.command)).Placeholder("执行命令")
+
+	ui.TextInput(a.inputSignal(&draft.status)).Placeholder("运行时显示的说明（可选）")
+
+	ui.TextInput(a.inputSignal(&draft.timeout)).Placeholder("超时秒数（可选）")
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		kit.QuietButton("保存钩子", a.action(func() { a.saveHookDraft(*draft, false) }))
 		if draft.group >= 0 {
-			kit.IconButton(c, kit.Trash, "删除钩子", func() { a.saveHookDraft(*draft, true) })
+			kit.IconButton(kit.Trash, "删除钩子", a.action(func() { a.saveHookDraft(*draft, true) }))
 		}
-		kit.QuietButton(c, "取消", func() { a.hookEditor.draft = nil; a.hookEditor.err = "" })
+		kit.QuietButton("取消", a.action(func() { a.hookEditor.draft = nil; a.hookEditor.err = "" }))
 	})
 }
 

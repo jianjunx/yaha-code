@@ -12,6 +12,7 @@ import (
 
 	"my-codex/internal/workspace"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -110,6 +111,7 @@ func TestBranchPickerShowsCommitDetails(t *testing.T) {
 	renderBranchPicker(t, tt, "branch-picker.png")
 	if os.Getenv("MYCODEX_RENDER") != "" {
 		a.themeMode = "dark"
+		a.refresh()
 		tt.Frame()
 		renderBranchPicker(t, tt, "branch-picker-dark.png")
 	}
@@ -163,6 +165,7 @@ func TestBranchPickerActionsScrollWithBranches(t *testing.T) {
 		a.branches = append(a.branches, name)
 		a.branchTips[name] = a.branchTips["main"]
 	}
+	a.refresh()
 	tt.Frame()
 	if err := tt.Click("切换分支"); err != nil {
 		t.Fatal(err)
@@ -176,7 +179,7 @@ func TestBranchPickerActionsScrollWithBranches(t *testing.T) {
 	if !found || row.X < anchor.X || row.X+row.W > anchor.X+panelMin {
 		t.Fatalf("branch list outside narrow panel: anchor=%v row=%v", anchor, row)
 	}
-	tt.Scroll(row.X+10, row.Y+10, 0, 150)
+	tt.Scroll(ui.Point{X: row.X + 10, Y: row.Y + 10}, 0, 150)
 	tt.Frame()
 	renderBranchPicker(t, tt, "branch-scroll.png")
 	if after, visible := tt.Find("创建分支"); visible && after.H > 0 && after.Y >= row.Y {
@@ -195,6 +198,7 @@ func TestBranchPickerClosesWhenBranchRowDisappears(t *testing.T) {
 	}
 
 	a.git.Repo = false
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	if a.gitQuick != nil || a.gitQuickOpen {
@@ -202,6 +206,7 @@ func TestBranchPickerClosesWhenBranchRowDisappears(t *testing.T) {
 	}
 
 	a.git.Repo = true
+	a.refresh()
 	tt.Frame()
 	if err := tt.Click("切换分支"); err != nil {
 		t.Fatal(err)
@@ -226,6 +231,7 @@ func TestGitBranchRowShowsActionsForDivergence(t *testing.T) {
 	} {
 		t.Run(state.name, func(t *testing.T) {
 			a.git.Ahead, a.git.Behind = state.ahead, state.behind
+			a.refresh()
 			tt.Frame()
 			for _, check := range []struct {
 				label string
@@ -257,7 +263,7 @@ func TestGitPanelMenuOffersRemoteAndBranches(t *testing.T) {
 		t.Fatalf("clicking the panel menu: %v", err)
 	}
 	tt.Frame()
-	menu := tt.Menu()
+	menu := tt.Texts()
 	t.Logf("menu: %v", menu)
 	for _, want := range []string{"拉取", "推送", "同步", "抓取", "切换分支…", "新建分支…", "删除分支…", "全部暂存"} {
 		found := false
@@ -272,7 +278,7 @@ func TestGitPanelMenuOffersRemoteAndBranches(t *testing.T) {
 		}
 	}
 	// No upstream here: pulling would fail, so the item says so instead.
-	if err := tt.ChooseMenuItem("拉取"); err == nil {
+	if item, ok := tt.AccessNamed("拉取"); !ok || !item.Disabled {
 		t.Fatal("pull was live on a branch with no upstream")
 	}
 }
@@ -321,7 +327,7 @@ func TestPromptChipOpensOnAClick(t *testing.T) {
 		t.Fatalf("clicking the chip: %v", err)
 	}
 	tt.Frame()
-	if menu := tt.Menu(); len(menu) == 0 {
+	if !tt.HasText("请求批准") {
 		t.Fatal("the chip opened no menu on a left click")
 	}
 	if err := tt.Click("请求批准"); err != nil {
@@ -471,7 +477,7 @@ func TestPickerDismissesLikeADropdown(t *testing.T) {
 	}
 
 	// Over the chat, far outside the panel and the row it hangs from.
-	tt.ClickAt(120, 600)
+	tt.ClickAt(ui.Point{X: 120, Y: 600})
 	tt.Frame()
 	if a.gitQuick != nil {
 		t.Fatal("the picker stayed up after a press elsewhere")
@@ -494,10 +500,10 @@ func TestUntrackedFilesOfferDiscard(t *testing.T) {
 	if paths := a.discardablePaths(); len(paths) != 1 || paths[0] != "new.txt" {
 		t.Fatalf("bulk discard omitted untracked files: %v", paths)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			a.gitSectionHead(c, gitUntracked, len(a.git.Untracked))
-			a.gitRow(c, a.git.Untracked[0], gitUntracked)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.gitSectionHead(gitUntracked, len(a.git.Untracked))
+			a.gitRow(a.git.Untracked[0], gitUntracked)
 		})
 	}, 380, 200)
 	if _, ok := tt.Find("全部丢弃…"); !ok {
@@ -507,13 +513,13 @@ func TestUntrackedFilesOfferDiscard(t *testing.T) {
 	if !ok {
 		t.Fatal("untracked file row missing")
 	}
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	tt.Frame()
 	if _, ok := tt.Find("丢弃改动"); !ok {
 		t.Fatalf("untracked row has no discard button: row=%+v texts=%v", row, tt.Texts())
 	}
-	tt.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
-	if !strings.Contains(strings.Join(tt.Menu(), "\n"), "丢弃改动…") {
+	tt.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
+	if !tt.HasText("丢弃改动…") {
 		t.Fatalf("untracked context menu has no discard: %v", tt.Texts())
 	}
 }
@@ -535,7 +541,7 @@ func TestGitHistoryStaysAtBottomAndCapsHeight(t *testing.T) {
 		t.Fatal("history must default to collapsed")
 	}
 	for _, height := range []float32{520, 260} {
-		tt := ui.NewTester(a.gitBody, 360, int(height))
+		tt := ui.NewTester(a.mount(a.gitBody), 360, float32(height))
 		footer, ok := tt.Find("最近提交区域")
 		if !ok {
 			t.Fatal("history footer was pushed out of the panel")
@@ -575,6 +581,7 @@ func TestCommitWithoutPromptHonorsIndex(t *testing.T) {
 		}
 		a, tt := gitPanelApp(t, dir)
 		a.commitDraft = "direct commit"
+		a.refresh()
 		tt.Frame()
 		if err := tt.Click("提交"); err != nil {
 			t.Fatal(err)
@@ -596,6 +603,52 @@ func TestCommitWithoutPromptHonorsIndex(t *testing.T) {
 				t.Fatal("commit did not finish")
 			}
 			time.Sleep(20 * time.Millisecond)
+		}
+	}
+}
+
+func TestBranchFilterKeepsCaretDuringRefresh(t *testing.T) {
+	a, tt := gitPanelApp(t, gitRepoWithBranch(t))
+	if err := tt.Click("切换分支"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("man")
+	tt.Key(0, ui.KeyLeft)
+	a.refresh()
+	tt.Frame()
+	tt.Type("i")
+	if a.gitQuick == nil || a.gitQuick.value != "main" || !tt.HasText("main") {
+		t.Fatalf("branch filter lost its caret or results: %+v", a.gitQuick)
+	}
+}
+
+func TestPaneResizeTracksPointer(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(flushState)
+	a := New()
+	a.collapsed = false
+	a.panel = PanelGit
+	tt := ui.NewTester(a.view, 1180, 820)
+	for _, side := range []bool{true, false} {
+		label, x := "收起侧栏", a.sideW
+		if !side {
+			label, x = "源代码管理", 1180-railWidth-a.panelW
+		}
+		before, ok := tt.Find(label)
+		if !ok {
+			t.Fatal(label)
+		}
+		tt.PressButton(ui.Point{X: x, Y: 200}, 0, 1)
+		to := ui.Point{X: x + 30, Y: 200}
+		tt.MoveTo(to)
+		during, ok := tt.Find(label)
+		if !ok || during.X < before.X+29 || during.X > before.X+31 {
+			t.Fatalf("%s during drag: %v -> %v", label, before, during)
+		}
+		tt.ReleaseButton(to, 0)
+		after, ok := tt.Find(label)
+		if !ok || after.X < during.X-1 || after.X > during.X+1 {
+			t.Fatalf("%s on release: %v -> %v", label, during, after)
 		}
 	}
 }

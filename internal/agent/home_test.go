@@ -13,10 +13,11 @@ func TestMissingEngineGuide(t *testing.T) {
 	a.conn = ConnFailed
 	a.engineMissing = true
 	a.themeMode = "light"
-	tt := ui.NewTester(a.home, 1000, 820)
+	tt := ui.NewTester(a.mount(a.home), 1000, 820)
 	for _, missing := range []bool{true, false, true} {
 		a.engineMissing = missing
 		a.errText = "连接失败"
+		a.refresh()
 		tt.Frame()
 		tt.Frame()
 		if tt.HasText("npm install -g @openai/codex") != missing {

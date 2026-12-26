@@ -12,6 +12,7 @@ import (
 	"my-codex/internal/kit"
 	"my-codex/internal/workspace"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -27,8 +28,8 @@ const (
 
 // codeFont is the monospaced face of sources and diffs: JetBrains Mono at
 // the size the transcript uses for code.
-func codeFont() ui.Font {
-	return ui.Font{Family: design.Mono, Size: 11.6}
+func codeFont() editor.Font {
+	return editor.Font{Family: design.Mono, Size: 11.6}
 }
 
 // codeLineHeight is the editor's line height as a multiple of its size.
@@ -294,80 +295,86 @@ func diffStates(patch, old, nw string) ([]*editor.DiffState, []editor.FilePatch)
 // diffSeparator is the bar between changes in my-codex's own look: an
 // inset pill that shows the lines it hides and shows them all, or the
 // header of a patch's hunk.
-func diffSeparator(c *ui.Context, sep ui.Element, s *editor.DiffSeparator) {
-	sep.Padding(3, 4).Children(func() {
-		bar := ui.Row(c).Grow(1).Height(24).AlignItems(ui.Center).Gap(6).
-			Padding(0, 9).Radius(design.RadiusChip).Background(design.Inset)
+func diffSeparator(sep ui.Element, s *editor.DiffSeparator) {
+	sep.Style(style.Padding(3, 4)).Children(func() {
+		bar := ui.Row().Style(style.Grow(1), style.Height(24), style.Align(style.Center), style.Gap(6), style.Padding(0, 9), style.Radius(design.RadiusChip), style.Background(design.Inset))
 		if s.Lines == 0 {
-			bar.Background(design.AccentTint).Children(func() {
-				ui.Text(c, s.Header).Font(design.Mono).FontSize(10.2).
-					TextColor(design.AccentInk).SingleLine().Ellipsis("…").Shrink(1)
+			bar.Style(style.Background(design.AccentTint)).Children(func() {
+				ui.Text(s.Header).Style(style.Font(design.Mono), style.FontSize(10.2), style.TextColor(design.AccentInk), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
 			})
 			return
 		}
-		bar.Cursor(ui.CursorPointer)
-		if bar.Hovered() {
-			bar.Background(design.Hover)
-		}
+		bar.Style(style.Cursor(style.CursorPointer))
+		bar.Style(style.Hover(style.Background(design.Hover)))
 		bar.Children(func() {
-			ui.Textf(c, "%d 行未修改", s.Lines).FontSize(10.5).
-				TextColor(design.Ink3).Grow(1)
-			ui.Icon(c, kit.ChevronDown).FontSize(11).TextColor(design.Ink3)
+			ui.Textf("%d 行未修改", s.Lines).Style(style.FontSize(10.5), style.TextColor(design.Ink3), style.Grow(1))
+			ui.Icon(kit.ChevronDown).Style(style.FontSize(11), style.TextColor(design.Ink3))
 		})
-		if bar.Clicked() {
+		bar.OnClick(func() {
 			s.ExpandAll()
-		}
+		})
 	})
 }
 
 // styledFindBar is the editor's find bar on a card of the app's: our
 // surface, radius and hairline rather than the plain bar.
-func styledFindBar(c *ui.Context, bar ui.Element, f *editor.FindBar) {
-	editor.DefaultFindBar(c, bar, f)
+func styledFindBar(bar ui.Element, f *editor.FindBar) {
+	editor.DefaultFindBar(bar, f)
 	design.Popover(bar)
 }
 
 // fileView is a file in the page: a path bar, then the source in the code
 // editor, a Markdown preview, or a picture.
-func (a *App) fileView(c *ui.Context, t *Tab) {
-	ui.Column(c).Fill().Background(design.Surface).Children(func() {
-		a.fileBar(c, t)
-		kit.Hairline(c)
+func (a *App) fileView(t *Tab) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(design.Surface)).Children(func() {
+		a.fileBar(t)
+		kit.Hairline()
+
 		switch {
 		case t.Loading:
-			a.busy(c, "正在打开…")
+			a.busy("正在打开…")
 		case t.Err != "":
-			ui.Row(c).Gap(7).Padding(16, 14).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, kit.Alert).FontSize(12.5).TextColor(design.Red)
-				ui.Text(c, t.Err).FontSize(11.8).TextColor(design.RedInk).MaxLines(4).Grow(1)
+			ui.Row().Style(style.Gap(7), style.Padding(16, 14), style.Align(style.Center)).Children(func() {
+				ui.Icon(kit.Alert).Style(style.FontSize(12.5), style.TextColor(design.Red))
+				ui.Text(t.Err).Style(style.FontSize(11.8), style.TextColor(design.RedInk), style.MaxLines(4), style.Grow(1))
 			})
 		case t.Image != nil:
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(24, 20).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Image(c, t.Image).MaxWidth(880).MaxHeight(620)
-					ui.Text(c, filepath.Base(t.Path)).FontSize(10.5).TextColor(design.Faint)
+			ui.ScrollView().Style(style.Grow(1)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(24, 20), style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Image(func() ui.ImageSource { return t.Image }).Style(style.MaxWidth(880), style.MaxHeight(620))
+					ui.Text(filepath.Base(t.Path)).Style(style.FontSize(10.5), style.TextColor(design.Faint))
 				})
 			})
 		case t.Preview && isMarkdownPath(t.Path):
-			ui.Scroll(c).Grow(1).TrackScroll(a.previewScroll(t.Path)).Children(func() {
-				ui.Column(c).WidthPercent(100).MaxWidth(760).AlignSelf(ui.Center).
-					Padding(22, 20, 40, 20).Children(func() {
-					markdown.View(c, a.mdBody(t), a.docMarkdown())
+			ui.ScrollView().Style(style.Grow(1)).TrackScroll(a.previewScroll(t.Path)).Children(func() {
+				ui.Column().Style(style.Width(style.Percent(100)), style.MaxWidth(760), style.AlignSelf(style.Center), style.Padding(22, 20, 40, 20)).Children(func() {
+					markdown.View(a.mdBody(t), a.docMarkdown())
 				})
 			})
 		case t.Ed != nil:
 			a.prepCode(t)
-			view := editor.View(c, t.Ed).Grow(1)
+			ed := t.Ed
+			restore := ed.Focused()
+			view := editor.View(ed).Style(style.Grow(1))
+			ui.Watch(ed.Version, func(_, _ uint64) {
+				a.autoSaveTick()
+				// Editing a temporary tab pins it in the strip.
+				if t.Temp && t.dirty() {
+					a.refresh()
+				}
+			})
+
 			// The editor takes the keyboard when its file comes on screen,
 			// as VSCode does: ⌘A, ⌘F and the rest of its bindings work
 			// without a click first. The request is consumed once, so a
 			// click into the terminal afterwards keeps the focus there.
-			if a.focusCode == t.key() {
+			if restore || a.focusCode == t.key() {
 				a.focusCode = ""
 				view.Focus()
 			}
+			ui.Watch(view.Focused, func(_, _ bool) { a.autoSaveTick() })
 		default:
-			a.busy(c, "没有可显示的内容")
+			a.busy("没有可显示的内容")
 		}
 	})
 }
@@ -376,99 +383,96 @@ func (a *App) fileView(c *ui.Context, t *Tab) {
 // tab is open.
 func (a *App) previewScroll(path string) *ui.ScrollState {
 	if a.fileScroll[path] == nil {
-		a.fileScroll[path] = &ui.ScrollState{}
+		a.fileScroll[path] = ui.NewScrollState()
 	}
 	return a.fileScroll[path]
 }
 
 // busy is a line of muted text with a spinner, for a tab that is loading.
-func (a *App) busy(c *ui.Context, msg string) {
-	ui.Row(c).Gap(7).Padding(16, 14).AlignItems(ui.Center).Children(func() {
-		ui.Spinner(c).FontSize(11).TextColor(design.Faint)
-		ui.Text(c, msg).FontSize(11.5).TextColor(design.Muted)
+func (a *App) busy(msg string) {
+	ui.Row().Style(style.Gap(7), style.Padding(16, 14), style.Align(style.Center)).Children(func() {
+		ui.Spinner().Style(style.FontSize(11), style.TextColor(design.Faint))
+		ui.Text(msg).Style(style.FontSize(11.5), style.TextColor(design.Muted))
 	})
 }
 
 // fileBar is the file's path and its actions.
-func (a *App) fileBar(c *ui.Context, t *Tab) {
+func (a *App) fileBar(t *Tab) {
 	rel := a.fileRel(t.Path)
 	name := filepath.Base(rel)
 	dir := filepath.Dir(rel)
-	ui.Row(c).Height(36).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Image(c, kit.FileGlyph(name)).Size(15, 15).Shrink(0)
+	ui.Row().Style(style.Height(36), style.Padding(0, 10), style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Image(kit.FileGlyph(name)).Style(style.Width(15), style.Height(15), style.NoShrink(true))
 		if dir != "." && dir != "" {
-			ui.Text(c, dir+"/").Font(design.Mono).FontSize(10.5).
-				TextColor(design.Faint).SingleLine().Ellipsis("…").Shrink(1)
+			ui.Text(dir+"/").Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.Faint), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
 		}
-		ui.Text(c, name).Font(design.Mono).FontSize(11.8).FontWeight(500).
-			TextColor(design.Ink).SingleLine()
+		ui.Text(name).Style(style.Font(design.Mono), style.FontSize(11.8), style.FontWeight(500), style.TextColor(design.Ink), style.SingleLine(true))
 		if t.Line > 0 {
-			ui.Textf(c, ":%d", t.Line).Font(design.Mono).FontSize(10.5).TextColor(design.AccentInk)
+			ui.Textf(":%d", t.Line).Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.AccentInk))
 		}
-		if t.dirty() {
-			kit.StatusDot(c, design.Info, false)
-		}
+		ui.Show(t.unsaved, func() { kit.StatusDot(design.Info, false) })
 		if t.Preview && isMarkdownPath(t.Path) {
-			kit.Tag(c, "预览", design.AccentInk, design.AccentTint)
+			kit.Tag("预览", design.AccentInk, design.AccentTint)
 		}
-		ui.Spacer(c).Grow(1)
-		if t.dirty() {
-			kit.IconButtonSized(c, kit.Save, 24, 12, design.Ink3, shortcutLabel("保存  ⌘S"), func() {
+		ui.Spacer().Style(style.Grow(1))
+		ui.Show(t.unsaved, func() {
+			kit.IconButtonSized(kit.Save, 24, 12, design.Ink3, shortcutLabel("保存  ⌘S"), a.action(func() {
 				a.saveFile(t.key(), nil)
-			})
-		}
-		b := kit.IconButtonSized(c, kit.PlainText, 24, 12.5, design.Ink3, "自动折行", func() {
-			t.Wrap = !t.Wrap
+			}))
 		})
+		b := kit.IconButtonSized(kit.PlainText, 24, 12.5, design.Ink3, "自动折行", a.action(func() {
+			t.Wrap = !t.Wrap
+		}))
 		if t.Wrap {
-			b.Background(design.Field)
+			b.Style(style.Background(design.Field))
 		}
 		if isMarkdownPath(t.Path) {
-			b := kit.IconButtonSized(c, kit.Book, 24, 12.5, design.Ink3, "预览 Markdown", func() {
+			b := kit.IconButtonSized(kit.Book, 24, 12.5, design.Ink3, "预览 Markdown", a.action(func() {
 				t.Preview = !t.Preview
-			})
+			}))
 			if t.Preview {
-				b.Background(design.Field)
+				b.Style(style.Background(design.Field))
 			}
 		}
-		kit.IconButtonSized(c, kit.Copy, 24, 12, design.Ink3, "复制路径", func() {
+		kit.IconButtonSized(kit.Copy, 24, 12, design.Ink3, "复制路径", a.action(func() {
 			if err := a.clipboard(t.Path); err != nil {
 				a.setNotice("复制失败：" + err.Error())
 			} else {
 				a.setNotice("已复制路径")
 			}
-		})
-		kit.IconButtonSized(c, kit.FolderOpen, 24, 12, design.Ink3, revealFileLabel(), func() {
+		}))
+		kit.IconButtonSized(kit.FolderOpen, 24, 12, design.Ink3, revealFileLabel(), a.action(func() {
 			a.revealFile(t.Path)
-		})
-		kit.IconButtonSized(c, kit.ArrowUpRight, 24, 12, design.Ink3, "在默认程序中打开", func() {
+		}))
+		kit.IconButtonSized(kit.ArrowUpRight, 24, 12, design.Ink3, "在默认程序中打开", a.action(func() {
 			a.openPath(t.Path)
-		})
+		}))
 	})
 }
 
 // diffTab is a changed file's diff, opened from the source control panel:
 // the whole file with its changes, or their hunks when the file is too
 // big to read whole.
-func (a *App) diffTab(c *ui.Context, t *Tab) {
-	ui.Column(c).Fill().Background(design.Surface).Children(func() {
-		a.diffBar(c, t)
-		kit.Hairline(c)
+func (a *App) diffTab(t *Tab) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(design.Surface)).Children(func() {
+		a.diffBar(t)
+		kit.Hairline()
+
 		switch {
 		case t.Loading:
-			a.busy(c, "正在读取改动…")
+			a.busy("正在读取改动…")
 		case t.Err != "":
-			ui.Text(c, t.Err).FontSize(11).TextColor(design.RedInk).Padding(14, 12).MaxLines(6)
+			ui.Text(t.Err).Style(style.FontSize(11), style.TextColor(design.RedInk), style.Padding(14, 12), style.MaxLines(6))
 		case len(t.Diffs) == 0:
-			ui.Text(c, "这个文件没有可显示的改动").FontSize(11.5).TextColor(design.Muted).Padding(14, 12)
+			ui.Text("这个文件没有可显示的改动").Style(style.FontSize(11.5), style.TextColor(design.Muted), style.Padding(14, 12))
 		default:
 			if len(t.Files) > 0 && t.Files[0].Binary {
-				ui.Text(c, "二进制文件，改动没法显示").FontSize(11.5).TextColor(design.Muted).Padding(14, 12)
+				ui.Text("二进制文件，改动没法显示").Style(style.FontSize(11.5), style.TextColor(design.Muted), style.Padding(14, 12))
 				return
 			}
 			d := t.Diffs[0]
 			a.prepDiff(t, d)
-			editor.DiffView(c, d).Grow(1)
+			editor.DiffView(d).Style(style.Grow(1))
 		}
 	})
 }
@@ -485,36 +489,34 @@ func (a *App) prepDiff(t *Tab, d *editor.DiffState) {
 	}
 }
 
-func (a *App) diffBar(c *ui.Context, t *Tab) {
+func (a *App) diffBar(t *Tab) {
 	name := filepath.Base(t.Path)
 	dir := filepath.Dir(t.Path)
-	ui.Row(c).Height(36).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, kit.GitCompare).FontSize(12.5).TextColor(design.Ink3)
+	ui.Row().Style(style.Height(36), style.Padding(0, 10), style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Icon(kit.GitCompare).Style(style.FontSize(12.5), style.TextColor(design.Ink3))
 		if dir != "." && dir != "" {
-			ui.Text(c, dir+"/").Font(design.Mono).FontSize(10.5).
-				TextColor(design.Faint).SingleLine().Ellipsis("…").Shrink(1)
+			ui.Text(dir+"/").Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.Faint), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
 		}
-		ui.Text(c, name).Font(design.Mono).FontSize(11.8).FontWeight(500).
-			TextColor(design.Ink).SingleLine()
+		ui.Text(name).Style(style.Font(design.Mono), style.FontSize(11.8), style.FontWeight(500), style.TextColor(design.Ink), style.SingleLine(true))
 		if t.Kind == TabTurnDiff {
-			kit.StatusTag(c, "本轮修改", "")
+			kit.StatusTag("本轮修改", "")
 		} else if t.Staged {
-			kit.StatusTag(c, "已暂存", "green")
+			kit.StatusTag("已暂存", "green")
 		} else {
-			kit.StatusTag(c, "未暂存", "")
+			kit.StatusTag("未暂存", "")
 		}
-		ui.Spacer(c).Grow(1)
-		b := kit.IconButtonSized(c, kit.PlainText, 24, 12.5, design.Ink3, "自动折行", func() {
+		ui.Spacer().Style(style.Grow(1))
+		b := kit.IconButtonSized(kit.PlainText, 24, 12.5, design.Ink3, "自动折行", a.action(func() {
 			t.Wrap = !t.Wrap
-		})
+		}))
 		if t.Wrap {
-			b.Background(design.Field)
+			b.Style(style.Background(design.Field))
 		}
-		s := kit.IconButtonSized(c, kit.Columns, 24, 12.5, design.Ink3, "并排对比", func() {
+		s := kit.IconButtonSized(kit.Columns, 24, 12.5, design.Ink3, "并排对比", a.action(func() {
 			t.Split = !t.Split
-		})
+		}))
 		if t.Split {
-			s.Background(design.Field)
+			s.Style(style.Background(design.Field))
 		}
 		if t.Kind == TabTurnDiff {
 			return
@@ -523,18 +525,17 @@ func (a *App) diffBar(c *ui.Context, t *Tab) {
 		if t.Staged {
 			label = "取消暂存"
 		}
-		btn := ui.ButtonBase(c).Height(22).PaddingX(8).Radius(design.RadiusChip).
-			Cursor(ui.CursorPointer).Background(design.Inset).Border(1, design.Line)
+		btn := ui.ButtonBase().Style(style.Height(22), style.Padding(0, 8, 0, 8), style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer), style.Background(design.Inset), style.BorderWidth(1), style.BorderColor(design.Line))
 		hoverSurface(btn, design.Inset, design.Hover, design.Hover2)
 		btn.Children(func() {
-			ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(design.Ink2)
+			ui.Text(label).Style(style.FontSize(10.5), style.FontWeight(500), style.TextColor(design.Ink2))
 		})
 		btn.Label(label)
 		btn.Disabled(t.Loading)
-		btn.OnClick(func() { a.toggleTabStage(t.key()) })
-		kit.IconButtonSized(c, kit.FileCode, 24, 12, design.Ink3, "打开文件", func() {
+		btn.OnClick(a.action(func() { a.toggleTabStage(t.key()) }))
+		kit.IconButtonSized(kit.FileCode, 24, 12, design.Ink3, "打开文件", a.action(func() {
 			a.openFileTab(a.tabPath(t), 0)
-		})
+		}))
 	})
 }
 
@@ -585,27 +586,27 @@ func (a *App) toggleTabStage(key string) {
 
 // commitTab is one commit: its header, then each file it changed with its
 // hunks.
-func (a *App) commitTab(c *ui.Context, t *Tab) {
-	ui.Column(c).Fill().Background(design.Surface).Children(func() {
-		ui.Row(c).Height(36).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, kit.GitCommit).FontSize(13).TextColor(design.Ink3)
-			kit.Tag(c, shortSHA(t.SHA), design.Ink3, design.Inset)
-			ui.Text(c, t.Title).FontSize(12.2).FontWeight(500).TextColor(design.Ink).
-				SingleLine().Ellipsis("…").Grow(1)
-			ui.Text(c, t.Body).FontSize(10.5).TextColor(design.Faint).SingleLine().Shrink(1)
+func (a *App) commitTab(t *Tab) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(design.Surface)).Children(func() {
+		ui.Row().Style(style.Height(36), style.Padding(0, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Icon(kit.GitCommit).Style(style.FontSize(13), style.TextColor(design.Ink3))
+			kit.Tag(shortSHA(t.SHA), design.Ink3, design.Inset)
+			ui.Text(t.Title).Style(style.FontSize(12.2), style.FontWeight(500), style.TextColor(design.Ink), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1))
+			ui.Text(t.Body).Style(style.FontSize(10.5), style.TextColor(design.Faint), style.SingleLine(true), style.Shrink(1))
 		})
-		kit.Hairline(c)
+		kit.Hairline()
+
 		switch {
 		case t.Loading:
-			a.busy(c, "正在读取提交…")
+			a.busy("正在读取提交…")
 		case t.Err != "":
-			ui.Text(c, t.Err).FontSize(11).TextColor(design.RedInk).Padding(14, 12).MaxLines(6)
+			ui.Text(t.Err).Style(style.FontSize(11), style.TextColor(design.RedInk), style.Padding(14, 12), style.MaxLines(6))
 		case len(t.Files) == 0:
-			ui.Text(c, "这个提交没有文件改动").FontSize(11.5).TextColor(design.Muted).Padding(14, 12)
+			ui.Text("这个提交没有文件改动").Style(style.FontSize(11.5), style.TextColor(design.Muted), style.Padding(14, 12))
 		default:
-			ui.Scroll(c).Grow(1).Children(func() {
+			ui.ScrollView().Style(style.Grow(1)).Children(func() {
 				for i, f := range t.Files {
-					a.commitFile(c, t, f, t.Diffs[i])
+					a.commitFile(t, f, t.Diffs[i])
 				}
 			})
 		}
@@ -615,31 +616,30 @@ func (a *App) commitTab(c *ui.Context, t *Tab) {
 // commitFile is one file of a commit: its name and counts, then its hunks
 // as the diff viewer lays them out, stacked so the whole commit reads in
 // one scroll.
-func (a *App) commitFile(c *ui.Context, t *Tab, f editor.FilePatch, d *editor.DiffState) {
+func (a *App) commitFile(t *Tab, f editor.FilePatch, d *editor.DiffState) {
 	name := f.NewName
 	if name == "" {
 		name = f.OldName
 	}
 	rel := a.fileRel(filepath.Join(a.git.Root, name))
-	ui.Row(c).Height(32).Padding(4, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Image(c, kit.FileGlyph(filepath.Base(name))).Size(14, 14).Shrink(0)
-		ui.Text(c, rel).Font(design.Mono).FontSize(11).TextColor(design.Ink2).
-			SingleLine().Ellipsis("…").Shrink(1)
-		ui.Spacer(c).Grow(1)
+	ui.Row().Style(style.Height(32), style.Padding(4, 10), style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Image(kit.FileGlyph(filepath.Base(name))).Style(style.Width(14), style.Height(14), style.NoShrink(true))
+		ui.Text(rel).Style(style.Font(design.Mono), style.FontSize(11), style.TextColor(design.Ink2), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
+		ui.Spacer().Style(style.Grow(1))
 		if f.Binary {
-			kit.Tag(c, "二进制", design.Ink3, design.Inset)
+			kit.Tag("二进制", design.Ink3, design.Inset)
 			return
 		}
 		added, deleted := d.Stats()
 		if added > 0 {
-			ui.Textf(c, "+%d", added).Font(design.Mono).FontSize(10.5).TextColor(design.GreenInk)
+			ui.Textf("+%d", added).Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.GreenInk))
 		}
 		if deleted > 0 {
-			ui.Textf(c, "-%d", deleted).Font(design.Mono).FontSize(10.5).TextColor(design.RedInk)
+			ui.Textf("-%d", deleted).Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.RedInk))
 		}
 	})
 	if f.Binary {
-		ui.Text(c, "二进制文件，改动没法显示").FontSize(11).TextColor(design.Muted).Padding(2, 12, 10, 12)
+		ui.Text("二进制文件，改动没法显示").Style(style.FontSize(11), style.TextColor(design.Muted), style.Padding(2, 12, 10, 12))
 		return
 	}
 	// As high as its hunks, in the page's scroll; long lines fold rather
@@ -648,7 +648,7 @@ func (a *App) commitFile(c *ui.Context, t *Tab, f editor.FilePatch, d *editor.Di
 	d.Wrap = true
 	d.FitContent = true
 	d.NoScrollbars = true
-	editor.DiffView(c, d)
+	editor.DiffView(d)
 }
 
 // fileRel is a file's path as the bar shows it: from the workspace, from the

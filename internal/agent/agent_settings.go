@@ -7,6 +7,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,35 +58,34 @@ func (a *App) selectAgentSection(section int) {
 	a.settingsForm, a.settingsQuery = nil, ""
 }
 
-func (a *App) agentSettingsHeader(c *ui.Context, kind agentapi.Kind) {
-	ui.Column(c).Padding(16, 20, 0, 20).Gap(12).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, engineIcon(kind)).FontSize(19).TextColor(design.Ink)
-			ui.Text(c, agentLabel(kind)).FontSize(design.SizeLG).FontWeight(600).TextColor(design.Ink)
-			ui.Spacer(c).Grow(1)
-			ui.Icon(c, kit.Folder).FontSize(13).TextColor(design.Ink2)
-			ui.Text(c, filepath.Base(a.workdir())).SingleLine().Ellipsis("…").MaxWidth(200).
-				FontSize(design.SizeSM).TextColor(design.Ink2).Tooltip(a.workdir())
+func (a *App) agentSettingsHeader(kind agentapi.Kind) {
+	ui.Column().Style(s.Padding(16, 20, 0, 20), s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Icon(engineIcon(kind)).Style(s.FontSize(19), s.TextColor(design.Ink))
+			ui.Text(agentLabel(kind)).Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Icon(kit.Folder).Style(s.FontSize(13), s.TextColor(design.Ink2))
+			ui.Text(filepath.Base(a.workdir())).Style(s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(200), s.FontSize(design.SizeSM), s.TextColor(design.Ink2)).Tooltip(a.workdir())
 		})
-		ui.Row(c).Gap(4).Children(func() {
+		ui.Row().Style(s.Gap(4)).Children(func() {
 			tab := func(section int, name string) {
 				active := a.settingsSection == section
-				b := ui.ButtonBase(c).Key(section).Height(30).PaddingX(11).Radius(design.RadiusControl).
-					Label(name).AccessSelected(active).Cursor(ui.CursorPointer)
+				b := ui.ButtonBase().Key(section).Style(s.Height(30), s.Padding(0, 11, 0, 11), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer)).Label(name).AccessSelected(active)
 				if kind == agentapi.KindCodex && section >= sectionPlugins && section <= sectionSkills && a.extensionSettings.busy && section-sectionPlugins != a.extensionSettings.section {
 					b.Disabled(true)
 				}
 				ink := design.Ink2
 				if active {
 					ink = design.Ink
-					b.Background(design.AccentTint)
+
+					b.Style(s.Background(design.AccentTint))
 				} else {
-					hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+					hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 				}
 				b.Children(func() {
-					ui.Text(c, name).FontSize(design.SizeMD).FontWeight(500).TextColor(ink)
+					ui.Text(name).Style(s.FontSize(design.SizeMD), s.FontWeight(500), s.TextColor(ink))
 				})
-				b.OnClick(func() { a.selectAgentSection(section) })
+				b.OnClick(a.action(func() { a.selectAgentSection(section) }))
 			}
 			tab(sectionModels, "模型")
 			tab(sectionPermissions, "权限")
@@ -101,44 +101,45 @@ func (a *App) agentSettingsHeader(c *ui.Context, kind agentapi.Kind) {
 				tab(sectionTeam, "协作")
 			}
 			tab(sectionConnection, "连接")
+
 			if a.settingsSection >= sectionPlugins && a.settingsSection <= sectionSkills && a.settingsForm == nil && (kind == agentapi.KindCodex || a.settingsSection == sectionSkills) {
-				ui.Spacer(c).Grow(1)
-				kit.IconButton(c, kit.Refresh, "刷新", func() {
+				ui.Spacer().Style(s.Grow(1))
+				kit.IconButton(kit.Refresh, "刷新", a.action(func() {
 					if kind == agentapi.KindCodex {
 						a.refreshExtensions()
 					} else {
 						a.loadLocalSkills(kind)
 					}
-				}).Label("刷新").Disabled(kind == agentapi.KindCodex && a.extensionSettings.busy)
+				})).Label("刷新").Disabled(kind == agentapi.KindCodex && a.extensionSettings.busy)
 			}
 		})
 	})
 }
 
-func (a *App) agentSettings(c *ui.Context, kind agentapi.Kind) {
+func (a *App) agentSettings(kind agentapi.Kind) {
 	switch a.settingsSection {
 	case sectionPermissions:
-		a.agentPermissionSettings(c, kind)
+		a.agentPermissionSettings(kind)
 		return
 	case sectionHooks:
-		a.hookSettings(c)
+		a.hookSettings()
 		return
 	case sectionTeam:
-		a.teamSettings(c)
+		a.teamSettings()
 		return
 	case sectionPlugins, sectionMCP, sectionSkills:
 		if kind == dshKind && a.settingsSection == sectionPlugins {
-			a.harnessPluginSettings(c)
+			a.harnessPluginSettings()
 		} else if kind == agentapi.KindCodex {
-			a.extensionsPage(c)
+			a.extensionsPage()
 		} else if a.settingsSection == sectionSkills {
-			a.localSkillSettings(c, kind)
+			a.localSkillSettings(kind)
 		} else {
-			a.serverSettings(c, kind)
+			a.serverSettings(kind)
 		}
 		return
 	case sectionClaudeExtensions:
-		a.claudeExtensions(c)
+		a.claudeExtensions()
 		return
 	}
 
@@ -151,55 +152,56 @@ func (a *App) agentSettings(c *ui.Context, kind agentapi.Kind) {
 	}
 	if a.settingsSection == sectionModels {
 		if kind == dshKind {
-			a.providerPage(c, info.models)
+			a.providerPage(info.models)
 		} else {
-			a.modelSettings(c, kind, info)
+			a.modelSettings(kind, info)
 		}
 		return
 	}
 	path := a.backends[kind].BinaryPath()
-	settingsCard(c, kit.Terminal, "连接信息", nil, func() {
-		ui.Text(c, agentLabel(kind)+" 已连接").FontSize(design.SizeMD).TextColor(design.Ink)
+	settingsCard(kit.Terminal, "连接信息", nil, func() {
+		ui.Text(agentLabel(kind)+" 已连接").Style(s.FontSize(design.SizeMD), s.TextColor(design.Ink))
 
 		if info.signedIn {
 			name := info.account.Email
 			if name == "" {
 				name = "已登录"
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, kit.CircleDot).FontSize(12).TextColor(design.Green)
-				ui.Text(c, name).FontSize(design.SizeMD).TextColor(design.Ink)
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Icon(kit.CircleDot).Style(s.FontSize(12), s.TextColor(design.Green))
+				ui.Text(name).Style(s.FontSize(design.SizeMD), s.TextColor(design.Ink))
 				if plan := info.account.PlanType; plan != "" {
-					kit.Tag(c, plan, design.Ink2, design.Field)
+					kit.Tag(plan, design.Ink2, design.Field)
 				}
 			})
 		}
+
 		if path != "" {
-			ui.Text(c, path).Font(design.Mono).FontSize(design.SizeSM).TextColor(design.Ink2).Selectable()
+			ui.Text(path).Style(s.Font(design.Mono), s.FontSize(design.SizeSM), s.TextColor(design.Ink2)).Selectable()
 		}
 	})
 }
 
-func (a *App) agentPermissionSettings(c *ui.Context, kind agentapi.Kind) {
-	settingsCard(c, kit.Corner, "权限", nil, func() {
+func (a *App) agentPermissionSettings(kind agentapi.Kind) {
+	settingsCard(kit.Corner, "权限", nil, func() {
 		if kind == agentapi.KindDeepSeek {
-			settingsHint(c, "当前项目的默认权限")
-			ui.Column(c).Gap(2).Children(func() {
+			settingsHint("当前项目的默认权限")
+			ui.Column().Style(s.Gap(2)).Children(func() {
 				for _, mode := range dshPermissions {
-					settingsRadio(c, mode.label, mode.hint, a.dshMode == mode.value, func() { a.selectDSHPermission(mode.value) })
+					a.settingsRadio(mode.label, mode.hint, a.dshMode == mode.value, func() { a.selectDSHPermission(mode.value) })
 				}
 			})
-			kit.Hairline(c)
-			settingsHint(c, "下次发送时生效。已在执行的任务继续使用原权限。")
+			kit.Hairline()
+			settingsHint("下次发送时生效。已在执行的任务继续使用原权限。")
 			return
 		}
 		// Claude Code's modes do not split into a policy and a sandbox,
 		// so its card is one list of the modes the CLI actually has.
 		if kind == agentapi.KindClaude {
-			ui.Column(c).Gap(2).Children(func() {
+			ui.Column().Style(s.Gap(2)).Children(func() {
 				for _, mode := range claudeModes {
 					mode := mode
-					settingsRadio(c, mode.label, mode.hint, a.claudeMode == mode.value, func() {
+					a.settingsRadio(mode.label, mode.hint, a.claudeMode == mode.value, func() {
 						a.claudeMode = mode.value
 						a.saveState()
 					})
@@ -207,22 +209,21 @@ func (a *App) agentPermissionSettings(c *ui.Context, kind agentapi.Kind) {
 			})
 			return
 		}
-		ui.Text(c, "审批策略").FontSize(11.5).FontWeight(600).TextColor(design.Ink2)
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Text("审批策略").Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(design.Ink2))
+		ui.Column().Style(s.Gap(2)).Children(func() {
 			for _, mode := range approvalModes {
 				mode := mode
-				settingsRadio(c, mode.label, mode.hint, a.approvalPolicy == mode.value, func() {
+				a.settingsRadio(mode.label, mode.hint, a.approvalPolicy == mode.value, func() {
 					a.approvalPolicy = mode.value
 					a.saveState()
 				})
 			}
 		})
-		ui.Text(c, "沙盒").FontSize(11.5).FontWeight(600).TextColor(design.Ink2).
-			Margin(6, 0, 0, 0)
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Text("沙盒").Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(design.Ink2), s.Margin(6, 0, 0, 0))
+		ui.Column().Style(s.Gap(2)).Children(func() {
 			for _, mode := range sandboxModes {
 				mode := mode
-				settingsRadio(c, mode.label, mode.hint, a.sandbox == mode.value, func() {
+				a.settingsRadio(mode.label, mode.hint, a.sandbox == mode.value, func() {
 					a.sandbox = mode.value
 					a.saveState()
 				})

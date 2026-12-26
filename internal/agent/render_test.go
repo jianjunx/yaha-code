@@ -13,6 +13,7 @@ import (
 	"my-codex/internal/deepseek"
 	"my-codex/internal/workspace"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -133,7 +134,7 @@ func TestRenderScreens(t *testing.T) {
 		{ID: "thr_old", CWD: a.cwd, Name: "归档的旧会话", UpdatedAt: time.Now().Add(-72 * time.Hour)},
 	}
 	s.list.FollowEnd = false
-	s.list.ScrollTo(0, ui.Start)
+	s.list.ScrollTo(0, style.Start)
 
 	add := func(it *codex.Item) {
 		it.Complete = true

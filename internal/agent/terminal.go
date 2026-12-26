@@ -11,6 +11,7 @@ import (
 	"my-codex/internal/kit"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,6 +26,7 @@ type termTab struct {
 	Term       *terminal.Terminal
 	Dir        string
 	Hold       bool
+	view       ui.Element
 	themeDark  bool
 	themeReady bool
 }
@@ -185,7 +187,8 @@ func (a *App) copyTerm() {
 // the screen. The command line is the last row of the screen, right under
 // the prompt the shell printed, so typing happens where the cursor looks
 // like it is.
-func (a *App) terminalDrawer(c *ui.Context) {
+func (a *App) terminalDrawer() {
+	c := ui.Current()
 	if len(a.terms) == 0 || a.activeTerm() == nil {
 		a.ensureTerm()
 	}
@@ -193,126 +196,132 @@ func (a *App) terminalDrawer(c *ui.Context) {
 	// the remembered height is not overwritten: growing the window brings
 	// it back.
 	height := a.termHeight
-	if _, h := c.Size(); h > 0 {
+	if h := c.Size().Peek().Height; h > 0 {
 		if max := h - 240; height > max && max > termMinHeight {
 			height = max
 		}
 	}
-	ui.Column(c).Key("terminal-drawer").FillWidth().Height(height).MinHeight(height).Shrink(0).Clip().
-		Background(design.TermBg).Children(func() {
-		a.termGrip(c)
-		a.termBar(c)
-		a.termScreen(c)
+	size := ui.NewSignal(height)
+	ui.Column().Key("terminal-drawer").Style(s.Width(s.Fill), s.Height(size), s.MinHeight(size), s.NoShrink(true), s.Overflow(s.Clip), s.Background(design.TermBg)).Children(func() {
+		a.termGrip(size)
+		a.termBar()
+		a.termScreen()
 	})
 }
 
-func (a *App) termGrip(c *ui.Context) {
-	grip := ui.Box(c).Height(5).FillWidth().Cursor(ui.CursorResizeRow).Background(design.TermLine)
-	if grip.Hovered() || grip.Dragging() {
-		grip.Background(design.Accent)
-	}
-	if _, dy, held := grip.Dragged(); held {
-		a.termDragging = true
-		if dy != 0 {
-			a.termHeight = min(max(a.termHeight-dy, termMinHeight), termMaxHeight)
+func (a *App) termGrip(size *ui.Signal[float32]) {
+	grip := ui.Box().Style(s.Height(5), s.Width(s.Fill), s.Cursor(s.CursorResizeRow), s.Background(design.TermLine))
+	grip.Style(s.Hover(s.Background(design.Accent)), s.Pressed(s.Background(design.Accent)))
+	var start, height float32
+	grip.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			start, height = ev.Window.Y, size.Peek()
+			a.termDragging = true
+		case ui.PointerMove:
+			if a.termDragging {
+				a.termHeight = min(max(height+start-ev.Window.Y, termMinHeight), termMaxHeight)
+				size.Set(a.termHeight)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if a.termDragging {
+				a.termDragging = false
+				a.saveState()
+			}
 		}
-	} else if a.termDragging {
-		// The drag is over: the height is written once, not every frame.
-		a.termDragging = false
-		a.saveState()
-	}
+	})
 	grip.Label("调整终端高度")
 }
 
 // termBar is the drawer's own tab strip: one chip per shell, a plus, and
 // the button that folds the drawer away.
-func (a *App) termBar(c *ui.Context) {
-	ui.Row(c).Height(33).Padding(0, 6, 0, 7).Gap(2).AlignItems(ui.Center).
-		Background(design.TermBar).BorderWidth(0, 0, 1, 0).BorderColor(design.TermLine).
+func (a *App) termBar() {
+	ui.Row().Style(s.Height(33), s.Padding(0, 6, 0, 7), s.Gap(2), s.Align(s.Center), s.Background(design.TermBar), s.BorderColor(design.TermLine), s.BorderWidth(0, 0, 1, 0)).
 		Children(func() {
 			for i := range a.terms {
-				a.termTabItem(c, i)
+				a.termTabItem(i)
 			}
-			kit.IconButtonSized(c, kit.Plus, 22, 12, design.TermInk2, "新建终端", a.newTerm)
-			ui.Spacer(c).Grow(1)
-			kit.IconButtonSized(c, kit.X, 22, 12, design.TermInk2, "收起终端  ⌃`", a.toggleTerminal)
+			kit.IconButtonSized(kit.Plus, 22, 12, design.TermInk2, "新建终端", a.action(a.newTerm))
+			ui.Spacer().Style(s.Grow(1))
+			kit.IconButtonSized(kit.X, 22, 12, design.TermInk2, "收起终端  ⌃`", a.action(a.toggleTerminal))
 		})
 }
 
 // termTabItem is one shell's chip: its name, a close button once the
 // pointer is on it, and a menu of what the bar no longer shows as buttons.
-func (a *App) termTabItem(c *ui.Context, i int) {
+func (a *App) termTabItem(i int) {
 	t := a.terms[i]
 	active := i == a.termIndex
-	btn := ui.ButtonBase(c).Height(24).PaddingX(7).Gap(6).Radius(design.RadiusChip).
-		Shrink(0).MaxWidth(180).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	btn := ui.ButtonBase().Style(s.Height(24), s.Padding(0, 7, 0, 7), s.Gap(6), s.Radius(design.RadiusChip), s.NoShrink(true), s.MaxWidth(180), s.Cursor(s.CursorPointer), s.Align(s.Center))
 	if active {
-		btn.Background(design.TermTab).Border(1, design.TermLine)
+		btn.Style(s.Background(design.TermTab), s.BorderWidth(1), s.BorderColor(design.TermLine))
 	} else {
-		hoverSurface(btn, ui.Transparent, design.TermHover, design.TermHover)
+		hoverSurface(btn, s.Transparent, design.TermHover, design.TermHover)
 	}
 	btn.Children(func() {
 		ink := design.TermInk2
 		if active {
 			ink = design.TermInk
 		}
-		ui.Icon(c, kit.Terminal).FontSize(11).TextColor(ink)
-		ui.Text(c, t.Name).Font(design.Mono).FontSize(10.5).TextColor(ink).
-			SingleLine().Ellipsis("…").MaxWidth(120)
-		slot := ui.Row(c).Width(16).Height(16).Justify(ui.Center).AlignItems(ui.Center)
-		if active || btn.Hovered() {
-			slot.Children(func() {
-				kit.IconButtonSized(c, kit.X, 16, 8, design.TermInk2, "关闭终端", func() {
+		ui.Icon(kit.Terminal).Style(s.FontSize(11), s.TextColor(ink))
+		ui.Text(t.Name).Style(s.Font(design.Mono), s.FontSize(10.5), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(120))
+		slot := ui.Row().Style(s.Width(16), s.Height(16), s.Justify(s.Center), s.Align(s.Center))
+		hover := ui.NewSignal(false)
+		btn.OnHover(hover.Set)
+		slot.Children(func() {
+			ui.Show(func() bool { return active || hover.Get() }, func() {
+				kit.IconButtonSized(kit.X, 16, 8, design.TermInk2, "关闭终端", a.action(func() {
 					a.closeTerm(i)
-				})
+				}))
 			})
-		}
+		})
 	})
 	btn.Label("终端 " + t.Name)
 	btn.Tooltip(shortPath(t.Dir))
-	btn.OnClick(func() {
+	btn.OnClick(a.action(func() {
 		if a.clickGuarded() {
 			return
 		}
 		a.termIndex = i
 		a.focusTerm()
-	})
+	}))
 	btn.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("新建终端").Chosen() {
+		m.Item("新建终端").OnClick(a.action(func() {
 			a.newTerm()
-		}
-		if m.Item("清屏").Chosen() {
+		}))
+		m.Item("清屏").OnClick(a.action(func() {
 			a.termIndex = i
 			a.clearTerm()
-		}
-		if m.Item("复制输出").Chosen() {
+		}))
+		m.Item("复制输出").OnClick(a.action(func() {
 			a.termIndex = i
 			a.copyTerm()
-		}
-		if m.Item("中断（Ctrl-C）").Chosen() {
+		}))
+		m.Item("中断（Ctrl-C）").OnClick(a.action(func() {
 			a.termIndex = i
 			a.interruptTerm()
-		}
-		if m.Item("重启终端").Chosen() {
+		}))
+		m.Item("重启终端").OnClick(a.action(func() {
 			a.termIndex = i
 			a.restartTerm()
-		}
+		}))
 		m.Separator()
-		if m.Item("关闭终端").Chosen() {
+		m.Item("关闭终端").OnClick(a.action(func() {
 			a.closeTerm(i)
-		}
+		}))
 	})
 }
 
-func (a *App) termScreen(c *ui.Context) {
+func (a *App) termScreen() {
+	c := ui.Current()
 	tab := a.activeTerm()
 	if tab == nil {
 		return
 	}
 	if tab.Term == nil {
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			ui.Text(c, "终端未能启动").TextColor(design.Muted)
-			kit.QuietButton(c, "重试", func() { a.startTerm(tab, a.workdir()); a.focusTerm() })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			ui.Text("终端未能启动").Style(s.TextColor(design.Muted))
+			kit.QuietButton("重试", a.action(func() { a.startTerm(tab, a.workdir()); a.focusTerm() }))
 		})
 		return
 	}
@@ -326,9 +335,12 @@ func (a *App) termScreen(c *ui.Context) {
 		tab.Term.SetTheme(theme, nil)
 		tab.themeDark, tab.themeReady = dark, true
 	}
-	ui.Column(c).Key(tab.Term).Height(0).Grow(1).FillWidth().Children(func() {
-		view := terminal.View(c, tab.Term).Fill()
-		if tab.Hold && c.WindowActive() {
+	ui.Column().Key(tab.Term).Style(s.Height(0), s.Grow(1), s.Width(s.Fill)).Children(func() {
+		restore := tab.view.Valid() && ui.Untrack(tab.view.Focused)
+		view := terminal.View(tab.Term).Ref(&tab.view).Style(s.Width(s.Fill), s.Height(s.Fill))
+		view.OnShortcut(ui.Ctrl, ui.KeyBackquote, a.action(a.toggleTerminal))
+		view.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.action(a.toggleTerminal))
+		if (tab.Hold || restore) && c.WindowActive().Peek() {
 			view.Focus()
 			tab.Hold = false
 		}

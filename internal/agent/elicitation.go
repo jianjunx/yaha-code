@@ -15,6 +15,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -178,48 +179,53 @@ func (f *elicitationForm) content() (map[string]any, error) {
 	return out, nil
 }
 
-func (a *App) elicitationCard(c *ui.Context, ap *Approval) {
+func (a *App) elicitationCard(ap *Approval) {
+	c := ui.Current()
 	f := ap.Form
-	ui.Text(c, f.Message).FontSize(13).TextColor(design.Ink)
+	ui.Text(f.Message).Style(s.FontSize(13), s.TextColor(design.Ink))
 	if f.URL != "" {
-		services := c.Services()
-		kit.QuietButton(c, f.URL, func() { services.OpenURL(f.URL) })
+		kit.QuietButton(f.URL, a.action(func() { c.OpenURL(f.URL) }))
 	}
-	ui.Scroll(c).MaxHeight(235).Children(func() {
-		ui.Column(c).Gap(10).FillWidth().Children(func() {
+	ui.ScrollView().Style(s.MaxHeight(235)).Children(func() {
+		ui.Column().Style(s.Gap(10), s.Width(s.Fill)).Children(func() {
 			for i := range f.Fields {
 				field := &f.Fields[i]
-				ui.Column(c).Key(field.ID).Gap(3).FillWidth().Children(func() {
+				ui.Column().Key(field.ID).Style(s.Gap(3), s.Width(s.Fill)).Children(func() {
 					title := field.Title
 					if field.Required {
 						title += "（必填）"
 					}
-					ui.Text(c, title).FontSize(12).FontWeight(600)
+					ui.Text(title).Style(s.FontSize(12), s.FontWeight(600))
 					if field.Description != "" {
-						ui.Text(c, field.Description).FontSize(11.5).TextColor(design.Muted)
+						ui.Text(field.Description).Style(s.FontSize(11.5), s.TextColor(design.Muted))
 					}
 					switch {
 					case field.Type == "array":
 						for i := range field.OneOf {
 							opt := &field.OneOf[i]
-							ui.Checkbox(c, &opt.Checked, opt.Title)
+
+							checked := ui.NewSignal(opt.Checked)
+							ui.Watch(checked.Get, func(v, _ bool) { opt.Checked = v })
+							ui.Checkbox(checked, opt.Title)
 						}
 					case len(field.OneOf) > 0:
 						for _, opt := range field.OneOf {
-							settingsRadio(c, opt.Title, "", field.Text == opt.Value, func() { field.Text = opt.Value })
+							a.settingsRadio(opt.Title, "", field.Text == opt.Value, func() { field.Text = opt.Value })
 						}
 					default:
-						ui.TextInput(c, &field.Text).WidthPercent(100).Label(strings.TrimSpace(field.Title))
+
+						ui.TextInput(a.inputSignal(&field.Text)).Style(s.Width(s.Percent(100))).Label(strings.TrimSpace(field.Title))
 					}
 				})
 			}
 		})
 	})
+
 	if f.Error != "" {
-		ui.Text(c, f.Error).FontSize(12).TextColor(design.RedInk)
+		ui.Text(f.Error).Style(s.FontSize(12), s.TextColor(design.RedInk))
 	}
-	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		kit.PillButton(c, "拒绝", false, func() { a.answer(ap, "decline") })
-		kit.PillButton(c, "确认", true, func() { a.answer(ap, "accept") })
+	ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		kit.PillButton("拒绝", false, a.action(func() { a.answer(ap, "decline") }))
+		kit.PillButton("确认", true, a.action(func() { a.answer(ap, "accept") }))
 	})
 }

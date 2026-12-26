@@ -13,6 +13,7 @@ import (
 	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,30 +60,30 @@ func (a *App) runFind() {
 
 // findBody is the search panel: the two fields and their options, the
 // summary, and the hits grouped by file. A hit opens the file at its line.
-func (a *App) findBody(c *ui.Context) {
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(8, 9).Gap(6).Children(func() {
-			a.findFields(c)
+func (a *App) findBody() {
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Padding(8, 9), s.Gap(6)).Children(func() {
+			a.findFields()
 		})
-		kit.SoftRule(c)
-		a.findSummary(c)
-		a.findResults(c)
+		kit.SoftRule()
+		a.findSummary()
+		a.findResults()
 	})
 }
 
 // findFields is the query, the replacement beneath it while that is shown,
 // and the include / exclude row: the chevron at their left folds the
 // replacement away, as the search in an editor does.
-func (a *App) findFields(c *ui.Context) {
-	ui.Row(c).Gap(2).AlignItems(ui.Start).Children(func() {
-		a.findReplaceToggle(c)
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			a.findSearchField(c)
+func (a *App) findFields() {
+	ui.Row().Style(s.Gap(2), s.Align(s.Start)).Children(func() {
+		a.findReplaceToggle()
+		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+			a.findSearchField()
 			if a.findReplaceOpen {
-				a.findReplaceField(c)
+				a.findReplaceField()
 			}
 			if a.findOpts.Include != "" || a.findOpts.Exclude != "" || a.findFiltersOpen {
-				a.findFilters(c)
+				a.findFilters()
 			}
 		})
 	})
@@ -90,46 +91,50 @@ func (a *App) findFields(c *ui.Context) {
 
 // findReplaceToggle is the chevron beside the fields: it points right while
 // the replacement is folded away, and down while it is shown.
-func (a *App) findReplaceToggle(c *ui.Context) {
+func (a *App) findReplaceToggle() {
 	tip := "替换"
 	if a.findReplaceOpen {
 		tip = "收起替换"
 	}
-	b := ui.ButtonBase(c).Size(15, 26).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	b := ui.ButtonBase().Style(s.Width(15), s.Height(26), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).KeepFocus()
+	hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ic := ui.Icon(c, kit.ChevronRight).FontSize(12).TextColor(design.Ink3)
+		ic := ui.Icon(kit.ChevronRight).Style(s.FontSize(12), s.TextColor(design.Ink3))
 		if a.findReplaceOpen {
-			ic.Rotate(90)
+			ic.Style(s.Rotate(90))
 		}
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
-	b.OnClick(func() {
+	b.OnClick(a.action(func() {
 		a.findReplaceOpen = !a.findReplaceOpen
 		// The keyboard follows the chevron into the row it just opened.
 		a.findFocus = a.findReplaceOpen
-	})
+	}))
 }
 
 func filledInput(e ui.Element) ui.Element {
-	return e.Radius(design.RadiusControl).Background(design.Field)
+	return e.Style(s.Radius(design.RadiusControl), s.Background(design.Field))
 }
 
-func findBox(c *ui.Context) ui.Element {
-	return filledInput(ui.Row(c).Height(26).PaddingX(6).Gap(1).AlignItems(ui.Center)).Border(1, design.Line)
+func findBox() ui.Element {
+	return filledInput(ui.Row().Style(s.Height(26), s.Padding(0, 6, 0, 6), s.Gap(1), s.Align(s.Center))).Style(s.BorderWidth(1), s.BorderColor(design.Line))
 }
 
 // findSearchField is the query: the input, the toggles that say how it
 // matches and the filter button, all inside the one box.
-func (a *App) findSearchField(c *ui.Context) {
-	box := findBox(c)
+func (a *App) findSearchField() {
+	box := findBox()
 	box.Children(func() {
-		field := ui.TextInputBase(c, &a.findQuery).FontSize(12).Placeholder("搜索").
-			Grow(1).Height(22).TextColor(design.Text).PlaceholderColor(design.Ink3)
-		field.AutoFocus()
+		opening := a.inputs[&a.findQuery] == nil
+		query := a.inputSignal(&a.findQuery)
+		field := ui.TextInputBase(query).Placeholder("搜索")
+		field.Style(s.FontSize(12), s.Grow(1), s.Height(22), s.TextColor(design.Text), s.PlaceholderColor(design.Ink3))
+		// A later refresh preserves whichever field the user moved to.
+		if opening && !a.findFocus && a.focusCode == "" && !a.focusComposer {
+			field.AutoFocus()
+		}
 		field.OnChange(func() {
-			a.findSeq++
 			a.queueFind()
 		})
 		field.OnTextKey(func(k ui.TextKey) bool {
@@ -137,21 +142,21 @@ func (a *App) findSearchField(c *ui.Context) {
 			case ui.KeyEnter:
 				a.findQuery = k.Text()
 				a.runFind()
+				a.refresh()
 				return true
 			case ui.KeyEscape:
 				k.SetText("")
 				a.clearFind()
+				a.refresh()
 				return true
 			}
 			return false
 		})
-		if a.findQuery != "" {
-			kit.IconButtonSized(c, kit.X, 18, 10, design.Ink3, "清空", a.clearFind)
-		}
-		a.findToggle(c, kit.CaseSensitive, "区分大小写", &a.findOpts.CaseSensitive)
-		a.findWordToggle(c)
-		a.findRegexToggle(c)
-		a.findFilterToggle(c)
+		ui.Show(func() bool { return query.Get() != "" }, func() { kit.IconButtonSized(kit.X, 18, 10, design.Ink3, "清空", a.action(a.clearFind)) })
+		a.findToggle(kit.CaseSensitive, "区分大小写", &a.findOpts.CaseSensitive)
+		a.findWordToggle()
+		a.findRegexToggle()
+		a.findFilterToggle()
 	})
 }
 
@@ -167,116 +172,117 @@ func (a *App) clearFind() {
 
 // findToggle is one of the letter toggles that change how the query
 // matches: its glyph takes the accent while it is on.
-func (a *App) findToggle(c *ui.Context, ic *ui.SVG, tip string, on *bool) {
-	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
+func (a *App) findToggle(ic *ui.SVG, tip string, on *bool) {
+	b := ui.ButtonBase().Style(s.Width(18), s.Height(18), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).KeepFocus()
 	if *on {
-		b.Background(design.AccentTint)
+		b.Style(s.Background(design.AccentTint))
 	} else {
-		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+		hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		color := design.Ink3
 		if *on {
 			color = design.AccentInk
 		}
-		ui.Icon(c, ic).FontSize(10.5).TextColor(color)
+		ui.Icon(ic).Style(s.FontSize(10.5), s.TextColor(color))
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
-	b.OnClick(func() {
+	b.OnClick(a.action(func() {
 		*on = !*on
 		a.runFind()
-	})
+	}))
 }
 
-func (a *App) findWordToggle(c *ui.Context) {
-	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
+func (a *App) findWordToggle() {
+	b := ui.ButtonBase().Style(s.Width(18), s.Height(18), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).KeepFocus()
 	if a.findOpts.WholeWord {
-		b.Background(design.AccentTint)
+		b.Style(s.Background(design.AccentTint))
 	} else {
-		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+		hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		color := design.Ink3
 		if a.findOpts.WholeWord {
 			color = design.AccentInk
 		}
-		ui.Column(c).Gap(1).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "ab").Font(design.Mono).FontSize(9).FontWeight(500).TextColor(color)
-			ui.Box(c).Height(1).Width(10).Background(color)
+		ui.Column().Style(s.Gap(1), s.Align(s.Center)).Children(func() {
+			ui.Text("ab").Style(s.Font(design.Mono), s.FontSize(9), s.FontWeight(500), s.TextColor(color))
+			ui.Box().Style(s.Height(1), s.Width(10), s.Background(color))
 		})
 	})
 	b.Label("全字匹配")
 	b.Tooltip("全字匹配")
-	b.OnClick(func() {
+	b.OnClick(a.action(func() {
 		a.findOpts.WholeWord = !a.findOpts.WholeWord
 		a.runFind()
-	})
+	}))
 }
 
-func (a *App) findRegexToggle(c *ui.Context) {
-	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
+func (a *App) findRegexToggle() {
+	b := ui.ButtonBase().Style(s.Width(18), s.Height(18), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).KeepFocus()
 	if a.findOpts.Regex {
-		b.Background(design.AccentTint)
+		b.Style(s.Background(design.AccentTint))
 	} else {
-		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+		hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		color := design.Ink3
 		if a.findOpts.Regex {
 			color = design.AccentInk
 		}
-		ui.Text(c, ".*").Font(design.Mono).FontSize(9.5).TextColor(color)
+		ui.Text(".*").Style(s.Font(design.Mono), s.FontSize(9.5), s.TextColor(color))
 	})
 	b.Label("正则表达式")
 	b.Tooltip("正则表达式")
-	b.OnClick(func() {
+	b.OnClick(a.action(func() {
 		a.findOpts.Regex = !a.findOpts.Regex
 		a.runFind()
-	})
+	}))
 }
 
 // findFilterToggle shows the include and exclude row, painted while that
 // row is open or already narrowing the search.
-func (a *App) findFilterToggle(c *ui.Context) {
+func (a *App) findFilterToggle() {
 	active := a.findFiltersOpen || a.findOpts.Include != "" || a.findOpts.Exclude != ""
-	b := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
+	b := ui.ButtonBase().Style(s.Width(18), s.Height(18), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).KeepFocus()
 	if active {
-		b.Background(design.AccentTint)
+		b.Style(s.Background(design.AccentTint))
 	} else {
-		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+		hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		color := design.Ink3
 		if active {
 			color = design.AccentInk
 		}
-		ui.Icon(c, kit.Filter).FontSize(10.5).TextColor(color)
+		ui.Icon(kit.Filter).Style(s.FontSize(10.5), s.TextColor(color))
 	})
 	b.Label("包含与排除")
 	b.Tooltip("包含与排除")
-	b.OnClick(func() { a.findFiltersOpen = !a.findFiltersOpen })
+	b.OnClick(a.action(func() { a.findFiltersOpen = !a.findFiltersOpen }))
 }
 
 // findFilters is the include and exclude row, under the fields it narrows.
-func (a *App) findFilters(c *ui.Context) {
-	ui.Column(c).Gap(4).Children(func() {
-		a.filterField(c, "包含：*.go, src/**", &a.findOpts.Include)
-		a.filterField(c, "排除：dist, *.min.js", &a.findOpts.Exclude)
+func (a *App) findFilters() {
+	ui.Column().Style(s.Gap(4)).Children(func() {
+		a.filterField("包含：*.go, src/**", &a.findOpts.Include)
+		a.filterField("排除：dist, *.min.js", &a.findOpts.Exclude)
 	})
 }
 
-func (a *App) filterField(c *ui.Context, placeholder string, value *string) {
-	f := ui.TextInputBase(c, value).FontSize(11).Height(24).PaddingX(7).
-		Radius(design.RadiusControl).Background(design.Field).Border(1, design.Line).
-		Placeholder(placeholder).PlaceholderColor(design.Ink3).TextColor(design.Text)
+func (a *App) filterField(placeholder string, value *string) {
+	f := ui.TextInputBase(a.inputSignal(value)).
+		Placeholder(placeholder)
+	f.Style(s.FontSize(11), s.Height(24), s.Padding(0, 7, 0, 7), s.Radius(design.RadiusControl), s.Background(design.Field), s.BorderWidth(1), s.BorderColor(design.Line), s.PlaceholderColor(design.Ink3), s.TextColor(design.Text))
 	f.OnChange(func() {
-		a.findSeq++
 		a.queueFind()
 	})
 	f.OnTextKey(func(k ui.TextKey) bool {
 		if k.Key == ui.KeyEnter {
+			*value = k.Text()
 			a.runFind()
+			a.refresh()
 			return true
 		}
 		return false
@@ -285,11 +291,11 @@ func (a *App) filterField(c *ui.Context, placeholder string, value *string) {
 
 // findReplaceField is the replacement, in a box aligned with the query: the
 // text, and the button that rewrites it through the whole repository.
-func (a *App) findReplaceField(c *ui.Context) {
-	box := findBox(c)
+func (a *App) findReplaceField() {
+	box := findBox()
 	box.Children(func() {
-		field := ui.TextInputBase(c, &a.findReplace).FontSize(12).Placeholder("替换").
-			Grow(1).Height(22).TextColor(design.Text).PlaceholderColor(design.Ink3)
+		field := ui.TextInputBase(a.inputSignal(&a.findReplace)).Placeholder("替换")
+		field.Style(s.FontSize(12), s.Grow(1), s.Height(22), s.TextColor(design.Text), s.PlaceholderColor(design.Ink3))
 		// Only the row the chevron just unfolded takes the keyboard; a
 		// panel that opens with the replacement already shown leaves it
 		// in the query.
@@ -301,44 +307,47 @@ func (a *App) findReplaceField(c *ui.Context) {
 			switch k.Key {
 			case ui.KeyEnter:
 				a.replaceAll()
+				a.refresh()
 				return true
 			case ui.KeyEscape:
 				a.findReplaceOpen = false
+				a.refresh()
 				return true
 			}
 			return false
 		})
-		btn := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer).KeepFocus()
-		hoverSurface(btn, ui.Transparent, design.Hover, design.Hover2)
+		btn := ui.ButtonBase().Style(s.Width(18), s.Height(18), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).KeepFocus()
+		hoverSurface(btn, s.Transparent, design.Hover, design.Hover2)
 		btn.Children(func() {
-			ui.Icon(c, kit.ChevronsLeftRight).FontSize(12).TextColor(design.Ink2)
+			ui.Icon(kit.ChevronsLeftRight).Style(s.FontSize(12), s.TextColor(design.Ink2))
 		})
 		btn.Label("全部替换")
 		btn.Tooltip("全部替换")
-		btn.OnClick(a.replaceAll)
+		btn.OnClick(a.action(a.replaceAll))
 		btn.Disabled(strings.TrimSpace(a.findQuery) == "" || a.findBusy)
 	})
 }
 
-func (a *App) findSummary(c *ui.Context) {
-	ui.Row(c).Height(28).Padding(0, 11, 0, 11).Gap(6).AlignItems(ui.Center).Children(func() {
+func (a *App) findSummary() {
+	ui.Row().Style(s.Height(28), s.Padding(0, 11, 0, 11), s.Gap(6), s.Align(s.Center)).Children(func() {
+
 		switch {
 		case a.findBusy:
-			ui.Spinner(c).FontSize(10).TextColor(design.Faint)
-			ui.Text(c, "正在搜索…").FontSize(10.5).TextColor(design.Muted)
+			ui.Spinner().Style(s.FontSize(10), s.TextColor(design.Faint))
+			ui.Text("正在搜索…").Style(s.FontSize(10.5), s.TextColor(design.Muted))
 		case a.findRes.Err != "":
-			ui.Icon(c, kit.Alert).FontSize(11).TextColor(design.Red)
-			ui.Text(c, a.findRes.Err).FontSize(10.5).TextColor(design.RedInk).SingleLine().Grow(1)
+			ui.Icon(kit.Alert).Style(s.FontSize(11), s.TextColor(design.Red))
+			ui.Text(a.findRes.Err).Style(s.FontSize(10.5), s.TextColor(design.RedInk), s.SingleLine(true), s.Grow(1))
 		case a.findRes.Query != "":
 			text := fmt.Sprintf("%d 个结果 · %d 个文件", len(a.findRes.Hits), a.findRes.Files)
 			if a.findRes.Truncated {
 				text += " · 已截断"
 			}
-			ui.Text(c, text).FontSize(10.5).TextColor(design.Muted).Grow(1)
-			ui.Text(c, fmt.Sprintf("%dms", a.findRes.Took.Milliseconds())).
-				Font(design.Mono).FontSize(10).TextColor(design.Faint)
+			ui.Text(text).Style(s.FontSize(10.5), s.TextColor(design.Muted), s.Grow(1))
+			ui.Textf("%dms", a.findRes.Took.Milliseconds()).
+				Style(s.Font(design.Mono), s.FontSize(10), s.TextColor(design.Faint))
 		default:
-			ui.Text(c, "边输入边搜索这个仓库").FontSize(11).TextColor(design.Faint)
+			ui.Text("边输入边搜索这个仓库").Style(s.FontSize(11), s.TextColor(design.Faint))
 		}
 	})
 }
@@ -377,95 +386,93 @@ func (a *App) findRowList() []findRow {
 // findResults draws the hits grouped by file, collapsible by a file's head,
 // as one virtual list: a search that brings hundreds of hits keeps the
 // frame the size of the panel rather than of the results.
-func (a *App) findResults(c *ui.Context) {
+func (a *App) findResults() {
 	if len(a.findRes.Hits) == 0 {
 		if a.findRes.Query != "" && !a.findBusy {
-			ui.Column(c).Padding(16, 12).Gap(4).Children(func() {
-				ui.Text(c, "没有匹配的内容").FontSize(11.5).TextColor(design.Muted)
-				ui.Text(c, "试试更短的关键词，或者关掉大小写、全字匹配。").FontSize(10.5).TextColor(design.Faint)
+			ui.Column().Style(s.Padding(16, 12), s.Gap(4)).Children(func() {
+				ui.Text("没有匹配的内容").Style(s.FontSize(11.5), s.TextColor(design.Muted))
+				ui.Text("试试更短的关键词，或者关掉大小写、全字匹配。").Style(s.FontSize(10.5), s.TextColor(design.Faint))
 			})
 		}
 		return
 	}
 	rows := a.findRowList()
-	a.findList.Key = func(i int) any {
-		if rows[i].head {
-			return "file:" + rows[i].path
+	key := func(row findRow) string {
+		if row.head {
+			return "file:" + row.path
 		}
-		return "hit:" + rows[i].hit.Path + ":" + strconv.Itoa(rows[i].hit.Line)
+		return "hit:" + row.hit.Path + ":" + strconv.Itoa(row.hit.Line)
 	}
-	ui.List(c, &a.findList, len(rows), func(i int) {
-		ui.Column(c).FillWidth().Children(func() {
-			row := rows[i]
+	list := ui.List(rows, key, func(row findRow, _ ui.ListRow) {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+
 			if row.head {
-				a.findGroupHead(c, row)
+				a.findGroupHead(row)
 				return
 			}
-			a.findHit(c, row.hit)
+			a.findHit(row.hit)
 		})
-	}).Grow(1).FillWidth().ScrollbarStyle(design.PaneScrollbar).Padding(2, 4, 8, 4)
+	}).Style(s.Grow(1), s.Width(s.Fill), s.Padding(2, 4, 8, 4))
+	list.ScrollbarStyle(design.PaneScrollbar)
+	trackPanelList(&a.findList, list)
 }
 
 // findGroupHead is one file's row: the fold, its icon and path, and how many
 // hits it holds.
-func (a *App) findGroupHead(c *ui.Context, row findRow) {
+func (a *App) findGroupHead(row findRow) {
 	path := row.path
 	folded := a.findFolded[path]
-	head := ui.ButtonBase(c).Height(26).FillWidth().Radius(design.RadiusChip).
-		Padding(0, 5).Gap(5).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-	hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+	head := ui.ButtonBase().Style(s.Height(26), s.Width(s.Fill), s.Radius(design.RadiusChip), s.Padding(0, 5), s.Gap(5), s.Cursor(s.CursorPointer), s.Align(s.Center))
+	hoverSurface(head, s.Transparent, design.Hover, design.Hover2)
 	head.Children(func() {
-		chev := ui.Icon(c, kit.ChevronRight).FontSize(9.5).TextColor(design.Faint)
+		chev := ui.Icon(kit.ChevronRight).Style(s.FontSize(9.5), s.TextColor(design.Faint))
 		if !folded {
-			chev.Rotate(90)
+			chev.Style(s.Rotate(90))
 		}
-		ui.Image(c, kit.FileGlyph(path)).Size(14, 14).Shrink(0)
-		ui.Text(c, path).Font(design.Mono).FontSize(10.6).
-			FontWeight(500).TextColor(design.Text).SingleLine().Ellipsis("…").Grow(1)
-		kit.Tag(c, fmt.Sprint(row.hits), design.Ink3, design.Inset)
+		ui.Image(kit.FileGlyph(path)).Style(s.Width(14), s.Height(14), s.NoShrink(true))
+		ui.Text(path).Style(s.Font(design.Mono), s.FontSize(10.6), s.FontWeight(500), s.TextColor(design.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1))
+		kit.Tag(fmt.Sprint(row.hits), design.Ink3, design.Inset)
 	})
 	head.Tooltip(workspace.Rel(a.workdir(), path))
-	head.OnClick(func() { a.findFolded[path] = !folded })
+	head.OnClick(a.action(func() { a.findFolded[path] = !folded }))
 	head.PopoverMenu(func(m *ui.Menu) {
-		if m.Item("打开文件").Chosen() {
+		m.Item("打开文件").OnClick(a.action(func() {
 			a.previewFileTab(a.absPath(path), row.line)
-		}
-		if m.Item("加入输入框").Chosen() {
+		}))
+		m.Item("加入输入框").OnClick(a.action(func() {
 			a.mention(a.absPath(path))
-		}
-		if m.Item("复制路径").Chosen() {
+		}))
+		m.Item("复制路径").OnClick(a.action(func() {
 			if err := a.clipboard(workspace.Rel(a.workdir(), a.absPath(path))); err != nil {
 				a.setNotice("复制失败：" + err.Error())
 			} else {
 				a.setNotice("已复制路径")
 			}
-		}
+		}))
 	})
 }
 
-func (a *App) findHit(c *ui.Context, h workspace.Hit) {
-	row := ui.ButtonBase(c).Height(24).FillWidth().Radius(design.RadiusControl).
-		Padding(0, 7, 0, 9).Gap(8).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-	hoverSurface(row, ui.Transparent, design.Hover, design.Hover2)
+func (a *App) findHit(h workspace.Hit) {
+	row := ui.ButtonBase().Style(s.Height(24), s.Width(s.Fill), s.Radius(design.RadiusControl), s.Padding(0, 7, 0, 9), s.Gap(8), s.Cursor(s.CursorPointer), s.Align(s.Center))
+	hoverSurface(row, s.Transparent, design.Hover, design.Hover2)
 	text := strings.TrimRight(h.Text, " \t")
 	text = strings.ReplaceAll(text, "\t", "  ")
 	if len([]rune(text)) > 160 {
 		text = string([]rune(text)[:160]) + "…"
 	}
 	row.Children(func() {
-		ui.Textf(c, "%d", h.Line).Font(design.Mono).FontSize(10).
-			TextColor(design.Ink3).Width(26).TextAlign(ui.End)
-		a.hitLine(c, text)
+		ui.Textf("%d", h.Line).Style(s.Font(design.Mono), s.FontSize(10), s.TextColor(design.Ink3), s.Width(26), s.TextAlign(s.End))
+		a.hitLine(text)
 	})
 	row.Label(fmt.Sprintf("%s:%d", h.Path, h.Line))
 	row.Tooltip(fmt.Sprintf("%s:%d", h.Path, h.Line))
-	row.OnClick(func() { a.previewFileTab(a.absPath(h.Path), h.Line) })
+	row.OnClick(a.action(func() { a.previewFileTab(a.absPath(h.Path), h.Line) }))
 }
 
 // hitLine prints the matching line with its match tinted, so a row of
 // results says why it is there. The word comes from the result, not from
 // the field, so a row still highlights while the next query is typed.
-func (a *App) hitLine(c *ui.Context, text string) {
+func (a *App) hitLine(text string) {
 	trimmed := strings.TrimLeft(text, " ")
 	indent := len(text) - len(trimmed)
 	low := strings.ToLower(trimmed)
@@ -475,8 +482,7 @@ func (a *App) hitLine(c *ui.Context, text string) {
 		i = strings.Index(low, needle)
 	}
 	if i < 0 || a.findOpts.Regex {
-		ui.Text(c, strings.TrimSpace(text)).Font(design.Mono).FontSize(10.5).
-			TextColor(design.Muted).NoWrap().Grow(1)
+		ui.Text(strings.TrimSpace(text)).Style(s.Font(design.Mono), s.FontSize(10.5), s.TextColor(design.Muted), s.NoWrap(true), s.Grow(1))
 		return
 	}
 	pre := trimmed[:i]
@@ -485,14 +491,13 @@ func (a *App) hitLine(c *ui.Context, text string) {
 	if indent > 0 {
 		pre = strings.Repeat(" ", indent) + pre
 	}
-	ui.Row(c).Gap(0).Grow(1).Children(func() {
+	ui.Row().Style(s.Gap(0), s.Grow(1)).Children(func() {
 		if pre != "" {
-			ui.Text(c, pre).Font(design.Mono).FontSize(10.5).TextColor(design.Muted).NoWrap()
+			ui.Text(pre).Style(s.Font(design.Mono), s.FontSize(10.5), s.TextColor(design.Muted), s.NoWrap(true))
 		}
-		ui.Text(c, match).Font(design.Mono).FontSize(10.5).TextColor(design.AccentInk).
-			Background(design.AccentTint).NoWrap()
+		ui.Text(match).Style(s.Font(design.Mono), s.FontSize(10.5), s.TextColor(design.AccentInk), s.Background(design.AccentTint), s.NoWrap(true))
 		if post != "" {
-			ui.Text(c, post).Font(design.Mono).FontSize(10.5).TextColor(design.Muted).NoWrap()
+			ui.Text(post).Style(s.Font(design.Mono), s.FontSize(10.5), s.TextColor(design.Muted), s.NoWrap(true))
 		}
 	})
 }

@@ -31,7 +31,7 @@ func TestNewTaskProjectPicker(t *testing.T) {
 	}
 
 	a.draft = "keep this draft"
-	tt := ui.NewTester(a.home, 1000, 680)
+	tt := ui.NewTester(a.mount(a.home), 1000, 680)
 	if _, ok := tt.Find("选择任务分支"); ok {
 		t.Fatal("branch picker should be hidden before Git initialization")
 	}
@@ -54,6 +54,7 @@ func TestNewTaskProjectPicker(t *testing.T) {
 	a.gitWorkdir = second
 	a.git = workspace.Status{Root: second, Repo: true, Branch: "main"}
 	a.branches = []string{"main", "experiment"}
+	a.refresh()
 	tt.Frame()
 	if err := tt.Click("选择任务分支"); err != nil {
 		t.Fatal(err)

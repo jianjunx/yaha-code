@@ -9,6 +9,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,52 +37,53 @@ func (a *App) refreshUsage() {
 	}()
 }
 
-func (a *App) usageButton(c *ui.Context) {
+func (a *App) usageButton() {
 	remaining := usageRemaining(a.usage)
 	tip := "Codex 用量 · 暂无数据"
 	if remaining >= 0 {
 		tip = fmt.Sprintf("Codex 用量 · 剩余 %.0f%%", remaining)
 	}
-	b := ui.ButtonBase(c).Size(30, 30).Radius(design.RadiusControl).Cursor(ui.CursorPointer).Label("Codex 用量").Tooltip(tip)
-	hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+	b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer)).Label("Codex 用量").Tooltip(tip)
+	hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Icon(c, kit.Usage).FontSize(21).TextColor(design.Ink3).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Icon(kit.Usage).Style(s.FontSize(21), s.TextColor(design.Ink3)).Draw(func(p *ui.Painter, r ui.Rect) {
 			x, y := r.X+r.W/2, r.Y+r.H/2
 			ring := (&ui.Path{}).Circle(x, y, 7.875)
 			p.StrokePath(ring, 1.6, design.LineStrong)
 			if remaining > 0 {
-				p.Transform(ui.Rotation(-90), x, y, func() {
+				p.Transform(ui.Rotation(-90).Around(x, y), func() {
 					p.StrokePath(ring.Trim(0, float32(remaining/100)), 1.6, design.Ink3)
 				})
 			}
 		})
 	})
-	b.OnClick(func() {
+	b.OnClick(a.action(func() {
 		a.usageOpen = !a.usageOpen
 		if a.usageOpen {
 			a.refreshUsage()
 		}
-	})
-	ui.PopoverBase(c, b, &a.usageOpen, func(panel ui.Element) {
-		panel.AttachTo(b, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 6, 6, 0).
-			Width(280).MaxWidthPercent(94).Padding(14)
+	}))
+
+	ui.PopoverBase(b, popoverSignal(&a.usageOpen), func(panel ui.Element) {
+		panel.Style(s.Width(280), s.MaxWidth(s.Percent(94)), s.Padding(14))
 		design.Popover(panel)
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Codex 用量").FontSize(13).FontWeight(600).TextColor(design.Ink).Grow(1)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Text("Codex 用量").Style(s.FontSize(13), s.FontWeight(600), s.TextColor(design.Ink), s.Grow(1))
 				if a.plan() != "" {
-					kit.Tag(c, a.plan(), design.Ink3, design.Inset)
+					kit.Tag(a.plan(), design.Ink3, design.Inset)
 				}
-				kit.IconButtonSized(c, kit.Refresh, 24, 12, design.Ink3, "刷新用量", a.refreshUsage).Disabled(a.usageBusy)
+				kit.IconButtonSized(kit.Refresh, 24, 12, design.Ink3, "刷新用量", a.action(a.refreshUsage)).Disabled(a.usageBusy)
 			})
 			if a.usage.Primary != nil {
-				usageWindow(c, "短期额度", a.usage.Primary)
+				usageWindow("短期额度", a.usage.Primary)
 			}
 			if a.usage.Secondary != nil {
-				usageWindow(c, "长期额度", a.usage.Secondary)
+				usageWindow("长期额度", a.usage.Secondary)
 			}
+
 			if a.usageErr != "" {
-				ui.Text(c, "用量读取失败："+a.usageErr).FontSize(11.5).TextColor(design.RedInk)
+				ui.Text("用量读取失败："+a.usageErr).Style(s.FontSize(11.5), s.TextColor(design.RedInk))
 			} else if a.usage.Primary == nil && a.usage.Secondary == nil {
 				text := "当前账号未提供用量数据"
 				if a.usageBusy {
@@ -89,10 +91,10 @@ func (a *App) usageButton(c *ui.Context) {
 				} else if a.conn != ConnReady {
 					text = "连接 Codex 后可查看用量"
 				}
-				ui.Text(c, text).FontSize(12).TextColor(design.Muted)
+				ui.Text(text).Style(s.FontSize(12), s.TextColor(design.Muted))
 			}
 		})
-	})
+	}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: 6})
 }
 
 // The tighter window limits the usable allowance; -1 means no snapshot yet.
@@ -109,7 +111,7 @@ func usageRemaining(limits codex.RateLimits) float64 {
 	return remaining
 }
 
-func usageWindow(c *ui.Context, label string, window *codex.RateWindow) {
+func usageWindow(label string, window *codex.RateWindow) {
 	if window.WindowDur > 0 {
 		if window.WindowDur%1440 == 0 {
 			label = fmt.Sprintf("%d 天额度", window.WindowDur/1440)
@@ -120,14 +122,15 @@ func usageWindow(c *ui.Context, label string, window *codex.RateWindow) {
 		}
 	}
 	remaining := max(0, min(100, 100-window.UsedPercent))
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Children(func() {
-			ui.Text(c, label).FontSize(12).TextColor(design.Ink2).Grow(1)
-			ui.Text(c, fmt.Sprintf("剩余 %.0f%%", remaining)).FontSize(12).TextColor(design.Ink)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill)).Children(func() {
+			ui.Text(label).Style(s.FontSize(12), s.TextColor(design.Ink2), s.Grow(1))
+			ui.Textf("剩余 %.0f%%", remaining).Style(s.FontSize(12), s.TextColor(design.Ink))
 		})
-		ui.Progress(c, remaining/100).FillWidth().Height(4)
+		ui.ProgressBar(remaining/100).Style(s.Width(s.Fill), s.Height(4))
+
 		if window.ResetsAt > 0 {
-			ui.Text(c, time.Unix(window.ResetsAt, 0).Local().Format("1月2日 15:04 重置")).FontSize(10.5).TextColor(design.Muted)
+			ui.Text(time.Unix(window.ResetsAt, 0).Local().Format("1月2日 15:04 重置")).Style(s.FontSize(10.5), s.TextColor(design.Muted))
 		}
 	})
 }

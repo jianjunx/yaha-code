@@ -47,6 +47,7 @@ func TestTerminalForwardsTypedCharactersAndCompletionToZsh(t *testing.T) {
 	term.Send([]byte("autoload -Uz compinit; compinit -D; zmodload zsh/complist; zstyle ':completion:*' menu select; bindkey '^I' menu-select; PS1='READY> '; print SHELL_READY\r"))
 	wait("SHELL_READY\n")
 	a := New()
+	a.themeMode = "light"
 	a.cwd = dir
 	a.termOpen = true
 	a.conn = ConnReady

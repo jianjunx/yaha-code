@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -170,19 +171,21 @@ func (f turnFileChange) label(path string) string {
 	return path
 }
 
-func changeCounts(c *ui.Context, f turnFileChange) {
+func changeCounts(f turnFileChange) {
 	if f.added > 0 {
-		ui.Textf(c, "+%d", f.added).Font(design.Mono).FontSize(10.5).TextColor(design.GreenInk)
+		ui.Textf("+%d", f.added).Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.GreenInk))
 	}
 	if f.removed > 0 {
-		ui.Textf(c, "-%d", f.removed).Font(design.Mono).FontSize(10.5).TextColor(design.RedInk)
+		ui.Textf("-%d", f.removed).Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.RedInk))
 	}
 }
 
-func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width float32) {
+func (a *App) turnChangeSummary(s *Session, g chatGroup, width float32) {
+
 	const gap = 5
 	measure := func(text, font string, size float32) float32 {
-		w, _ := c.MeasureText(0, ui.Span{Text: text, Font: font, Size: size})
+
+		w := ui.ShapeText(text, style.Of(style.Font(font), style.FontSize(size)), 0).Width
 		return float32(math.Ceil(float64(w)))
 	}
 	files := g.files
@@ -219,9 +222,9 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 		}
 	}
 	expanded := s.output[g.key] && fit < len(files)
-	row := ui.Row(c).Key(g.key).FillWidth().Gap(gap).AlignItems(ui.Center)
+	row := ui.Row().Key(g.key).Style(style.Width(style.Fill), style.Gap(gap), style.Align(style.Center))
 	if expanded {
-		row.Wrap()
+		row.Style(style.Wrap(true))
 	} else if fit < len(files) {
 		fit = max(1, fit)
 		files = files[:fit]
@@ -231,15 +234,15 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 	}
 	row.Children(func() {
 		for i, f := range files {
-			c.Key(i)
-			b := ui.ButtonBase(c).Height(27).Width(widths[i]).Clip().PaddingX(8).Gap(6).AlignItems(ui.Center).Radius(6).Border(1, design.Line).Cursor(ui.CursorPointer).Label(f.label(f.path))
+
+			b := ui.ButtonBase().Key(i).Style(style.Height(27), style.Width(widths[i]), style.Overflow(style.Clip), style.Padding(0, 8, 0, 8), style.Gap(6), style.Align(style.Center), style.Radius(6), style.BorderWidth(1), style.BorderColor(design.Line), style.Cursor(style.CursorPointer)).Label(f.label(f.path))
 			hoverSurface(b, design.Surface, design.Inset, design.Hover)
 			b.Children(func() {
-				ui.Image(c, kit.FileGlyph(f.path)).Size(14, 14).Shrink(0)
-				ui.Text(c, f.label(filepath.Base(f.path))).Font(design.Mono).FontSize(11).TextColor(design.Link).SingleLine().Ellipsis("…").Shrink(1)
-				changeCounts(c, f)
+				ui.Image(kit.FileGlyph(f.path)).Style(style.Width(14), style.Height(14), style.NoShrink(true))
+				ui.Text(f.label(filepath.Base(f.path))).Style(style.Font(design.Mono), style.FontSize(11), style.TextColor(design.Link), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
+				changeCounts(f)
 			})
-			b.OnClick(func() {
+			b.OnClick(a.action(func() {
 				path := f.path
 				if !filepath.IsAbs(path) {
 					root := s.Info.CWD
@@ -261,32 +264,32 @@ func (a *App) turnChangeSummary(c *ui.Context, s *Session, g chatGroup, width fl
 				}
 				a.tabs = append(a.tabs, t)
 				a.activateTab(len(a.tabs) - 1)
-			})
-			ui.TooltipBase(c, b, func(panel ui.Element) { fileChangePanel(c, b, panel, f) })
+			}))
+			ui.TooltipBase(b, f.label(f.path), func(panel ui.Element) { fileChangePanel(panel, f) })
 		}
 		if fit < len(g.files) {
 			label := more(len(g.files) - fit)
 			if expanded {
 				label = "收起"
 			}
-			ui.ButtonBase(c).Label(label).PaddingX(5).Height(27).Center().Cursor(ui.CursorPointer).OnClick(func() {
+			ui.ButtonBase().Label(label).Style(style.Padding(0, 5, 0, 5), style.Height(27), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).OnClick(a.action(func() {
 				if s.output == nil {
 					s.output = make(map[string]bool)
 				}
 				s.output[g.key] = !expanded
-			}).Children(func() { ui.Text(c, label).FontSize(11).TextColor(design.Muted) })
+			})).Children(func() { ui.Text(label).Style(style.FontSize(11), style.TextColor(design.Muted)) })
 		}
 	})
 }
 
-func fileChangePanel(c *ui.Context, anchor, panel ui.Element, f turnFileChange) {
-	panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(4, 0, 0, 0).Width(350).MaxWidthPercent(94).Clip()
+func fileChangePanel(panel ui.Element, f turnFileChange) {
+	panel.Style(style.Width(350), style.MaxWidth(style.Percent(94)), style.Overflow(style.Clip))
 	design.Popover(panel)
 	panel.Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Row(c).FillWidth().Padding(7, 10).Gap(6).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(design.Line).Children(func() {
-				ui.Text(c, f.label(f.path)).Font(design.Mono).FontSize(10.5).TextColor(design.Ink2).Grow(1).SingleLine().Ellipsis("…")
-				changeCounts(c, f)
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(7, 10), style.Gap(6), style.Align(style.Center), style.BorderColor(design.Line), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Text(f.label(f.path)).Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.Ink2), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
+				changeCounts(f)
 			})
 			drawLine := func(i int) {
 				line := f.lines[i]
@@ -301,20 +304,20 @@ func fileChangePanel(c *ui.Context, anchor, panel ui.Element, f turnFileChange) 
 				if len(line) > 0 && strings.ContainsRune("+- ", rune(line[0])) {
 					sign, code = line[:1], line[1:]
 				}
-				ui.Row(c).FillWidth().Background(bg).Padding(2, 10).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, sign).Font(design.Mono).FontSize(11).TextColor(ink).Width(16).Shrink(0)
-					ui.Text(c, code).Font(design.Mono).FontSize(11).TextColor(ink).Grow(1).Shrink(1).SingleLine().Ellipsis("…")
+				ui.Row().Style(style.Width(style.Fill), style.Background(bg), style.Padding(2, 10), style.Align(style.Start)).Children(func() {
+					ui.Text(sign).Style(style.Font(design.Mono), style.FontSize(11), style.TextColor(ink), style.Width(16), style.NoShrink(true))
+					ui.Text(code).Style(style.Font(design.Mono), style.FontSize(11), style.TextColor(ink), style.Grow(1), style.Shrink(1), style.SingleLine(true), style.Ellipsis("…"))
 				})
 			}
 			if len(f.lines) == 0 {
-				ui.Text(c, "无文本差异").Padding(6, 10).FontSize(11).TextColor(design.Muted)
+				ui.Text("无文本差异").Style(style.Padding(6, 10), style.FontSize(11), style.TextColor(design.Muted))
 				return
 			}
 			for i := range min(len(f.lines), 8) {
 				drawLine(i)
 			}
 			if len(f.lines) > 8 {
-				ui.Textf(c, "还有 %d 行", len(f.lines)-8).FontSize(10.5).TextColor(design.Muted).Padding(4, 10)
+				ui.Textf("还有 %d 行", len(f.lines)-8).Style(style.FontSize(10.5), style.TextColor(design.Muted), style.Padding(4, 10))
 			}
 		})
 	})

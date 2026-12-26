@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
@@ -184,9 +185,9 @@ func (a *App) editProvider(p deepseek.Provider, remove bool) {
 	}
 	a.settingsForm = &settingsForm{remove: remove, provider: &providerDraft{p: p, editing: -1, providerType: "自定义 API", protocol: protocol}}
 }
-func (a *App) providerPage(c *ui.Context, raw []codex.Model) {
+func (a *App) providerPage(raw []codex.Model) {
 	if f := a.settingsForm; f != nil && f.provider != nil {
-		a.providerForm(c, f)
+		a.providerForm(f)
 		return
 	}
 	s := &a.providers
@@ -201,112 +202,115 @@ func (a *App) providerPage(c *ui.Context, raw []codex.Model) {
 		}
 		groups[id] = append(groups[id], m)
 	}
-	settingsCard(c, kit.CPU, "模型提供商", func() {
+	settingsCard(kit.CPU, "模型提供商", func() {
 		if s.busy {
-			ui.Spinner(c).Size(16, 16)
+			ui.Spinner().Style(style.Width(16), style.Height(16))
 		} else {
-			kit.IconButton(c, kit.Refresh, "刷新", a.loadProviders).Label("刷新提供商")
+			kit.IconButton(kit.Refresh, "刷新", a.action(a.loadProviders)).Label("刷新提供商")
 		}
-		kit.SecondaryButton(c, "添加提供商", func() {
+		kit.SecondaryButton("添加提供商", a.action(func() {
 			a.editProvider(deepseek.Provider{API: "openai-completions"}, false)
-		}).Disabled(s.busy || s.err != "")
+		})).Disabled(s.busy || s.err != "")
 	}, func() {
 		if s.err != "" {
-			settingsHint(c, s.err)
+			settingsHint(s.err)
 		}
 		if len(models) == 0 {
-			settingsHint(c, "未配置模型时使用 Harness 会话默认值。")
+			settingsHint("未配置模型时使用 Harness 会话默认值。")
 		}
+
 		if options, selected := choice.efforts(dshKind, models); len(options) > 1 {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "推理强度").FontSize(design.SizeMD).TextColor(design.Ink).Grow(1)
-				a.effortSlider(c, dshKind, models, choice)
-				settingsHint(c, engineEffortLabel(dshKind, selected))
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text("推理强度").Style(style.FontSize(design.SizeMD), style.TextColor(design.Ink), style.Grow(1))
+				effort := ui.NewSignal(engineEffortLabel(dshKind, selected))
+				a.effortSlider(dshKind, models, choice, effort)
+				ui.Text(effort).Style(style.FontSize(design.SizeSM), style.TextColor(design.Ink2))
 			})
 		}
-		a.searchSettings(c, len(models), "搜索提供商或模型")
-		for _, p := range providers {
-			label := providerName(p)
-			if label == "" {
-				label = "会话模型"
-			}
-			list := groups[p.ID]
-			search := strings.TrimSpace(a.settingsQuery) != ""
-			if search && !a.matchesSettings(label+" "+p.ID) {
-				list = slices.DeleteFunc(slices.Clone(list), func(m codex.Model) bool { return !a.matchesSettings(m.DisplayName + " " + m.Model) })
-				if len(list) == 0 {
-					continue
+		a.searchSettings(len(models), "搜索提供商或模型", func() {
+			for _, p := range providers {
+				label := providerName(p)
+				if label == "" {
+					label = "会话模型"
 				}
-			}
-			kit.Hairline(c)
-			ui.Column(c).Key(p.ID).Gap(4).Children(func() {
-				open := search || s.expanded == p.ID || p.Source == ""
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					b := ui.ButtonBase(c).Grow(1).Height(36).Gap(8).Justify(ui.Start).Cursor(ui.CursorPointer).Label(label)
-					b.Children(func() {
-						ic := kit.ChevronRight
-						if open {
-							ic = kit.ChevronDown
+				list := groups[p.ID]
+				search := strings.TrimSpace(a.settingsQuery) != ""
+				if search && !a.matchesSettings(label+" "+p.ID) {
+					list = slices.DeleteFunc(slices.Clone(list), func(m codex.Model) bool { return !a.matchesSettings(m.DisplayName + " " + m.Model) })
+					if len(list) == 0 {
+						continue
+					}
+				}
+				kit.Hairline()
+				ui.Column().Key(p.ID).Style(style.Gap(4)).Children(func() {
+					open := search || s.expanded == p.ID || p.Source == ""
+					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						b := ui.ButtonBase().Style(style.Grow(1), style.Height(36), style.Gap(8), style.Justify(style.Start), style.Cursor(style.CursorPointer)).Label(label)
+						b.Children(func() {
+							ic := kit.ChevronRight
+							if open {
+								ic = kit.ChevronDown
+							}
+							ui.Icon(ic).Style(style.FontSize(12), style.TextColor(design.Ink2))
+							ui.Text(label).Style(style.FontSize(design.SizeMD), style.FontWeight(600), style.TextColor(design.Ink), style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(185))
+							if len(list) == 0 && p.Inherited {
+								settingsHint("自动发现")
+							} else {
+								settingsHint(fmt.Sprintf("%d 个模型", len(list)))
+							}
+							if p.Source != "" {
+								source := map[string]string{"home": "共享", "acp": "ACP", "web": "Web", "tui": "TUI"}[p.Source]
+								kit.Tag(source, design.Ink2, design.Field)
+							}
+						})
+						b.OnClick(a.action(func() {
+							if open {
+								s.expanded = ""
+							} else {
+								s.expanded = p.ID
+							}
+						}))
+						if p.Source != "" {
+							kit.QuietButton("连接配置", a.action(func() { a.editProvider(p, false) })).Label("连接配置 " + p.ID).Disabled(s.busy)
+							kit.QuietButton("管理模型", a.action(func() { a.editProviderModels(p, false) })).Label("管理模型 " + p.ID).Disabled(s.busy)
+							if p.ID != officialDSH {
+								kit.IconButton(kit.Trash, "删除提供商", a.action(func() { a.editProvider(p, true) })).Label("删除提供商 " + p.ID).Disabled(s.busy)
+							}
 						}
-						ui.Icon(c, ic).FontSize(12).TextColor(design.Ink2)
-						ui.Text(c, label).FontSize(design.SizeMD).FontWeight(600).TextColor(design.Ink).SingleLine().Ellipsis("…").MaxWidth(185)
-						if len(list) == 0 && p.Inherited {
-							settingsHint(c, "自动发现")
-						} else {
-							settingsHint(c, fmt.Sprintf("%d 个模型", len(list)))
+					})
+					if open {
+						if p.Shadowed {
+							settingsHint("其他配置中有同名提供商，当前仅使用上方来源。")
 						}
 						if p.Source != "" {
-							source := map[string]string{"home": "共享", "acp": "ACP", "web": "Web", "tui": "TUI"}[p.Source]
-							kit.Tag(c, source, design.Ink2, design.Field)
+							ui.Row().Style(style.Padding(0, 14, 0, 14), style.Align(style.Center)).Children(func() {
+								if len(list) == 0 {
+									if p.Inherited {
+										settingsHint("会话启动后自动发现模型。")
+									} else {
+										settingsHint("已保存连接，添加首个模型后自动启用。")
+									}
+								}
+								ui.Spacer().Style(style.Grow(1))
+								kit.SecondaryButton("添加模型", a.action(func() { a.editProviderModels(p, true) })).Label("添加模型 " + p.ID).Disabled(s.busy)
+							})
 						}
-					})
-					b.OnClick(func() {
-						if open {
-							s.expanded = ""
-						} else {
-							s.expanded = p.ID
-						}
-					})
-					if p.Source != "" {
-						kit.QuietButton(c, "连接配置", func() { a.editProvider(p, false) }).Label("连接配置 " + p.ID).Disabled(s.busy)
-						kit.QuietButton(c, "管理模型", func() { a.editProviderModels(p, false) }).Label("管理模型 " + p.ID).Disabled(s.busy)
-						if p.ID != officialDSH {
-							kit.IconButton(c, kit.Trash, "删除提供商", func() { a.editProvider(p, true) }).Label("删除提供商 " + p.ID).Disabled(s.busy)
+						for _, m := range list {
+							name := m.DisplayName
+							if _, short, ok := strings.Cut(name, " / "); ok {
+								name = short
+							}
+							if name == "" {
+								name = m.Model
+							}
+							ui.Column().Key(m.Model).Style(style.Padding(0, 14, 0, 14)).Children(func() {
+								a.settingsRadio(name, "", choice.Model == m.Model, func() { a.setChoice(dshKind, models, engineChoice{Model: m.Model}) })
+							})
 						}
 					}
 				})
-				if open {
-					if p.Shadowed {
-						settingsHint(c, "其他配置中有同名提供商，当前仅使用上方来源。")
-					}
-					if p.Source != "" {
-						ui.Row(c).PaddingX(14).AlignItems(ui.Center).Children(func() {
-							if len(list) == 0 {
-								if p.Inherited {
-									settingsHint(c, "会话启动后自动发现模型。")
-								} else {
-									settingsHint(c, "已保存连接，添加首个模型后自动启用。")
-								}
-							}
-							ui.Spacer(c).Grow(1)
-							kit.SecondaryButton(c, "添加模型", func() { a.editProviderModels(p, true) }).Label("添加模型 " + p.ID).Disabled(s.busy)
-						})
-					}
-					for _, m := range list {
-						name := m.DisplayName
-						if _, short, ok := strings.Cut(name, " / "); ok {
-							name = short
-						}
-						if name == "" {
-							name = m.Model
-						}
-						ui.Column(c).Key(m.Model).PaddingX(14).Children(func() {
-							settingsRadio(c, name, "", choice.Model == m.Model, func() { a.setChoice(dshKind, models, engineChoice{Model: m.Model}) })
-						})
-					}
-				}
-			})
-		}
+			}
+		})
 	})
 }
 
@@ -398,11 +402,11 @@ func (a *App) submitProvider(f *settingsForm, action string) error {
 	return nil
 }
 
-func (a *App) providerForm(c *ui.Context, f *settingsForm) {
+func (a *App) providerForm(f *settingsForm) {
 	d := f.provider
 	p := &d.p
 	if d.picker != nil {
-		a.modelPickerPage(c, f)
+		a.modelPickerPage(f)
 		return
 	}
 	title := "连接配置 · " + providerName(*p)
@@ -415,22 +419,22 @@ func (a *App) providerForm(c *ui.Context, f *settingsForm) {
 	if f.remove {
 		title = "删除提供商"
 	}
-	a.settingsFormCard(c, kit.CPU, title, f, func() {
+	a.settingsFormCard(kit.CPU, title, f, func() {
 		if f.remove {
-			settingsHint(c, "从 Harness 删除「"+providerName(*p)+"」及其模型？凭据会保留。")
+			settingsHint("从 Harness 删除「" + providerName(*p) + "」及其模型？凭据会保留。")
 			if p.Shadowed {
-				settingsHint(c, "删除后将恢复其他来源的同名配置。")
+				settingsHint("删除后将恢复其他来源的同名配置。")
 			}
 			return
 		}
 		builtins := a.providers.data.Builtins
 		builtin := d.preset || p.Source != "" && slices.Contains(builtins, p.ID)
 		if d.models {
-			a.providerModels(c, d, builtin)
+			a.providerModels(d, builtin)
 			return
 		}
 		if p.Source == "" {
-			settingsSelect(c, "提供商", &d.providerType, append([]string{"自定义 API"}, builtins...), func(v string) {
+			a.settingsSelect("提供商", &d.providerType, append([]string{"自定义 API"}, builtins...), func(v string) {
 				d.preset = v != "自定义 API"
 				d.protocol = "自动"
 				d.key = ""
@@ -444,16 +448,17 @@ func (a *App) providerForm(c *ui.Context, f *settingsForm) {
 				*p = deepseek.Provider{ID: v, Inherited: true}
 				d.editing = -1
 			})
-			settingsHint(c, "保存连接后，可在此提供商下添加多个模型。")
+			settingsHint("保存连接后，可在此提供商下添加多个模型。")
 		} else {
-			settingsHint(c, p.ID+"  ·  "+p.Source+"  ·  修改将写回原配置")
+			settingsHint(p.ID + "  ·  " + p.Source + "  ·  修改将写回原配置")
 		}
+
 		if p.ID != officialDSH {
-			ui.Row(c).Gap(10).Children(func() {
+			ui.Row().Style(style.Gap(10)).Children(func() {
 				if p.Source == "" && !builtin {
-					ui.Column(c).Grow(1).Children(func() { settingsInput(c, "提供商 ID", "my-gateway", &p.ID) })
+					ui.Column().Style(style.Grow(1)).Children(func() { a.settingsInput("提供商 ID", "my-gateway", &p.ID) })
 				}
-				ui.Column(c).Grow(1).Children(func() { settingsInput(c, "显示名称", "默认使用提供商 ID", &p.Name) })
+				ui.Column().Style(style.Grow(1)).Children(func() { a.settingsInput("显示名称", "默认使用提供商 ID", &p.Name) })
 			})
 		}
 		if p.ID != officialDSH {
@@ -461,7 +466,7 @@ func (a *App) providerForm(c *ui.Context, f *settingsForm) {
 			if builtin {
 				protocols = append([]string{"自动"}, protocols...)
 			}
-			settingsSelect(c, "API 协议", &d.protocol, protocols, func(v string) {
+			a.settingsSelect("API 协议", &d.protocol, protocols, func(v string) {
 				if v == "自动" {
 					v = ""
 				}
@@ -472,30 +477,30 @@ func (a *App) providerForm(c *ui.Context, f *settingsForm) {
 		if builtin || p.ID == officialDSH {
 			hint = "留空使用默认地址"
 		}
-		settingsInput(c, "基础 URL", hint, &p.URL)
-		ui.Column(c).Gap(6).Children(func() {
+		a.settingsInput("基础 URL", hint, &p.URL)
+		ui.Column().Style(style.Gap(6)).Children(func() {
 			label := "API Key"
 			if p.Ref != "" {
 				label += "  ·  " + p.Ref
 			}
-			settingsHint(c, label)
+			settingsHint(label)
 			hint := "留空沿用 Harness 凭据或环境变量"
 			if p.Stored {
 				hint = "已保存 · 输入新密钥可替换"
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &d.key).Password().Label("输入 API Key").Placeholder(hint).Height(34).Grow(1).FontSize(design.SizeMD)
-				kit.SecondaryButton(c, "测试连接", func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.TextInput(a.inputSignal(&d.key)).Password(true).Placeholder(hint).Label("输入 API Key").Style(style.Height(34), style.Grow(1), style.FontSize(design.SizeMD))
+				kit.SecondaryButton("测试连接", a.action(func() {
 					if err := a.submitProvider(f, "test"); err != nil {
 						f.err = err.Error()
 					}
-				})
+				}))
 			})
 			if p.Source != "" {
-				settingsHint(c, "密钥由 Harness 管理。更换地址前，请确认新地址可信。")
+				settingsHint("密钥由 Harness 管理。更换地址前，请确认新地址可信。")
 			}
 			if d.message != "" {
-				settingsHint(c, d.message)
+				settingsHint(d.message)
 			}
 		})
 	}, func() error {
@@ -530,66 +535,67 @@ func (d *providerDraft) addModel() {
 	d.editing = 0
 	d.advanced = false
 }
-func (a *App) providerModels(c *ui.Context, d *providerDraft, builtin bool) {
+func (a *App) providerModels(d *providerDraft, builtin bool) {
 	p := &d.p
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "模型").FontSize(design.SizeMD).FontWeight(600).TextColor(design.Ink).Grow(1)
+	ui.Row().Style(style.Align(style.Center)).Children(func() {
+		ui.Text("模型").Style(style.FontSize(design.SizeMD), style.FontWeight(600), style.TextColor(design.Ink), style.Grow(1))
 		if (builtin || p.ID == officialDSH) && !p.Inherited {
-			kit.QuietButton(c, "恢复默认", func() { p.Models = nil; p.Inherited = false; d.editing = -1 })
+			kit.QuietButton("恢复默认", a.action(func() { p.Models = nil; p.Inherited = false; d.editing = -1 }))
 		}
-		kit.SecondaryButton(c, "添加模型", func() { a.discoverModels(d, false) })
+		kit.SecondaryButton("添加模型", a.action(func() { a.discoverModels(d, false) }))
 	})
 	if builtin || p.ID == officialDSH {
 		if p.Inherited || len(p.Models) == 0 {
-			settingsHint(c, "使用 Harness 默认目录。修改模型后将使用自定义列表。")
+			settingsHint("使用 Harness 默认目录。修改模型后将使用自定义列表。")
 		}
 	}
 	if !builtin && p.ID != officialDSH && len(p.Models) == 0 {
-		settingsHint(c, "暂无模型。保存后保留连接，添加模型后自动启用。")
+		settingsHint("暂无模型。保存后保留连接，添加模型后自动启用。")
 	}
+
 	for i := range p.Models {
 		m := &p.Models[i]
-		ui.Column(c).Key(i).Gap(8).Children(func() {
+		ui.Column().Key(i).Style(style.Gap(8)).Children(func() {
 			if i == d.editing {
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Column(c).Grow(1).Children(func() { settingsInput(c, "模型 ID", "服务返回的模型 ID", &m.ID) })
-					ui.Column(c).Grow(1).Children(func() { settingsInput(c, "模型名称", "可选", &m.Name) })
+				ui.Row().Style(style.Gap(8)).Children(func() {
+					ui.Column().Style(style.Grow(1)).Children(func() { a.settingsInput("模型 ID", "服务返回的模型 ID", &m.ID) })
+					ui.Column().Style(style.Grow(1)).Children(func() { a.settingsInput("模型名称", "可选", &m.Name) })
 				})
 				if p.ID != officialDSH {
-					modelThinking(c, m, p.API)
+					a.modelThinking(m, p.API)
 				}
 				if d.advanced {
-					ui.Row(c).Gap(8).Children(func() {
-						ui.Column(c).Grow(1).Children(func() { settingsInput(c, "上下文窗口", "默认", &m.ContextWindow) })
-						ui.Column(c).Grow(1).Children(func() { settingsInput(c, "最大输出 Token", "默认", &m.MaxTokens) })
+					ui.Row().Style(style.Gap(8)).Children(func() {
+						ui.Column().Style(style.Grow(1)).Children(func() { a.settingsInput("上下文窗口", "默认", &m.ContextWindow) })
+						ui.Column().Style(style.Grow(1)).Children(func() { a.settingsInput("最大输出 Token", "默认", &m.MaxTokens) })
 					})
 				}
 			}
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 				if i == d.editing {
 					text := "高级参数"
 					if d.advanced {
 						text = "收起参数"
 					}
-					kit.QuietButton(c, text, func() { d.advanced = !d.advanced })
-					ui.Spacer(c).Grow(1)
-					kit.QuietButton(c, "完成", func() { d.editing = -1 }).Disabled(strings.TrimSpace(m.ID) == "")
+					kit.QuietButton(text, a.action(func() { d.advanced = !d.advanced }))
+					ui.Spacer().Style(style.Grow(1))
+					kit.QuietButton("完成", a.action(func() { d.editing = -1 })).Disabled(strings.TrimSpace(m.ID) == "")
 				} else {
 					label := m.ID
 					if m.Name != "" {
 						label = m.Name + " · " + m.ID
 					}
-					ui.Text(c, label).Grow(1).FontSize(design.SizeMD).TextColor(design.Ink).SingleLine().Ellipsis("…")
-					kit.QuietButton(c, "编辑", func() { p.Inherited = false; d.editing = i; d.advanced = false }).Label("编辑模型 " + m.ID)
+					ui.Text(label).Style(style.Grow(1), style.FontSize(design.SizeMD), style.TextColor(design.Ink), style.SingleLine(true), style.Ellipsis("…"))
+					kit.QuietButton("编辑", a.action(func() { p.Inherited = false; d.editing = i; d.advanced = false })).Label("编辑模型 " + m.ID)
 				}
-				kit.IconButton(c, kit.Trash, "删除模型", func() { p.Inherited = false; p.Models = slices.Delete(p.Models, i, i+1); d.editing = -1 }).Label("删除模型 " + m.ID)
+				kit.IconButton(kit.Trash, "删除模型", a.action(func() { p.Inherited = false; p.Models = slices.Delete(p.Models, i, i+1); d.editing = -1 })).Label("删除模型 " + m.ID)
 			})
 		})
 	}
 }
 
-func modelThinking(c *ui.Context, m *deepseek.ProviderModel, api string) {
-	settingsSwitch(c, "思考档位", "仅选择接口支持的档位。关闭后沿用提供商默认设置。", len(m.Efforts) > 0, func(on bool) {
+func (a *App) modelThinking(m *deepseek.ProviderModel, api string) {
+	a.settingsSwitch("思考档位", "仅选择接口支持的档位。关闭后沿用提供商默认设置。", len(m.Efforts) > 0, func(on bool) {
 		m.EffortsChanged = true
 		m.Efforts = nil
 		if on {
@@ -603,14 +609,14 @@ func modelThinking(c *ui.Context, m *deepseek.ProviderModel, api string) {
 	if api == "google-generative-ai" {
 		levels = levels[1:6]
 	}
-	ui.Row(c).Gap(5).Children(func() {
+	ui.Row().Style(style.Gap(5)).Children(func() {
 		for _, level := range levels {
 			active := slices.Contains(m.Efforts, level)
 			label := engineEffortLabel(dshKind, level)
 			if active {
 				label = "✓ " + label
 			}
-			kit.QuietButton(c, label, func() {
+			kit.QuietButton(label, a.action(func() {
 				next := []string{}
 				for _, k := range levels {
 					if slices.Contains(m.Efforts, k) != (k == level) {
@@ -622,7 +628,7 @@ func modelThinking(c *ui.Context, m *deepseek.ProviderModel, api string) {
 				}
 				m.Efforts = next
 				m.EffortsChanged = true
-			}).Tooltip(level).AccessSelected(active)
+			})).Tooltip(level).AccessSelected(active)
 		}
 	})
 }

@@ -22,6 +22,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/workspace"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
@@ -42,7 +43,7 @@ func TestConversationDock(t *testing.T) {
 		"threadId":"chat", "questions":[{"id":"first","question":"First question"},{"id":"second","question":"Second question"}]
 	}`)})
 	a.collapsed = true
-	tt := ui.NewTester(a.chat, 620, 600)
+	tt := ui.NewTester(a.mount(a.chat), 620, 600)
 	form, found := tt.Find("需要你的回答")
 	input, inputFound := tt.Find("描述你要做的事")
 	if !found || !inputFound || form.Y+form.H >= input.Y || input.H < 45 {
@@ -145,14 +146,14 @@ func TestComposerPastesImage(t *testing.T) {
 		t.Fatal("remove button is visible before hover")
 	}
 	checkImagePreview(t, tt, "粘贴的图片")
-	tt.Move(thumb.X+thumb.W/2, thumb.Y+thumb.H/2)
+	tt.MoveTo(ui.Point{X: thumb.X + thumb.W/2, Y: thumb.Y + thumb.H/2})
 	tt.Frame()
 	remove, shown := tt.Find("移除图片")
 	if !shown || math.Abs(float64(remove.Y-thumb.Y+3)) > .5 ||
 		math.Abs(float64(remove.X+remove.W-thumb.X-thumb.W-3)) > .5 {
 		t.Fatalf("remove button should sit in the thumbnail's top-right corner: %+v", remove)
 	}
-	tt.Move(remove.X+remove.W/2, remove.Y+remove.H/2)
+	tt.MoveTo(ui.Point{X: remove.X + remove.W/2, Y: remove.Y + remove.H/2})
 	if err := tt.Click("移除图片"); err != nil {
 		t.Fatal(err)
 	}
@@ -163,11 +164,11 @@ func TestComposerPastesImage(t *testing.T) {
 
 func TestComposerPicker(t *testing.T) {
 	a := New()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Justify(ui.End).Padding(16).Children(func() {
-			a.composer(c)
+	tt := ui.NewTester(a.mount(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.End), style.Padding(16)).Children(func() {
+			a.composer()
 		})
-	}, 620, 470)
+	}), 620, 470)
 	const field = "描述你要做的事"
 	if err := tt.Click(field); err != nil {
 		t.Fatal(err)
@@ -193,6 +194,7 @@ func TestComposerPicker(t *testing.T) {
 
 	tt.Type("查看 @home")
 	a.mentionFiles = []string{"internal/agent/home.go"}
+	a.refresh()
 	tt.Frame()
 	if err := tt.Click("home.go"); err != nil {
 		t.Fatal(err)
@@ -233,7 +235,7 @@ func TestPaneScrollbarsReachDividers(t *testing.T) {
 	if gap := input.X - response.X; !hasResponse || !hasInput || gap < 12 || gap > 18 {
 		t.Fatalf("reply and input no longer share the centered column: reply=%+v, input=%+v", response, input)
 	}
-	tt.Move(windowWidth-12, 60)
+	tt.MoveTo(ui.Point{X: windowWidth - 12, Y: 60})
 	before := tt.Image()
 
 	for _, pane := range []struct {
@@ -244,10 +246,11 @@ func TestPaneScrollbarsReachDividers(t *testing.T) {
 		{"conversation", windowWidth - int(a.panelW+railWidth)},
 		{"explorer", windowWidth - int(railWidth)},
 	} {
-		tt.Move(float32(pane.right-28), 214)
+		tt.MoveTo(ui.Point{X: float32(pane.right - 28), Y: 214})
 		after := tt.Image()
 		changed := 0
-		for y := 68; y < height-76; y++ {
+		// The transcript starts at the end, so its thumb reaches the bottom edge.
+		for y := 68; y < height-4; y++ {
 			if before.RGBAAt(pane.right-2, y) != after.RGBAAt(pane.right-2, y) {
 				changed++
 			}
@@ -268,13 +271,9 @@ func TestConversationScrollsBehindComposer(t *testing.T) {
 		s.Items = append(s.Items, &codex.Item{ID: line, Kind: codex.KindAgentMessage, Text: line, Complete: true})
 	}
 	const height = 520
-	var transcript ui.Rect
-	view := func(c *ui.Context) {
-		a.chat(c)
-		transcript = s.list.Bounds(c)
-	}
-	tt := ui.NewTesterWith(view, 820, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(a.mount(a.chat), 820, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
+	transcript := s.list.Bounds()
 	if transcript.Y+transcript.H != height {
 		t.Fatalf("transcript ends at %v, want the pane bottom", transcript.Y+transcript.H)
 	}
@@ -289,6 +288,9 @@ func TestConversationScrollsBehindComposer(t *testing.T) {
 	checkTail()
 	input, _ := tt.Find("描述你要做的事")
 	a.draft = strings.Repeat("New line\n", 7)
+	a.refresh()
+	tt.Frame()
+	// MyGo publishes the dock size after layout, then applies the padding.
 	tt.Frame()
 	taller, _ := tt.Find("描述你要做的事")
 	if taller.Y >= input.Y {
@@ -297,9 +299,9 @@ func TestConversationScrollsBehindComposer(t *testing.T) {
 	checkTail()
 
 	base := tt.Image()
-	tt.Scroll(410, 180, 0, -350)
+	tt.Scroll(ui.Point{X: 410, Y: 180}, 0, -350)
 	for range 12 {
-		tt.Scroll(410, 180, 0, -4)
+		tt.Scroll(ui.Point{X: 410, Y: 180}, 0, -4)
 		shot := tt.Image()
 		for y := height - 16 - 12; y < height; y++ {
 			for x := int(taller.X) - 15; x < int(taller.X+taller.W)+15; x++ {
@@ -330,7 +332,7 @@ func TestCompletedConversationFoldsTurnProcess(t *testing.T) {
 	a.onNotify("item/started", json.RawMessage(`{"threadId":"chat","turnId":"one","item":{"id":"live","type":"commandExecution","command":"Running command","status":"inProgress"}}`))
 	a.onNotify("item/commandExecution/outputDelta", json.RawMessage(`{"threadId":"chat","turnId":"one","itemId":"live","delta":"Live output"}`))
 	a.onNotify("item/agentMessage/delta", json.RawMessage(`{"threadId":"chat","turnId":"one","itemId":"result","delta":"Final"}`))
-	tt := ui.NewTester(a.chat, 720, 650)
+	tt := ui.NewTester(a.mount(a.chat), 720, 650)
 	if !tt.HasText("Running command") || !tt.HasText("Final") || s.index["result"].Complete {
 		t.Fatalf("live text and tool status were not rendered before completion: %v", tt.Texts())
 	}
@@ -341,6 +343,7 @@ func TestCompletedConversationFoldsTurnProcess(t *testing.T) {
 		t.Fatalf("live command output was not rendered: %v", tt.Texts())
 	}
 	a.onNotify("item/agentMessage/delta", json.RawMessage(`{"threadId":"chat","turnId":"one","itemId":"result","delta":" result"}`))
+	a.refresh()
 	tt.Frame()
 	tt.Advance(time.Second)
 	if !tt.HasText("Final result") || s.index["result"].Complete {
@@ -351,6 +354,7 @@ func TestCompletedConversationFoldsTurnProcess(t *testing.T) {
 		"threadId":"chat", "turn":{"id":"one","status":"completed","durationMs":334000,
 		"items":[{"id":"result","type":"agentMessage","phase":"final_answer","text":"Final result"}]}
 	}`))
+	a.refresh()
 	tt.Frame()
 	if !tt.HasText("Final result") || !tt.HasText("User question") ||
 		tt.HasText("Progress update") || tt.HasText("First command") {
@@ -381,7 +385,7 @@ func TestAsyncFormUsesCardWithoutMarkdownDuplicate(t *testing.T) {
 		"text":"Raw form markdown\n\n- Staging",
 		"questions":[{"title":"Which environment?","options":["Staging","Production"]}]
 	}}`))
-	tt := ui.NewTester(a.chat, 720, 560)
+	tt := ui.NewTester(a.mount(a.chat), 720, 560)
 	if !tt.HasText("Which environment?") || !tt.HasText("Production") || tt.HasText("Raw form markdown") {
 		t.Fatalf("expected only the interactive form, got %v", tt.Texts())
 	}
@@ -394,6 +398,7 @@ func TestAsyncFormUsesCardWithoutMarkdownDuplicate(t *testing.T) {
 		t.Fatalf("wrong async reply: %q", text)
 	}
 	a.resolveAsyncReply(s, text)
+	a.refresh()
 	tt.Frame()
 	if tt.HasText("Which environment?") || tt.HasText("Raw form markdown") {
 		t.Fatalf("answered form stayed visible: %v", tt.Texts())
@@ -412,7 +417,7 @@ func TestWriterBusyConversationKeepsDraft(t *testing.T) {
 	if a.draft != "keep this draft" {
 		t.Fatal("read-only send discarded the draft")
 	}
-	tt := ui.NewTester(a.chat, 680, 480)
+	tt := ui.NewTester(a.mount(a.chat), 680, 480)
 	if !tt.HasText("Saved reply") || !tt.HasText("重试连接") {
 		t.Fatalf("missing read-only history or retry: %v", tt.Texts())
 	}
@@ -486,9 +491,9 @@ func TestUserMessageShowsImageAndQuotedFormReply(t *testing.T) {
 func checkImagePreview(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	thumb, _ := tt.Find(label)
-	tt.Move(thumb.X+thumb.W/2, thumb.Y+thumb.H/2)
+	tt.MoveTo(ui.Point{X: thumb.X + thumb.W/2, Y: thumb.Y + thumb.H/2})
 	tt.Advance(time.Second)
-	if _, found := tt.Find("图片预览"); found || tt.Cursor() != ui.CursorPointer {
+	if _, found := tt.Find("图片预览"); found || tt.Cursor() != style.CursorPointer {
 		t.Fatal("thumbnail should show a pointer without opening on hover")
 	}
 	if err := tt.Click(label); err != nil {
@@ -535,7 +540,7 @@ func checkImagePreview(t *testing.T, tt *ui.Tester, label string) {
 
 func TestDollarPickerTab(t *testing.T) {
 	a := New()
-	tt := ui.NewTester(a.composer, 620, 470)
+	tt := ui.NewTester(a.mount(a.composer), 620, 470)
 	if err := tt.Click("描述你要做的事"); err != nil {
 		t.Fatal(err)
 	}
@@ -565,12 +570,12 @@ func TestConversationTableUsesAvailableWidth(t *testing.T) {
 		Text: "| 模块 | 检查结果 |\n| --- | --- |\n| 搜索 | " +
 			strings.Repeat("长内容应该利用对话可用的宽度。", 7) + " |",
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.agentRow(c, s, message) }, 480, 360)
+	tt := ui.NewTester(a.mount(func() { a.agentRow(s, message) }), 480, 360)
 	narrow, ok := tt.Find("检查结果")
 	if !ok {
 		t.Fatal("missing table header")
 	}
-	tt.SetSize(780, 360)
+	tt.Resize(780, 360)
 	tt.Frame()
 	wide, ok := tt.Find("检查结果")
 	if !ok || wide.W < narrow.W+140 {
@@ -608,7 +613,7 @@ func TestReplyImages(t *testing.T) {
 			if tc.item.Complete {
 				s.finishedTurns = map[string]finishedTurn{"": {status: "completed"}}
 			}
-			tt := ui.NewTester(a.chat, 740, 620)
+			tt := ui.NewTester(a.mount(a.chat), 740, 620)
 			for deadline := time.Now().Add(time.Second); ; {
 				tt.Advance(50 * time.Millisecond)
 				if r, ok := tt.Find(tc.label); ok && r.W == 360 && r.X+r.W <= 740 && math.Abs(float64(r.W/r.H-2)) < 0.05 &&
@@ -635,7 +640,7 @@ func TestMissingReplyImage(t *testing.T) {
 	s := a.ensureSession(codex.SessionInfo{ID: "images", CWD: t.TempDir()})
 	a.current = s
 	s.Items = []*codex.Item{{ID: "missing", Kind: codex.KindAgentMessage, Text: "![截图](lost.png)", Complete: true}}
-	tt := ui.NewTester(a.chat, 740, 620)
+	tt := ui.NewTester(a.mount(a.chat), 740, 620)
 	for deadline := time.Now().Add(time.Second); !tt.HasText("截图 · 图片不可用"); {
 		if time.Now().After(deadline) {
 			t.Fatal(tt.Texts())
@@ -656,7 +661,7 @@ func TestReplyImageBounds(t *testing.T) {
 		}
 		source := messageAttachment{name: "测试图", url: "data:image/png;base64," + base64.StdEncoding.EncodeToString(data.Bytes())}
 		a := New()
-		tt := ui.NewTester(func(c *ui.Context) { a.replyImage(c, source) }, 700, 500)
+		tt := ui.NewTester(func() { a.replyImage(source) }, 700, 500)
 		for deadline := time.Now().Add(time.Second); ; {
 			tt.Frame()
 			if r, ok := tt.Find(source.name); ok {
@@ -670,5 +675,37 @@ func TestReplyImageBounds(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
+	}
+}
+
+func TestConversationKeepsReadingPositionOnUpdate(t *testing.T) {
+	a := New()
+	a.collapsed = true
+	s := a.ensureSession(codex.SessionInfo{ID: "scroll"})
+	a.current = s
+	for i := range 50 {
+		text := fmt.Sprintf("Message %d", i)
+		s.Items = append(s.Items, &codex.Item{ID: text, Kind: codex.KindAgentMessage, Text: text, Complete: true})
+	}
+	tt := ui.NewTesterWith(a.mount(a.chat), 780, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 300, Y: 200}, 0, -500)
+	tt.Frame()
+	if s.list.AtEnd() {
+		t.Fatal("transcript did not move away from the end")
+	}
+	first, _ := s.list.Visible()
+	label := s.Items[first+1].Text
+	before, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("could not find %s before update", label)
+	}
+	s.Items = append(s.Items, &codex.Item{ID: "new", Kind: codex.KindAgentMessage, Text: "New response"})
+	a.refresh()
+	tt.Frame()
+	tt.Frame()
+	after, ok := tt.Find(label)
+	if !ok || math.Abs(float64(after.Y-before.Y)) > 1 {
+		t.Fatalf("%s moved from %v to %v", label, before, after)
 	}
 }

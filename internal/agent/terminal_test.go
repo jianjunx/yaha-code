@@ -47,7 +47,10 @@ func termApp(t *testing.T) (*App, *ui.Tester) {
 func TestShellTakesTheKeyboardWhenItOpens(t *testing.T) {
 	a, tt := termApp(t)
 	a.termOpen = false
+	a.refresh()
+	tt.Frame()
 	a.toggleTerminal()
+	a.refresh()
 	tt.Frame()
 	if active, _ := tt.TextInputActive(); !active {
 		t.Fatal("opening the drawer did not focus the terminal")
@@ -89,9 +92,9 @@ func TestTerminalMouseSelectionCopiesText(t *testing.T) {
 	left := area.X + 10
 	cell := (caret.X - left) / float32(len("copy these words"))
 	y := caret.Y + caret.H/2
-	tt.Press(left+cell*.1, y)
-	tt.Move(left+cell*3.9, y)
-	tt.Release(left+cell*3.9, y)
+	tt.Press(ui.Point{X: left + cell*.1, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: left + cell*3.9, Y: y})
+	tt.Release(ui.Point{X: left + cell*3.9, Y: y})
 	tt.Key(ui.Cmd, ui.KeyC)
 	if got := tt.Clipboard(); got != "copy" {
 		t.Fatalf("selected text copied as %q", got)

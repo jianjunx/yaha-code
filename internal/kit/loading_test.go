@@ -5,13 +5,14 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/design"
 )
 
 func TestFlowMovesLeftToRightAndRespectsReducedMotion(t *testing.T) {
 	design.SetMode(false)
-	tt := ui.NewTester(func(c *ui.Context) { Flow(ui.Box(c).Size(200, 26).Background(design.Surface)) }, 200, 26)
+	tt := ui.NewTester(func() { Flow(ui.Box().Style(s.Width(200), s.Height(26), s.Background(design.Surface))) }, 200, 26)
 	center := func() float64 {
 		shot := tt.Image()
 		surface := design.Surface.SRGB()
@@ -45,7 +46,7 @@ func TestFlowMovesLeftToRightAndRespectsReducedMotion(t *testing.T) {
 
 func TestLoadingStateHasPixelMotionAndElapsedTime(t *testing.T) {
 	design.SetMode(false)
-	tt := ui.NewTester(func(c *ui.Context) { LoadingState(c, "正在思考…", time.Time{}) }, 300, 45)
+	tt := ui.NewTester(func() { LoadingState("正在思考…", time.Time{}) }, 300, 45)
 	if !tt.HasText("正在思考…") || !tt.HasText("0.0s") {
 		t.Fatalf("missing loading state: %v", tt.Texts())
 	}
@@ -62,8 +63,8 @@ func TestLoadingStateHasPixelMotionAndElapsedTime(t *testing.T) {
 
 func TestThinkingStarTwinklesAndRespectsReducedMotion(t *testing.T) {
 	design.SetMode(false)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ThinkingState(c, "正在思考…", time.Time{})
+	tt := ui.NewTester(func() {
+		ThinkingState("正在思考…", time.Time{})
 	}, 300, 45)
 	starCenter := func() [4]uint8 {
 		p := tt.Image().RGBAAt(7, 16)

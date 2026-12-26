@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -136,13 +136,14 @@ func messageIcon(size float32, glyph *ui.SVG, art ui.ImageSource) markdown.Inlin
 	}}
 }
 
-func (a *App) messageText(c *ui.Context, cwd, text string, refs []codex.UserPart) {
+func (a *App) messageText(cwd, text string, refs []codex.UserPart) {
 	chips := messageChips(text, refs)
+
 	if len(chips) == 0 {
-		ui.Text(c, text).FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable()
+		ui.Text(text).Style(s.FontSize(14), s.TextColor(design.Text), s.LineHeight(1.55)).Selectable()
 		return
 	}
-	a.drawMessageChips(c, cwd, text, chips)
+	a.drawMessageChips(cwd, text, chips)
 }
 
 // A run is either ordinary formatted prose or one inline reference.
@@ -172,56 +173,45 @@ func appendMessageRuns(runs []messageRun, text string, chips []composerChip, sty
 	return runs
 }
 
-func (a *App) drawMessageChips(c *ui.Context, cwd, text string, chips []composerChip) {
-	a.drawMessageRuns(c, cwd, messageRuns(text, chips, ui.Span{}))
+func (a *App) drawMessageChips(cwd, text string, chips []composerChip) {
+	a.drawMessageRuns(cwd, messageRuns(text, chips, ui.Span{}))
 }
 
-func (a *App) drawMessageRuns(c *ui.Context, cwd string, runs []messageRun) {
-	icons := make(map[int]markdown.InlineObject)
-	services := c.Services()
-	ui.Text(c, "").FontSize(14).TextColor(design.Text).LineHeight(1.55).Selectable().DrawObjects(func(p *ui.Painter, at int, r ui.Rect) {
-		if icon, ok := icons[at]; ok {
-			icon.Draw(p, r)
-		}
-	}).Children(func() {
-		pos := 0
-		for _, run := range runs {
-			ch := run.chip
-			if ch.kind == "" {
-				ui.RichText(c, run.span)
-				pos += utf8.RuneCountInString(run.span.Text)
-				continue
-			}
-			visual := ch
-			if ch.kind == "file" {
-				if path, _ := conversationFile(cwd, ch.target); path != "" {
-					visual.target = path
+func (a *App) drawMessageRuns(cwd string, runs []messageRun) {
+	services := ui.Current()
+	ui.Column().Selectable().Children(func() {
+		ui.RichText(func() {
+			for _, run := range runs {
+				ch := run.chip
+				if ch.kind == "" {
+					ui.Spans([]ui.Span{run.span})
+
+					continue
+				}
+				visual := ch
+				if ch.kind == "file" {
+					if path, _ := conversationFile(cwd, ch.target); path != "" {
+						visual.target = path
+					}
+				}
+				label, glyph, art := chipAppearance(visual, a.linkPreviews[ch.target])
+				icon := messageIcon(14, glyph, art)
+				glyphBox := ui.Box().Style(s.Width(icon.Width), s.Height(icon.Height+icon.Depth), s.BaselineShift(-icon.Depth)).Draw(icon.Draw).AccessHidden(true)
+				el := ui.Text("\u2060"+label).Label(label).Style(run.span.Style, s.TextColor(design.Link), s.Padding(0, 4, 0, 4))
+				clickable := ch.kind == "file" || ch.kind == "link" || ch.kind == "skill" && (filepath.IsAbs(ch.target) || strings.HasPrefix(ch.target, "file:"))
+				if clickable {
+					open := a.action(func() { a.openConversationLink(services, cwd, ch.target) })
+					menu := func(m *ui.Menu) { a.conversationLinkMenu(m, services, cwd, ch.target) }
+					glyphBox.Style(s.Cursor(s.CursorPointer)).Tooltip(ch.target).OnClick(open).ContextMenu(menu)
+					el.Role(ui.RoleLink).Focusable().Style(s.Cursor(s.CursorPointer), s.Hover(s.DottedUnderline(true), s.DecorationThickness(1))).Tooltip(ch.target).OnClick(open).ContextMenu(menu)
 				}
 			}
-			label, glyph, art := chipAppearance(visual, a.linkPreviews[ch.target])
-			icons[pos] = messageIcon(14, glyph, art)
-			el := ui.Text(c, "").Label(label).TextColor(design.Link).PaddingX(4)
-			clickable := ch.kind == "file" || ch.kind == "link" || ch.kind == "skill" && (filepath.IsAbs(ch.target) || strings.HasPrefix(ch.target, "file:"))
-			if clickable {
-				el.Role(ui.RoleLink).Focusable().Cursor(ui.CursorPointer).Tooltip(ch.target).OnClick(func() { a.openConversationLink(services, cwd, ch.target) })
-				el.ContextMenu(func(m *ui.Menu) {
-					a.conversationLinkMenu(m, services, cwd, ch.target)
-				})
-			}
-			textSpan := run.span
-			textSpan.Text = "\u2060" + label
-			textSpan.DottedUnderline = clickable && el.Hovered()
-			textSpan.DecorationThickness = 1
-			el.Children(func() {
-				ui.RichText(c, ui.Span{Text: "\uFFFC", ObjectWidth: 18, ObjectHeight: 12, ObjectDescent: 2}, textSpan)
-			})
-			pos += 2 + utf8.RuneCountInString(label)
-		}
+		}).Style(s.FontSize(14), s.TextColor(design.Text), s.LineHeight(1.55))
 	})
 }
 
 // Scan prose for references while preserving inline formatting around links.
-func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, i int, refs []codex.UserPart) bool {
+func (a *App) referenceParagraph(cwd string, d *parser.Document, i int, refs []codex.UserPart) bool {
 	if d.Block(i).Kind != parser.Paragraph {
 		return false
 	}
@@ -250,10 +240,7 @@ func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, 
 				switch n.Kind {
 				case parser.Code:
 					span.Text = n.Text
-					span.Font = design.Mono
-					span.Size = 12
-					span.Background = design.Inset
-					span.Radius = 3
+					span.Style = s.Of(span.Style, s.Font(design.Mono), s.FontSize(12), s.Background(design.Inset), s.Radius(3))
 				case parser.LineBreak:
 					span.Text = "\n"
 				case parser.SoftBreak:
@@ -264,11 +251,11 @@ func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, 
 				nested := style
 				switch n.Kind {
 				case parser.Strong:
-					nested.Weight = 600
+					nested.Style = s.Of(nested.Style, s.FontWeight(600))
 				case parser.Emphasis:
-					nested.Italic = true
+					nested.Style = s.Of(nested.Style, s.Italic(true))
 				case parser.Strikethrough:
-					nested.Strikethrough = true
+					nested.Style = s.Of(nested.Style, s.Strikethrough(true))
 				}
 				if !appendInlines(k+1, n.Next, nested) {
 					return false
@@ -315,7 +302,7 @@ func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, 
 		return false
 	}
 	if len(images) == 0 {
-		a.drawMessageRuns(c, cwd, runs)
+		a.drawMessageRuns(cwd, runs)
 		return true
 	}
 	drawText := func(part []messageRun) {
@@ -326,14 +313,14 @@ func (a *App) referenceParagraph(c *ui.Context, cwd string, d *parser.Document, 
 			part = part[:len(part)-1]
 		}
 		if len(part) > 0 {
-			a.drawMessageRuns(c, cwd, part)
+			a.drawMessageRuns(cwd, part)
 		}
 	}
 	start := 0
-	for index, img := range images {
+	for _, img := range images {
 		drawText(runs[start:img.at])
-		c.Key(index)
-		a.replyImage(c, img.source)
+
+		a.replyImage(img.source)
 		start = img.at
 	}
 	drawText(runs[start:])

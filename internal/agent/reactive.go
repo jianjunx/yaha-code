@@ -1,0 +1,125 @@
+package agent
+
+import (
+	"my-codex/internal/design"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// The existing session and workspace models are also used outside the UI.
+// Publish changes after a command or a window update finishes mutating them.
+func (a *App) refresh() {
+	if a.revision != nil {
+		a.revision.Set(a.revision.Peek() + 1)
+	}
+}
+
+func (a *App) action(fn func()) func() {
+	if fn == nil {
+		return nil
+	}
+	revision := a.revision
+	return func() {
+		fn()
+		if revision != nil {
+			revision.Set(revision.Peek() + 1)
+		} else {
+			a.refresh()
+		}
+	}
+}
+
+func (a *App) shortcut(mods ui.Modifiers, key ui.Key, fn func()) {
+	ui.Shortcut(mods, key, a.action(fn))
+}
+
+func (a *App) view() {
+	a.mount(a.windowContent)()
+}
+
+func (a *App) mount(component func()) func() {
+	return func() {
+		revision := ui.NewSignal(uint64(0))
+		a.revision = revision
+		fold := ui.AnimateTo(func() float32 {
+			revision.Get()
+			if a.collapsed {
+				return 1
+			}
+			return 0
+		}, design.EaseInOut)
+		// Keep the rail stationary. Only the clipped panel width and content
+		// pose follow these animations, so typing never remounts a tool.
+		open := ui.AnimateTo(func() float32 {
+			revision.Get()
+			if a.panel == PanelNone {
+				return 0
+			}
+			return 1
+		}, design.EaseInOut)
+		swap := ui.NewAnimated(1, design.EaseOut)
+		ui.Watch(func() Panel { revision.Get(); return a.panel }, func(next, prev Panel) {
+			if next != PanelNone && prev != PanelNone {
+				swap.Jump(0)
+				swap.Set(1)
+			} else {
+				swap.Jump(1)
+			}
+		})
+		// Only structural changes rebuild this subtree. In particular a focused
+		// widget reading selection or scroll state must not subscribe the window.
+		c := ui.Current()
+		type layout struct {
+			revision         uint64
+			fold             float32
+			size             ui.Size
+			bar              ui.TitleBar
+			vibrancy, active bool
+		}
+		ui.DynamicOn(func() layout {
+			return layout{
+				revision: revision.Get(), fold: fold.Get(), size: c.Size().Get(),
+				bar: c.TitleBar().Get(), vibrancy: c.Vibrancy().Get(), active: c.WindowActive().Get(),
+			}
+		}, func(layout) {
+			a.revision, a.sidebarAnimation = revision, fold
+			a.panelOpen, a.panelSwap = open, swap
+			component()
+		})
+	}
+}
+
+func scrollState(slot **ui.ScrollState) *ui.ScrollState {
+	if *slot == nil {
+		*slot = ui.NewScrollState()
+	}
+	return *slot
+}
+
+// DynamicOn mounts a replacement before disposing the previous subtree.
+// Reuse the signal across that overlap so MyGo can carry the selection
+// and edit history forward. An external model edit starts a new history.
+type inputBinding struct {
+	value *ui.Signal[string]
+	users int
+}
+
+func (a *App) inputSignal(field *string) *ui.Signal[string] {
+	if a.inputs == nil {
+		a.inputs = make(map[*string]*inputBinding)
+	}
+	binding := a.inputs[field]
+	if binding == nil || binding.value.Peek() != *field {
+		binding = &inputBinding{value: ui.NewSignal(*field)}
+		a.inputs[field] = binding
+	}
+	binding.users++
+	ui.Watch(binding.value.Get, func(v, _ string) { *field = v })
+	ui.OnCleanup(func() {
+		binding.users--
+		if binding.users == 0 && a.inputs[field] == binding {
+			delete(a.inputs, field)
+		}
+	})
+	return binding.value
+}

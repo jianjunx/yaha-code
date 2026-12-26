@@ -24,7 +24,7 @@ func newSettingsWindow(t *testing.T, installed ...agentapi.Kind) (*App, *ui.Test
 	a.agent = pickAgent(agentapi.KindNone, a.backends)
 	a.cli = a.backends[a.agent]
 	a.openSettings(settingsAppearance)
-	tt := ui.NewTester(a.settingsModal, 960, 560)
+	tt := ui.NewTester(a.mount(a.settingsModal), 960, 560)
 	tt.Frame()
 	return a, tt
 }
@@ -48,17 +48,20 @@ func TestSettingsInstalledAgentNavigation(t *testing.T) {
 		}
 	}
 	a.backends[agentapi.KindDeepSeek] = stubEngine{agentapi.KindDeepSeek}
+	a.refresh()
 	tt.Frame()
 	clickSetting(t, tt, "DeepSeek Harness")
 	if tt.HasText("Codex") || tt.HasText("Claude Code") || tt.HasText("钩子") || !tt.HasText("MCP") || !tt.HasText("Skills") {
 		t.Fatal(tt.Texts())
 	}
 	a.backends[agentapi.KindCodex] = stubEngine{agentapi.KindCodex}
+	a.refresh()
 	tt.Frame()
 	if a.settingsEngine(a.settingsTab) != agentapi.KindDeepSeek || !tt.HasText("Codex") {
 		t.Fatal("installing another agent changed the selected settings page")
 	}
 	delete(a.backends, agentapi.KindDeepSeek)
+	a.refresh()
 	tt.Frame()
 	if a.settingsTab != settingsAppearance || tt.HasText("DeepSeek Harness") {
 		t.Fatal("stale settings page after engine disappeared")
@@ -135,7 +138,7 @@ func TestSettingsCodexToolsUseCodexBackend(t *testing.T) {
 		t.Fatal("Codex settings and active conversation clients must be independent")
 	}
 	a.hookReview = &hookReview{root: a.cwd, local: true, settings: true}
-	chip := ui.NewTester(a.hookChip, 500, 100)
+	chip := ui.NewTester(a.mount(a.hookChip), 500, 100)
 	if _, visible := chip.Find("项目钩子"); visible {
 		t.Fatal("Codex hooks shown in Claude Code composer")
 	}
@@ -183,7 +186,7 @@ func TestSettingsDeepSeekPermissions(t *testing.T) {
 	if restored.dshMode != "workspace-write" {
 		t.Fatal("permission leaked into another project")
 	}
-	chip := ui.NewTester(a.permissionChip, 380, 220)
+	chip := ui.NewTester(a.mount(a.permissionChip), 380, 220)
 	chip.Frame()
 	clickSetting(t, chip, "权限模式")
 	if chip.HasText("帮我批准") {
@@ -203,5 +206,27 @@ func TestSettingsDeepSeekPermissions(t *testing.T) {
 	b.restoreProjectOptions(a.cwd)
 	if b.dshMode != "inherit" {
 		t.Fatal("lost explicit follow DSH choice")
+	}
+}
+
+func TestSettingsDraftSurvivesBackgroundRefresh(t *testing.T) {
+	a, tt := newSettingsWindow(t, agentapi.KindClaude)
+	clickSetting(t, tt, "Claude Code")
+	clickSetting(t, tt, "添加模型")
+	clickSetting(t, tt, "输入显示名称")
+	tt.Type("AB")
+	tt.Key(0, ui.KeyLeft)
+	for range 3 {
+		a.refresh()
+		tt.Frame()
+	}
+	tt.Type("中")
+	if got := a.settingsForm.name; got != "A中B" {
+		t.Fatalf("draft or caret lost after refresh: %q", got)
+	}
+	field := &a.settingsForm.name
+	clickSetting(t, tt, "取消")
+	if a.inputs[field] != nil {
+		t.Fatal("discarded form still owns an input binding")
 	}
 }

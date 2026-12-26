@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *App) openConversationLink(services ui.Services, cwd, destination string) {
+func (a *App) openConversationLink(services *ui.Context, cwd, destination string) {
 	link, err := url.Parse(destination)
 	if err == nil {
 		switch link.Scheme {
@@ -24,23 +24,23 @@ func (a *App) openConversationLink(services ui.Services, cwd, destination string
 	}
 }
 
-func (a *App) conversationLinkMenu(m *ui.Menu, services ui.Services, cwd, destination string) {
+func (a *App) conversationLinkMenu(m *ui.Menu, services *ui.Context, cwd, destination string) {
 	switch messageLinkKind(destination) {
 	case "link":
-		if m.Item("复制链接地址").Chosen() {
+		m.Item("复制链接地址").OnClick(a.action(func() {
 			services.WriteClipboard(destination)
-		}
+		}))
 		if u, err := url.Parse(destination); err == nil && webAddress(u) && a.linkPreviews[destination] == nil {
-			if m.Item("获取网页标题和图标").Chosen() {
+			m.Item("获取网页标题和图标").OnClick(a.action(func() {
 				a.sitePreview(destination)
-			}
+			}))
 		}
 		m.Separator()
 	case "file", "skill":
 		if path, _ := conversationFile(cwd, destination); path != "" {
-			if m.Item(revealFileLabel()).Chosen() {
+			m.Item(revealFileLabel()).OnClick(a.action(func() {
 				a.revealFile(path)
-			}
+			}))
 			m.Separator()
 		}
 	}

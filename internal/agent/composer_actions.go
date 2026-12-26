@@ -14,6 +14,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -162,7 +163,7 @@ func (a *App) composerPickerKey(key ui.Key, mods ui.Modifiers) bool {
 	return true
 }
 
-func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
+func (a *App) composerPicker(anchor ui.Element) {
 	if !a.pickerOpen {
 		return
 	}
@@ -180,15 +181,24 @@ func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
 	if filePicker {
 		title = "引用文件"
 	}
-	panel := ui.PopoverBase(c, anchor, &a.pickerOpen, func(panel ui.Element) {
-		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 16, 0).
-			Width(360).MaxWidthPercent(94).Padding(5)
+
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if !v {
+			a.pickerIndex = 0
+			a.pickerOpen = false
+		}
+	})
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		panel.Style(s.Width(360), s.MaxWidth(s.Percent(94)), s.Padding(5))
 		design.Popover(panel)
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Text(c, title).FontSize(11).FontWeight(600).TextColor(design.Muted).Padding(5, 8, 4, 8)
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			ui.Text(title).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(design.Muted), s.Padding(5, 8, 4, 8))
+
 			if dollar && len(options) == 0 {
-				ui.Text(c, a.dollars.status()).FontSize(12).TextColor(design.Muted).Padding(3, 8, 6, 8)
+				ui.Text(a.dollars.status()).Style(s.FontSize(12), s.TextColor(design.Muted), s.Padding(3, 8, 6, 8))
 			}
+
 			if filePicker && len(options) == 1 {
 				status := "未找到匹配文件"
 				if a.mentionBusy {
@@ -197,45 +207,49 @@ func (a *App) composerPicker(c *ui.Context, anchor ui.Element) {
 				if !a.mentionBusy && a.mentionIndex.err != nil {
 					status = "文件索引未完整加载，请刷新项目后重试"
 				}
-				ui.Text(c, status).FontSize(12).TextColor(design.Muted).Padding(3, 8, 6, 8)
+				ui.Text(status).Style(s.FontSize(12), s.TextColor(design.Muted), s.Padding(3, 8, 6, 8))
 			}
-			if a.pickerReveal {
-				a.pickerList.ScrollIntoView(min(a.pickerIndex, max(0, len(options)-1)))
-				a.pickerReveal = false
+			indices := make([]int, len(options))
+			for i := range indices {
+				indices[i] = i
 			}
-			ui.List(c, &a.pickerList, len(options), func(i int) {
+			list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 				option := options[i]
 				selected := i == a.pickerIndex
-				row := ui.ButtonBase(c).Height(32).FillWidth().PaddingX(8).Gap(8).
-					AlignItems(ui.Center).Justify(ui.Start).Radius(design.RadiusControl).KeepFocus().Cursor(ui.CursorPointer)
-				rest := ui.Transparent
+				row := ui.ButtonBase().Style(s.Height(32), s.Width(s.Fill), s.Padding(0, 8, 0, 8), s.Gap(8), s.Align(s.Center), s.Justify(s.Start), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer)).KeepFocus()
+				rest := s.Transparent
 				if selected {
 					rest = design.AccentTint
 				}
 				hoverSurface(row, rest, design.Hover, design.Hover2)
-				row.Label(option.label).AccessSelected(selected).OnClick(func() { a.chooseComposerOption(option) })
+				row.Label(option.label).AccessSelected(selected).OnClick(a.action(func() { a.chooseComposerOption(option) }))
 				row.Children(func() {
 					if filePicker && option.icon != kit.Folder {
-						ui.Image(c, option.icon).Size(14, 14)
+						ui.Image(option.icon).Style(s.Width(14), s.Height(14))
 					} else {
-						ui.Icon(c, option.icon).FontSize(13).TextColor(design.Ink3)
+						ui.Icon(option.icon).Style(s.FontSize(13), s.TextColor(design.Ink3))
 					}
-					title := ui.Text(c, option.label).FontSize(12.5).TextColor(design.Ink).SingleLine().Ellipsis("…").Shrink(1)
+					title := ui.Text(option.label).Style(s.FontSize(12.5), s.TextColor(design.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1))
+
 					if option.detail != "" {
-						title.MaxWidthPercent(60)
-						ui.Text(c, option.detail).FontSize(11.5).TextColor(design.Muted).SingleLine().Ellipsis("…").Shrink(1).Grow(1)
+						title.Style(s.MaxWidth(s.Percent(60)))
+						ui.Text(option.detail).Style(s.FontSize(11.5), s.TextColor(design.Muted), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.Grow(1))
 					}
 				})
-			}).Height(min(float32(len(options)*34), 236)).FillWidth().Gap(2)
-			if dollar && len(options) > 0 && (a.dollars.loading > 0 || a.dollars.failed) {
-				ui.Text(c, a.dollars.status()).FontSize(11).TextColor(design.Muted).Padding(3, 8, 4, 8)
+			}).Style(s.Height(min(float32(len(options)*34), 236)), s.Width(s.Fill), s.Gap(2)).KeepFocus()
+			if a.pickerReveal {
+				a.pickerList = nil
 			}
-
+			list.TrackScroll(scrollState(&a.pickerList))
+			if a.pickerReveal && len(options) > 0 {
+				list.Reveal(min(a.pickerIndex, len(options)-1), 0, 32)
+				a.pickerReveal = false
+			}
+			if dollar && len(options) > 0 && (a.dollars.loading > 0 || a.dollars.failed) {
+				ui.Text(a.dollars.status()).Style(s.FontSize(11), s.TextColor(design.Muted), s.Padding(3, 8, 4, 8))
+			}
 		})
-	})
-	if panel.Dismissed() {
-		a.pickerIndex = 0
-	}
+	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 16})
 }
 
 type hookReview struct {
@@ -403,10 +417,10 @@ func (a *App) writeHookState(review *hookReview, hook hookEntry, value map[strin
 	}()
 }
 
-func (a *App) hookSwitch(c *ui.Context, review *hookReview, hook hookEntry) {
-	extensionSwitch(c, hookEventLabel(hook.EventName)+" 启用", hook.active(), review.busy || hook.IsManaged || hook.Key == "", func(enabled bool) {
+func (a *App) hookSwitch(review *hookReview, hook hookEntry) {
+	a.extensionSwitch(hookEventLabel(hook.EventName)+" 启用", hook.active(), review.busy || hook.IsManaged || hook.Key == "", func(enabled bool) {
 		a.setHookEnabled(review, hook, enabled)
-	}).Size(30, 18).Tooltip("开启时信任并执行当前版本")
+	}).Style(s.Width(30), s.Height(18)).Tooltip("开启时信任并执行当前版本")
 }
 
 func (hook hookEntry) inProject(root string) bool {
@@ -417,7 +431,7 @@ func (hook hookEntry) inProject(root string) bool {
 	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
 }
 
-func (a *App) hookChip(c *ui.Context) {
+func (a *App) hookChip() {
 	if a.agent != agentapi.KindCodex {
 		a.hookPanelOpen = false
 		return
@@ -442,11 +456,17 @@ func (a *App) hookChip(c *ui.Context) {
 		a.hookPanelOpen = false
 		return
 	}
-	c.Key("project-hooks")
-	button := ui.ButtonBase(c).Height(24).Width(28).Radius(design.RadiusChip).Cursor(ui.CursorPointer).Label("项目钩子").Tooltip("项目钩子")
-	hoverSurface(button, ui.Transparent, design.Hover, design.Hover2)
-	button.Children(func() { ui.Icon(c, kit.Hook).FontSize(12).TextColor(design.Ink2) })
-	wasOpen := a.hookPanelOpen
+
+	button := ui.ButtonBase().Key("project-hooks").Style(s.Height(24), s.Width(28), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).Label("项目钩子").Tooltip("项目钩子")
+	hoverSurface(button, s.Transparent, design.Hover, design.Hover2)
+	button.Children(func() { ui.Icon(kit.Hook).Style(s.FontSize(12), s.TextColor(design.Ink2)) })
+	open := ui.NewSignal(a.hookPanelOpen)
+	ui.Watch(open.Get, func(v, _ bool) {
+		if v && !a.hookPanelOpen && !review.busy && a.win != nil {
+			a.loadHooks(false)
+		}
+		a.hookPanelOpen = v
+	})
 	button.PopoverMenuButton(func(menu *ui.Menu) {
 		if review.busy {
 			menu.Item("正在读取项目钩子状态…").Disabled(true)
@@ -457,31 +477,26 @@ func (a *App) hookChip(c *ui.Context) {
 		if review.err != "" {
 			menu.Item(review.err).Disabled(true)
 		}
+
 		for _, hook := range review.hooks {
 			if !hook.inProject(root) {
 				continue
 			}
 			label := hookEventLabel(hook.EventName)
 			item := menu.Item(label).ID(hook.Key).Tooltip(hook.StatusMessage).Content(func(content ui.MenuItemContent) {
-				ui.Row(content.Context).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(content.Context, label).FontSize(12.5).TextColor(content.Text).Grow(1).SingleLine()
-					a.hookSwitch(content.Context, review, hook)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+					ui.Text(label).Style(s.FontSize(12.5), s.Grow(1), s.SingleLine(true))
+
+					a.hookSwitch(review, hook)
 				})
 			})
-			if item.Chosen() && !review.busy {
-				a.setHookEnabled(review, hook, !hook.active())
-			}
+			item.Disabled(review.busy).OnClick(a.action(func() { a.setHookEnabled(review, hook, !hook.active()) }))
 		}
 		menu.Separator()
-		if menu.Item("刷新钩子").Disabled(review.busy).Chosen() {
+		menu.Item("刷新钩子").Disabled(review.busy).OnClick(a.action(func() {
 			a.loadHooks(false)
-		}
+		}))
 	}, ui.PopoverMenuButtonOptions{
-		Open:  &a.hookPanelOpen,
-		Panel: func(panel ui.Element) { panel.Width(224) },
-		Item:  func(row ui.Element) { row.Height(34).Padding(3, 8) },
+		Open: open, Panel: s.Width(224), Item: s.Of(s.Height(34), s.Padding(3, 8)),
 	})
-	if !wasOpen && a.hookPanelOpen && !review.busy && a.win != nil {
-		a.loadHooks(false)
-	}
 }

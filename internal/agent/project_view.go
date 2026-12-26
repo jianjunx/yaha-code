@@ -7,6 +7,7 @@ import (
 	"my-codex/internal/codex"
 	"my-codex/internal/workspace"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,11 +58,11 @@ type projectRuntime struct {
 	historyIndex      int
 	treeEdit          *treeEdit
 	gitQuick          *gitQuick
-	pickerList        ui.ListState
+	pickerList        *ui.ScrollState
 	// findList and gitList keep the place of the results and the changes
 	// as the run left them: a List's state is its place among its rows,
 	// finer than the row state.json keeps.
-	findList, gitList ui.ListState
+	findList, gitList panelList
 	pickerOpen        bool
 	pickerIndex       int
 	dollar            dollarPicker
@@ -71,16 +72,56 @@ type projectRuntime struct {
 	extensions        extensionSettings
 }
 
-func scrollPositionOf(state ui.ScrollState) scrollPosition { return scrollPosition{state.X, state.Y} }
-func (position scrollPosition) state() ui.ScrollState {
-	return ui.ScrollState{X: position.X, Y: position.Y}
+func scrollPositionOf(state *ui.ScrollState) scrollPosition {
+	if state == nil {
+		return scrollPosition{}
+	}
+	if x, y, ok := state.Target(); ok {
+		return scrollPosition{x, y}
+	}
+	return scrollPosition{state.X(), state.Y()}
+}
+
+func (position scrollPosition) state() *ui.ScrollState {
+	st := ui.NewScrollState()
+	st.ScrollTo(position.X, position.Y)
+	return st
+}
+
+// panelList keeps the scroll offset across mounts. The current list exposes
+// the top row for serialization, and restores a saved row on its first layout.
+type panelList struct {
+	scroll  *ui.ScrollState
+	current interface {
+		Visible() (int, int)
+		ScrollTo(int, s.Alignment, ...ui.Animation)
+	}
+	pending int
+}
+
+func trackPanelList[T any](state *panelList, list *ui.ListElement[T, string]) {
+	list.TrackScroll(scrollState(&state.scroll))
+	state.current = list
+	if state.pending > 0 {
+		list.ScrollTo(state.pending, s.Start)
+		state.pending = 0
+	}
+	ui.OnCleanup(func() {
+		if state.current == list {
+			state.pending = firstRow(*state)
+			state.current = nil
+		}
+	})
 }
 
 // firstRow is the row a virtual list showed at its top, 0 for one that has
 // not laid its rows out yet: what state.json keeps of the place, as a list
 // saved for the run keeps it exactly.
-func firstRow(list ui.ListState) int {
-	first, last := list.Visible()
+func firstRow(list panelList) int {
+	if list.current == nil {
+		return list.pending
+	}
+	first, last := list.current.Visible()
 	if last < first {
 		return 0
 	}
@@ -90,11 +131,11 @@ func firstRow(list ui.ListState) int {
 // restoreRow puts a virtual list back at the row it showed, for a project
 // whose place the run does not have: the request waits for the next
 // layout, which clamps it to the rows the list has then.
-func restoreRow(list *ui.ListState, row int) {
+func restoreRow(list *panelList, row int) {
 	if row <= 0 {
 		return
 	}
-	list.ScrollTo(row, ui.Start)
+	list.pending = row
 }
 
 func (a *App) snapshotProjectView() *projectViewState {
@@ -155,7 +196,7 @@ func (a *App) stashProjectRuntime() {
 		tree: a.tree, treeErr: a.treeErr, findResult: a.findRes, git: a.git, gitWorkdir: a.gitWorkdir,
 		gitLog: a.gitLog, branches: a.branches, branchTips: a.branchTips, remotes: a.remotes, history: a.hist, historyIndex: a.hi,
 		treeEdit: edit, gitQuick: a.gitQuick, pickerOpen: a.pickerOpen, pickerIndex: a.pickerIndex, pickerList: a.pickerList,
-		findList: a.findList, gitList: a.gitList,
+		findList: panelList{scroll: a.findList.scroll}, gitList: panelList{scroll: a.gitList.scroll},
 		dollar: a.dollars, hookReview: a.hookReview, hookEditor: a.hookEditor, hookPanelOpen: a.hookPanelOpen, extensions: a.extensionSettings,
 	}
 }
@@ -179,7 +220,7 @@ func (a *App) prepareProjectView(path string) {
 	a.dollars = dollarPicker{generation: generation, root: path}
 	a.applyProjectView(a.projectTabs[projectKey(path)].View)
 	a.pickerOpen, a.pickerIndex = false, 0
-	a.pickerList = ui.ListState{}
+	a.pickerList = nil
 	a.hist, a.hi = nil, -1
 	a.git, a.gitWorkdir = workspace.Status{Root: path}, ""
 	a.branchTips = nil
@@ -189,12 +230,11 @@ func (a *App) prepareProjectView(path string) {
 	// rather than keep a place among rows that are no longer there. A
 	// project this run has not shown before still has the row its view
 	// saved; one it has is given its list back after this.
-	a.findList, a.gitList = ui.ListState{}, ui.ListState{}
+	a.findList, a.gitList = panelList{}, panelList{}
 	if view := a.projectTabs[projectKey(path)].View; view != nil {
 		restoreRow(&a.findList, view.FindRow)
 		restoreRow(&a.gitList, view.GitRow)
 	}
-	a.gitList = ui.ListState{}
 	a.treeEdit, a.gitQuick = nil, nil
 	a.gitQuickOpen = false
 	a.hookReview, a.hookEditor, a.hookPanelOpen = nil, hookEditorState{}, false

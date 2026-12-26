@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // TestThemeIsBuiltOncePerMode checks that the frame's theme is shared rather
@@ -33,7 +33,7 @@ func TestThemeIsBuiltOncePerMode(t *testing.T) {
 }
 
 // WCAG contrast for opaque text and backgrounds in the built-in palettes.
-func luminance(c ui.Color) float64 {
+func luminance(c s.Color) float64 {
 	linear := func(channel uint8) float64 {
 		v := float64(channel) / 255
 		if v <= .04045 {
@@ -54,7 +54,7 @@ func TestAppearanceContrast(t *testing.T) {
 		}
 		for _, pair := range []struct {
 			role   string
-			fg, bg ui.Color
+			fg, bg s.Color
 		}{
 			{"body", Ink, Surface}, {"sidebar", Ink2, Page}, {"menu", Ink2, Elevated},
 			{"selected", AccentInk, AccentTint}, {"primary", OnAccent, Accent},

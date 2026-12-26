@@ -46,9 +46,8 @@ func themeSource(mode string) mygo.ThemeSource {
 
 // systemDark asks the desktop for its appearance. It yields false where no
 // app is running, as in the screenshot tests.
-func systemDark() (dark bool) {
-	defer func() { _ = recover() }()
-	return mygo.Theme.IsDark()
+func systemDark() bool {
+	return mygo.App.IsReady() && mygo.Theme.IsDark()
 }
 
 // darkAppearance is the mode the next frame draws in. Following the system

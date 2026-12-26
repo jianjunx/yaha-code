@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/codex"
 	"my-codex/internal/workspace"
@@ -21,7 +22,6 @@ func TestNewProjectUsesSafePermissionsAfterRestart(t *testing.T) {
 	a.sandbox, a.approvalPolicy = "danger-full-access", "never"
 	a.saveState()
 	flushState()
-
 	restarted := New()
 	if restarted.sandbox != "danger-full-access" || restarted.approvalPolicy != "never" {
 		t.Fatal("the original project's choices were not restored")
@@ -100,7 +100,7 @@ func TestProjectsRestoreDraftAndPanelState(t *testing.T) {
 	a.gitFolded = map[gitGroup]bool{gitUntracked: true}
 	a.selPath = filepath.Join(rootA, "selected.go")
 	a.treeOpen, a.showHidden = false, false
-	a.treeScroll = ui.ScrollState{Y: 81}
+	a.treeScroll = scrollPosition{Y: 81}.state()
 	a.pickerOpen, a.pickerIndex = true, 2
 	a.dollars = dollarPicker{root: rootA, chosen: []codex.UserPart{{Type: "skill", Name: "review", Path: filepath.Join(rootA, "SKILL.md")}}}
 	a.git = workspace.Status{Root: rootA}
@@ -117,7 +117,7 @@ func TestProjectsRestoreDraftAndPanelState(t *testing.T) {
 	if a.panel != PanelSearch || a.lastPanel != PanelGit || a.panelW != 340 || a.termHeight != 310 {
 		t.Fatal("project A lost its layout")
 	}
-	if a.treeOpen || a.showHidden || a.selPath != filepath.Join(rootA, "selected.go") || a.treeScroll.Y != 81 {
+	if a.treeOpen || a.showHidden || a.selPath != filepath.Join(rootA, "selected.go") || scrollPositionOf(a.treeScroll).Y != 81 {
 		t.Fatal("explorer or scrolling state was not restored")
 	}
 	if !a.findOpts.Regex || !a.findFiltersOpen || !a.findReplaceOpen || !a.findFolded["main.go"] || !a.gitFolded[gitUntracked] || a.gitHistoryOpen {
@@ -146,10 +146,10 @@ func TestMoreRowAlignsWithConversationText(t *testing.T) {
 	a := New()
 	s := a.ensureSession(codex.SessionInfo{ID: "example", Name: "Conversation text"})
 	s.Info.CWD = t.TempDir()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			a.sessionRow(c, "example", 20)
-			a.groupMoreRow(c, s.Info.CWD, 4, false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			a.sessionRow("example", 20)
+			a.groupMoreRow(s.Info.CWD, 4, false)
 		})
 	}, 300, 100)
 	conversation, ok := tt.Find("Conversation text")
@@ -168,14 +168,14 @@ func TestMoreRowAlignsWithConversationText(t *testing.T) {
 func TestSessionMenuStaysOpenWhenPointerLeavesRow(t *testing.T) {
 	a := New()
 	s := a.ensureSession(codex.SessionInfo{ID: "example", Name: "Conversation text"})
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.sessionRow(c, s.Info.ID, 20) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { a.sessionRow(s.Info.ID, 20) })
 	}, 300, 300)
 	row, ok := tt.Find("Conversation text")
 	if !ok {
 		t.Fatal("conversation missing")
 	}
-	tt.Move(row.X+2, row.Y+row.H/2)
+	tt.MoveTo(ui.Point{X: row.X + 2, Y: row.Y + row.H/2})
 	if err := tt.Click("任务操作"); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestSessionMenuStaysOpenWhenPointerLeavesRow(t *testing.T) {
 	if !ok {
 		t.Fatal("menu did not open")
 	}
-	tt.Move(rename.X+rename.W/2, rename.Y+rename.H/2)
+	tt.MoveTo(ui.Point{X: rename.X + rename.W/2, Y: rename.Y + rename.H/2})
 	tt.Frame()
 	if err := tt.Click("重命名"); err != nil {
 		t.Fatal(err)
@@ -231,7 +231,6 @@ func TestPanelRowsSurviveAProjectSwitch(t *testing.T) {
 	t.Setenv("MYCODEX_CWD", "")
 	rootA, rootB := t.TempDir(), t.TempDir()
 	t.Cleanup(flushState)
-
 	a := New()
 	a.cwd, a.conn, a.page = rootA, ConnReady, PageChat
 	a.themeMode = "light"
@@ -243,14 +242,13 @@ func TestPanelRowsSurviveAProjectSwitch(t *testing.T) {
 			Text: "\ta.railView(c, kit.GitBranch, \"源代码管理\", PanelGit)",
 		})
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1180, 820)
+	tt := ui.NewTester(func() { a.view() }, 1180, 820)
 	tt.SetScale(2)
 	tt.Frame()
 	if got := firstRow(a.findList); got != 0 {
 		t.Fatalf("a fresh list showed row %d", got)
 	}
-
-	a.findList.ScrollTo(30, ui.Start)
+	a.findList.current.ScrollTo(30, style.Start)
 	tt.Frame()
 	shown := firstRow(a.findList)
 	if shown == 0 {
@@ -259,9 +257,9 @@ func TestPanelRowsSurviveAProjectSwitch(t *testing.T) {
 	if view := a.snapshotProjectView(); view.FindRow != shown {
 		t.Fatalf("the view kept row %d, want %d", view.FindRow, shown)
 	}
-
 	a.changeProject(rootB, nil)
 	a.changeProject(rootA, nil)
+	a.refresh()
 	tt.Frame()
 	if got := firstRow(a.findList); got != shown {
 		t.Fatalf("the list came back at row %d, want %d", got, shown)
@@ -276,7 +274,6 @@ func TestSavedPanelRowComesBackOnStart(t *testing.T) {
 	t.Setenv("MYCODEX_CWD", "")
 	root := t.TempDir()
 	t.Cleanup(flushState)
-
 	a := New()
 	a.cwd, a.conn, a.page = root, ConnReady, PageChat
 	a.themeMode = "light"
@@ -297,10 +294,28 @@ func TestSavedPanelRowComesBackOnStart(t *testing.T) {
 			Text: "\ta.railView(c, kit.GitBranch, \"源代码管理\", PanelGit)",
 		})
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1180, 820)
+	tt := ui.NewTester(func() { a.view() }, 1180, 820)
 	tt.SetScale(2)
 	tt.Frame()
 	if got := firstRow(a.findList); got < 18 || got > 21 {
 		t.Fatalf("the list came back at row %d, want near 20", got)
+	}
+}
+
+func TestReplaceFieldKeepsCaretAcrossSearchUpdates(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	a := New()
+	a.themeMode = "light"
+	a.panel = PanelSearch
+	a.findReplaceOpen = true
+	a.findFocus = true
+	tt := ui.NewTester(a.view, 1180, 820)
+	tt.Type("ac")
+	tt.Key(0, ui.KeyLeft)
+	a.refresh()
+	tt.Frame()
+	tt.Type("b")
+	if a.findReplace != "abc" || a.findQuery != "" {
+		t.Fatalf("replacement focus or caret lost: replace=%q query=%q", a.findReplace, a.findQuery)
 	}
 }

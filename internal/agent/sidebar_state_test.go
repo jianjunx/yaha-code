@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"math"
 	"my-codex/internal/codex"
+	"my-codex/internal/design"
 )
 
 func TestSidebarProjectFoldsSurviveRestart(t *testing.T) {
@@ -26,7 +28,7 @@ func TestSidebarProjectFoldsSurviveRestart(t *testing.T) {
 		a.ensureSession(codex.SessionInfo{ID: id, CWD: root, Name: id})
 		a.order = append(a.order, id)
 	}
-	tt := ui.NewTester(a.sessionList, 360, 500)
+	tt := ui.NewTester(a.mount(a.sessionList), 360, 500)
 	if err := tt.Click("更多 2 个"); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +41,7 @@ func TestSidebarProjectFoldsSurviveRestart(t *testing.T) {
 		t.Fatal("sidebar fold and show-more states did not survive restart")
 	}
 	b.sessions, b.order = a.sessions, a.order
-	tt = ui.NewTester(b.sessionList, 360, 500)
+	tt = ui.NewTester(b.mount(b.sessionList), 360, 500)
 	if err := tt.Click("fold-project"); err != nil {
 		t.Fatal(err)
 	}
@@ -146,12 +148,12 @@ func TestSidebarProjectHoverActions(t *testing.T) {
 	a.pinProject(target)
 	a.ensureSession(codex.SessionInfo{ID: "target-chat", CWD: target})
 	a.order = []string{"target-chat"}
-	tt := ui.NewTester(a.sessionList, 360, 500)
+	tt := ui.NewTester(a.mount(a.sessionList), 360, 500)
 	row, ok := tt.Find("target-project")
 	if !ok || tt.HasText("新建对话") {
 		t.Fatal("project should be visible with actions hidden")
 	}
-	tt.Move(row.X+20, row.Y+row.H/2)
+	tt.MoveTo(ui.Point{X: row.X + 20, Y: row.Y + row.H/2})
 	if err := tt.Click("项目操作"); err != nil {
 		t.Fatal(err)
 	}
@@ -159,13 +161,13 @@ func TestSidebarProjectHoverActions(t *testing.T) {
 	if !ok {
 		t.Fatal("project menu did not open")
 	}
-	tt.Move(item.X+item.W/2, item.Y+item.H/2)
+	tt.MoveTo(ui.Point{X: item.X + item.W/2, Y: item.Y + item.H/2})
 	tt.Frame()
 	if !tt.HasText("移除项目") || a.folded[target] {
 		t.Fatal("project menu closed or project folded")
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.Move(row.X+20, row.Y+row.H/2)
+	tt.MoveTo(ui.Point{X: row.X + 20, Y: row.Y + row.H/2})
 	if err := tt.Click("新建对话"); err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +180,7 @@ func TestSidebarFoldMotion(t *testing.T) {
 	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(flushState)
 	a, _ := stripApp(t, 1180)
-	var width float32
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c); width = a.sidebarWidth(c) }, 1180, 820)
+	tt := ui.NewTester(a.view, 1180, 820)
 	bar := ui.TitleBar{Height: 42, Bottom: 28, Left: 70}
 	tt.SetTitleBar(bar)
 	tt.Frame()
@@ -217,12 +218,19 @@ func TestSidebarFoldMotion(t *testing.T) {
 	frame(90)
 	mid := check()
 	snap("moving")
+	width := a.sidebarWidth()
 	if mid >= start || mid <= bar.Left+8 || width <= 0 || width >= a.sideW {
 		t.Fatalf("not animating: start=%v mid=%v width=%v", start, mid, width)
 	}
-	clickSetting(t, tt, "展开侧栏")
-	if check() != mid {
-		t.Fatal("reversing the animation jumped")
+	before := tt.Now()
+	if err := tt.Click("展开侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	// Click advances the tester by one frame. The new curve must start at mid.
+	dt := float32(tt.Now().Sub(before)) / float32(design.EaseInOut.Duration)
+	expected := mid + (start-mid)*design.EaseInOut.Ease(dt)
+	if x := check(); math.Abs(float64(x-expected)) > .01 {
+		t.Fatalf("reversing the animation jumped: %v -> %v", mid, x)
 	}
 	frame(250)
 	if check() != start {
@@ -231,7 +239,7 @@ func TestSidebarFoldMotion(t *testing.T) {
 	clickSetting(t, tt, "收起侧栏")
 	frame(250)
 	snap("closed")
-	if check() != bar.Left+8 || width != 0 {
+	if check() != bar.Left+8 || a.sidebarWidth() != 0 {
 		t.Fatal("did not finish collapse")
 	}
 	clickSetting(t, tt, "展开侧栏")
@@ -242,7 +250,28 @@ func TestSidebarFoldMotion(t *testing.T) {
 	frame(250)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	clickSetting(t, tt, "收起侧栏")
-	if check() != bar.Left+8 || width != 0 {
+	if check() != bar.Left+8 || a.sidebarWidth() != 0 {
 		t.Fatal("ignored reduced motion")
+	}
+}
+
+func TestSidebarSearchKeepsCaretAcrossRefresh(t *testing.T) {
+	a := New()
+	a.themeMode = "light"
+	a.collapsed = false
+	a.searching = true
+	tt := ui.NewTester(a.view, 1180, 820)
+	tt.Type("ab")
+	tt.Key(0, ui.KeyLeft)
+	a.refresh()
+	tt.Frame()
+	tt.Type("中")
+	if a.search != "a中b" {
+		t.Fatalf("sidebar query or caret lost after refresh: %q", a.search)
+	}
+	tt.Key(ui.Cmd, ui.KeyComma)
+	tt.Type("xyz")
+	if a.search != "a中b" || !a.settingsOpen {
+		t.Fatal("sidebar search took focus from settings")
 	}
 }

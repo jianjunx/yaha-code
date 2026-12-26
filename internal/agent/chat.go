@@ -11,90 +11,109 @@ import (
 	"my-codex/internal/kit"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
+// chatList keeps a thread's scroll position while another page is shown.
+type chatList struct {
+	*ui.ListElement[chatGroup, string]
+	scroll       *ui.ScrollState
+	FollowEnd    bool
+	endRequested bool
+}
+
+func (l *chatList) ScrollToEnd() {
+	l.endRequested = true
+	if l.ListElement != nil && l.Valid() {
+		l.ListElement.ScrollToEnd()
+	}
+}
+
+func (l *chatList) ScrollTo(index int, align style.Alignment) {
+	l.endRequested = false
+	if l.ListElement != nil && l.Valid() {
+		l.ListElement.ScrollTo(index, align)
+	} else if index == 0 {
+		l.scroll = nil
+	}
+}
+
 // chat is the conversation page: a scrollable transcript with a docked
 // composer, and the approval card when the agent is waiting on you.
-func (a *App) chat(c *ui.Context) {
+func (a *App) chat() {
 	s := a.current
 	if s == nil || s.Info.ID == "" && len(s.Items) == 0 && !s.Loading && s.Err == "" {
-		a.home(c)
+		a.home()
 		return
 	}
-	ui.Column(c).Fill().Background(design.Surface).Clip().Children(func() {
-		width := a.contentWidth(c)
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(design.Surface), style.Overflow(style.Clip)).Children(func() {
+		width := a.contentWidth()
 		inset := minf(28, width*.045)
 		groups := chatGroups(s)
 		if label := waitingLabel(s); label != "" && a.approvalFor(s.Info.ID) == nil {
 			groups = append(groups, chatGroup{key: "waiting:" + s.TurnID, loading: label})
 		}
-		s.list.Key = func(i int) any { return groups[i].key }
-		s.list.FollowEnd = true
-		s.list.FollowAnimation = &ui.Smooth
-		bottom := s.chatDock.Bounds(c).H + 10
+		bottom := float32(10)
+		// Size is published after layout. Start with the last measurement so
+		// incoming messages do not jump beneath the composer for one frame.
+		dockHeight := ui.NewSignal(s.chatDock.Bounds().H)
 		if ap := a.approvalFor(s.Info.ID); ap != nil && ap.Minimized && !s.WriterBusy {
 			bottom += 38
 		}
 		if len(s.Plan) > 0 {
 			bottom += 40
 		}
-		ui.List(c, &s.list, len(groups), func(i int) {
-			ui.Column(c).Width(width).MaxWidthPercent(100).PaddingX(inset).AlignSelf(ui.Center).Children(func() {
-				group := groups[i]
+
+		list := ui.List(groups, func(group chatGroup) string { return group.key }, func(group chatGroup, _ ui.ListRow) {
+			ui.Column().Style(style.Width(width), style.MaxWidth(style.Percent(100)), style.Padding(0, inset, 0, inset), style.AlignSelf(style.Center)).Children(func() {
 				switch {
 				case group.loading == waitingThinking || group.loading == waitingThinkingNext:
-					kit.ThinkingState(c, group.loading, s.started)
+					kit.ThinkingState(group.loading, s.started)
 				case group.loading != "":
-					kit.LoadingState(c, group.loading, s.started)
+					kit.LoadingState(group.loading, s.started)
 				case len(group.files) > 0:
-					a.turnChangeSummary(c, s, group, width-2*inset)
+					a.turnChangeSummary(s, group, width-2*inset)
 				case group.fold:
-					a.activityGroup(c, s, group)
+					a.activityGroup(s, group)
 				default:
-					a.chatRow(c, s, group.items[0])
+					a.chatRow(s, group.items[0])
 				}
 			})
-		}).Height(0).Grow(1).FillWidth().Padding(24, 0, bottom, 0).Gap(8).
-			ScrollbarStyle(design.PaneScrollbar).Justify(ui.Start).Children(func() {
-			if len(s.Items) == 0 && s.Loading {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).FillWidth().Padding(0, 0, 40, 0).Children(func() { kit.LoadingState(c, "正在载入任务…", time.Time{}) })
+		}).Style(style.Height(0), style.Grow(1), style.Width(style.Fill), style.Padding(24, 0, 0, 0), style.PaddingBottom(func() float32 { return bottom + dockHeight.Get() }), style.Gap(8), style.Justify(style.Start))
+		list.ScrollbarStyle(design.PaneScrollbar)
+		if s.list.FollowEnd && (s.list.ListElement == nil || ui.Untrack(s.list.AtEnd) || s.list.endRequested) {
+			s.list.scroll = nil
+			list.FollowEnd().FollowAnimation(ui.Smooth)
+		}
+		list.TrackScroll(scrollState(&s.list.scroll))
+		s.list.ListElement = list
+		if s.list.endRequested {
+			list.ScrollToEnd()
+			s.list.endRequested = false
+		}
+		if len(s.Items) == 0 && s.Loading {
+			ui.Row().Style(style.Position(style.Absolute), style.Top(24), style.Gap(8), style.Align(style.Center), style.Justify(style.Center), style.Width(style.Fill)).Children(func() { kit.LoadingState("正在载入任务…", time.Time{}) })
+		}
+		dock := ui.Column().Style(style.Position(style.Absolute), style.Bottom(0), style.Left(style.Percent(50)), style.Width(width), style.MaxWidth(style.Percent(100)), style.Padding(0, inset, 0, inset), style.ZIndex(1), style.TranslatePercent(-50, 0)).Ref(&s.chatDock)
+		ui.Watch(dock.Size().Get, func(size, _ ui.Size) {
+			if size.Height > 0 {
+				dockHeight.Set(size.Height)
 			}
 		})
-		dock := ui.Column(c).Absolute().Bottom(0).LeftPercent(50).TranslatePercent(-50, 0).
-			Width(width).MaxWidthPercent(100).PaddingX(inset).ZIndex(1).Bind(&s.chatDock)
-		a.refreshChatDock(c, dock, s, width)
-		dock.Children(func() { a.dockComposer(c, s) })
+		dock.Children(func() { a.dockComposer(s) })
 	})
-}
-
-// refreshChatDock updates transcript clearance when the input's height changes.
-func (a *App) refreshChatDock(c *ui.Context, dock ui.Element, s *Session, width float32) {
-	type layoutInputs struct {
-		width, zoom        float32
-		draft, turnError   string
-		active, writerBusy bool
-	}
-	type previousLayout struct {
-		inputs      layoutInputs
-		attachments []Attachment
-	}
-	previous := ui.Local(dock, "chat-dock-layout", func() previousLayout { return previousLayout{} })
-	current := layoutInputs{width: width, zoom: c.Zoom(), draft: a.draft, turnError: s.Err, active: s.Active, writerBusy: s.WriterBusy}
-	if s.chatDock.Bounds(c).H == 0 || previous.inputs != current || !slices.Equal(previous.attachments, a.attachments) {
-		previous.inputs = current
-		previous.attachments = append(previous.attachments[:0], a.attachments...)
-		c.Invalidate()
-	}
 }
 
 // contentWidth is the reading column: wide enough for code, never wider than
 // the pane allows.
-func (a *App) contentWidth(c *ui.Context) float32 {
-	w, _ := c.Size()
-	w -= a.sideWidth(c)
-	w -= a.sidebarWidth(c)
+func (a *App) contentWidth() float32 {
+	c := ui.Current()
+
+	w := c.Size().Peek().Width
+	w -= a.sideWidth()
+	w -= a.sidebarWidth()
 	if w > 792 {
 		return 792
 	}
@@ -312,7 +331,7 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 	return rows
 }
 
-func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
+func (a *App) activityGroup(s *Session, group chatGroup) {
 	open := s.thinking[group.key]
 	failed := 0
 	for _, item := range group.items {
@@ -320,129 +339,128 @@ func (a *App) activityGroup(c *ui.Context, s *Session, group chatGroup) {
 			failed++
 		}
 	}
-	ui.Column(c).Gap(4).FillWidth().Children(func() {
-		head := ui.ButtonBase(c).Height(28).PaddingX(8).Gap(7).AlignSelf(ui.Start).MaxWidthPercent(100).
-			Radius(design.RadiusChip).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+	ui.Column().Style(style.Gap(4), style.Width(style.Fill)).Children(func() {
+		head := ui.ButtonBase().Style(style.Height(28), style.Padding(0, 8, 0, 8), style.Gap(7), style.AlignSelf(style.Start), style.MaxWidth(style.Percent(100)), style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer), style.Align(style.Center))
 		background := design.Inset
 		label := fmt.Sprintf("思考与工具 · %d 项", len(group.items))
 		if group.finished {
-			head.Padding(0, 9, 0, 0)
-			background = ui.Transparent
+			head.Style(style.Padding(0, 9, 0, 0))
+			background = style.Transparent
 			label = "本轮过程"
 			if group.duration > 0 {
 				label = "用时 " + spanText(group.duration)
 			}
 		}
 		hoverSurface(head, background, design.Hover, design.Hover2)
-		head.Label(label).AccessSelected(open).OnClick(func() { s.thinking[group.key] = !open })
+		head.Label(label).AccessSelected(open).OnClick(a.action(func() { s.thinking[group.key] = !open }))
 		head.Children(func() {
 			if !group.finished {
-				ui.Icon(c, kit.Sparkle).FontSize(13).TextColor(design.AccentInk)
+				ui.Icon(kit.Sparkle).Style(style.FontSize(13), style.TextColor(design.AccentInk))
 			}
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(design.Ink2).SingleLine().Ellipsis("…").Shrink(1)
+			ui.Text(label).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(design.Ink2), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
 			if failed > 0 {
-				ui.Text(c, fmt.Sprintf("%d 条命令失败", failed)).FontSize(11.5).TextColor(design.RedInk).SingleLine()
+				ui.Textf("%d 条命令失败", failed).Style(style.FontSize(11.5), style.TextColor(design.RedInk), style.SingleLine(true))
 			}
 
-			chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
+			chevron := ui.Icon(kit.ChevronRight).Style(style.FontSize(10), style.TextColor(design.Faint))
 			if open {
-				chevron.Rotate(90)
+				chevron.Style(style.Rotate(90))
 			}
 		})
+
 		if open {
-			ui.Column(c).Margin(3, 0, 4, 14).Padding(1, 0, 2, 12).Gap(8).
-				BorderWidth(0, 0, 0, 1).BorderColor(design.LineStrong).Children(func() {
+			ui.Column().Style(style.Margin(3, 0, 4, 14), style.Padding(1, 0, 2, 12), style.Gap(8), style.BorderColor(design.LineStrong), style.BorderWidth(0, 0, 0, 1)).Children(func() {
 				for _, item := range group.items {
-					ui.Column(c).Key(item.ID).FillWidth().Children(func() { a.chatRow(c, s, item) })
+					ui.Column().Key(item.ID).Style(style.Width(style.Fill)).Children(func() { a.chatRow(s, item) })
 				}
 			})
 		}
 	})
 }
 
-func (a *App) chatRow(c *ui.Context, s *Session, it *codex.Item) {
-	ui.Column(c).FillWidth().Children(func() {
+func (a *App) chatRow(s *Session, it *codex.Item) {
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
 		switch it.Kind {
 		case codex.KindImageGeneration:
-			a.replyImage(c, messageAttachment{path: it.Text, url: it.Result, name: "生成的图片"})
+			a.replyImage(messageAttachment{path: it.Text, url: it.Result, name: "生成的图片"})
 		case codex.KindUserMessage:
-			a.userRow(c, s, it)
+			a.userRow(s, it)
 		case codex.KindAgentMessage:
-			a.agentRow(c, s, it)
+			a.agentRow(s, it)
 		case codex.KindReasoning:
-			a.thinkingRow(c, s, it)
+			a.thinkingRow(s, it)
 		case codex.KindCommand:
-			a.commandRow(c, s, it)
+			a.commandRow(s, it)
 		case codex.KindFileChange:
-			a.changeRow(c, s, it)
+			a.changeRow(s, it)
 		case codex.KindPlan:
-			a.agentRow(c, s, it)
+			a.agentRow(s, it)
 		case codex.KindMCPTool, codex.KindWebSearch, codex.KindImageView,
 			codex.KindCompaction, codex.KindDynamicTool, codex.KindCollabTool, codex.KindHookPrompt:
-			a.toolRow(c, s, it)
+			a.toolRow(s, it)
 		}
 	})
 }
 
 // turnFooter keeps errors and read-only actions above the input.
-func (a *App) turnFooter(c *ui.Context, s *Session) {
-	row := composerContextBar(c).MinHeight(36).Gap(8).Padding(4, 9, 8, 9)
+func (a *App) turnFooter(s *Session) {
+	row := composerContextBar().Style(style.MinHeight(36), style.Gap(8), style.Padding(4, 9, 8, 9))
 	row.Children(func() {
 		if s.Err != "" {
-			ui.Icon(c, kit.Alert).FontSize(12.5).TextColor(design.Red)
-			ui.Text(c, s.Err).FontSize(11.8).TextColor(design.RedInk).MaxLines(3).Selectable().Grow(1)
+			ui.Icon(kit.Alert).Style(style.FontSize(12.5), style.TextColor(design.Red))
+			ui.Text(s.Err).Style(style.FontSize(11.8), style.TextColor(design.RedInk), style.MaxLines(3), style.Grow(1)).Selectable()
 			if !s.WriterBusy {
 				return
 			}
 		}
+
 		if s.WriterBusy {
 			if s.Err == "" {
-				ui.Text(c, "会话正在其他客户端使用，当前为只读。").FontSize(12).TextColor(design.Muted)
+				ui.Text("会话正在其他客户端使用，当前为只读。").Style(style.FontSize(12), style.TextColor(design.Muted))
 			}
 			if s.Loading {
-				ui.Spinner(c).FontSize(11).TextColor(design.Faint)
+				ui.Spinner().Style(style.FontSize(11), style.TextColor(design.Faint))
 			} else {
-				kit.QuietButton(c, "重试连接", func() { a.loadThread(s) })
+				kit.QuietButton("重试连接", a.action(func() { a.loadThread(s) }))
 			}
 			return
 		}
-
 	})
 }
 
 // dockComposer pins the composer to the bottom of a conversation.
-func (a *App) dockComposer(c *ui.Context, s *Session) {
+func (a *App) dockComposer(s *Session) {
 	const bottomGap = 16
-	dock := ui.Column(c).FillWidth().Padding(10, 0, bottomGap, 0)
+	dock := ui.Column().Style(style.Width(style.Fill), style.Padding(10, 0, bottomGap, 0))
 	dock.Draw(func(p *ui.Painter, r ui.Rect) {
 		height := bottomGap + design.RadiusCard
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - height, W: r.W, H: height}, design.Surface, 0)
 	})
 	dock.Children(func() {
 		if s.Err != "" || s.WriterBusy {
-			a.turnFooter(c, s)
+			a.turnFooter(s)
 		}
-		a.composer(c)
+		a.composer()
 		ap := a.approvalFor(s.Info.ID)
 		if s.WriterBusy || ap == nil && len(s.Plan) == 0 {
 			return
 		}
-		ui.Column(c).Absolute().BottomPercent(100).Margin(0, 0, -2, 0).
-			Left(composerBarInset).Right(composerBarInset).Gap(6).ZIndex(1).Children(func() {
+		ui.Column().Style(style.Position(style.Absolute), style.Bottom(style.Percent(100)), style.Margin(0, 0, -2, 0), style.Left(composerBarInset), style.Right(composerBarInset), style.Gap(6), style.ZIndex(1)).Children(func() {
 			if len(s.Plan) > 0 {
-				a.taskList(c, s)
+				a.taskList(s)
 			}
+
 			if ap != nil {
 				if ap.Minimized {
-					ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-						button := ui.ButtonBase(c).Size(32, 32).Radius(design.RadiusControl).Cursor(ui.CursorPointer).
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+						button := ui.ButtonBase().Style(style.Width(32), style.Height(32), style.Radius(design.RadiusControl), style.Cursor(style.CursorPointer)).
 							Label("展开表单").Tooltip("继续填写表单").Disabled(ap.Busy)
 						hoverSurface(button, design.OrangeTint, design.Hover, design.Hover2)
-						button.Children(func() { ui.Icon(c, kit.Chat).FontSize(14).TextColor(design.Orange) })
-						button.OnClick(func() { ap.Minimized = false })
+						button.Children(func() { ui.Icon(kit.Chat).Style(style.FontSize(14), style.TextColor(design.Orange)) })
+						button.OnClick(a.action(func() { ap.Minimized = false }))
 					})
 				} else {
-					a.approvalCard(c, ap)
+					a.approvalCard(ap)
 				}
 			}
 		})

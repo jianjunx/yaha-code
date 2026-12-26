@@ -7,6 +7,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,21 +38,22 @@ func questionAnswers(questions []InputQuestion, submit bool) map[string]map[stri
 	return answers
 }
 
-func (a *App) questionForm(c *ui.Context, ap *Approval) {
+func (a *App) questionForm(ap *Approval) {
 	if len(ap.Questions) == 0 {
-		kit.PillButton(c, "跳过", false, func() { a.answer(ap, "") })
+		kit.PillButton("跳过", false, a.action(func() { a.answer(ap, "") }))
 		return
 	}
 	ap.QuestionIndex = max(0, min(ap.QuestionIndex, len(ap.Questions)-1))
 	q := &ap.Questions[ap.QuestionIndex]
-	ui.Scroll(c).MaxHeight(240).Children(func() {
-		ui.Column(c).Key(fmt.Sprintf("%d:%s", ap.QuestionIndex, q.ID)).Gap(8).FillWidth().Children(func() {
+	answer := a.inputSignal(&q.Answer)
+	ui.ScrollView().Style(s.MaxHeight(240)).Children(func() {
+		ui.Column().Key(fmt.Sprintf("%d:%s", ap.QuestionIndex, q.ID)).Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
 			if q.Header != "" {
-				ui.Text(c, q.Header).FontSize(11).FontWeight(600).TextColor(design.Muted)
+				ui.Text(q.Header).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(design.Muted))
 			}
-			ui.Text(c, q.Question).FontSize(13).FontWeight(500).TextColor(design.Ink)
+			ui.Text(q.Question).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(design.Ink))
 			for _, opt := range q.Options {
-				settingsRadio(c, opt.Label, opt.Description, q.Answer == opt.Label, func() {
+				a.settingsRadio(opt.Label, opt.Description, q.Answer == opt.Label, func() {
 					q.Answer = opt.Label
 					q.Skipped = false
 					if len(ap.Questions) > 1 && ap.QuestionIndex < len(ap.Questions)-1 {
@@ -59,11 +61,9 @@ func (a *App) questionForm(c *ui.Context, ap *Approval) {
 					}
 				})
 			}
-			input := ui.TextInput(c, &q.Answer).WidthPercent(100).Placeholder("输入自定义答案").Label("回答：" + q.Question)
+
+			input := ui.TextInput(answer).Password(q.IsSecret).Placeholder("输入自定义答案").Style(s.Width(s.Percent(100))).Label("回答：" + q.Question)
 			input.OnChange(func() { q.Skipped = false })
-			if q.IsSecret {
-				input.Password()
-			}
 		})
 	})
 	advance := func(skip bool) {
@@ -77,17 +77,17 @@ func (a *App) questionForm(c *ui.Context, ap *Approval) {
 		}
 		a.answer(ap, "submit")
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d / %d", ap.QuestionIndex+1, len(ap.Questions))).Font(design.Mono).FontSize(11).TextColor(design.Muted)
-		ui.Spacer(c).Grow(1)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Textf("%d / %d", ap.QuestionIndex+1, len(ap.Questions)).Style(s.Font(design.Mono), s.FontSize(11), s.TextColor(design.Muted))
+		ui.Spacer().Style(s.Grow(1))
 		if ap.QuestionIndex > 0 {
-			kit.PillButton(c, "上一步", false, func() { ap.QuestionIndex-- })
+			kit.PillButton("上一步", false, a.action(func() { ap.QuestionIndex-- }))
 		}
-		kit.PillButton(c, "跳过", false, func() { advance(true) })
+		kit.PillButton("跳过", false, a.action(func() { advance(true) }))
 		label := "继续"
 		if ap.QuestionIndex == len(ap.Questions)-1 {
 			label = "提交答案"
 		}
-		kit.PillButton(c, label, true, func() { advance(false) }).Disabled(strings.TrimSpace(q.Answer) == "")
+		kit.PillButton(label, true, a.action(func() { advance(false) })).Disabled(func() bool { return strings.TrimSpace(answer.Get()) == "" })
 	})
 }

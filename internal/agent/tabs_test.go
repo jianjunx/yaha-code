@@ -185,7 +185,7 @@ func stripApp(t *testing.T, w int) (*App, *ui.Tester) {
 		a.tabs = append(a.tabs, Tab{Kind: TabFile, Path: a.cwd + "/internal/agent/" + n})
 	}
 	a.tabIndex = 0
-	tt := ui.NewTester(a.view, w, 820)
+	tt := ui.NewTester(a.view, float32(w), 820)
 	tt.Frame()
 	return a, tt
 }
@@ -212,7 +212,7 @@ func TestHoverKeepsTheStripStill(t *testing.T) {
 	a, tt := stripApp(t, 1180)
 	before := tt.Image()
 	// Onto the first tab's name, away from its mark.
-	tt.Move(a.sideW+tabInset+80, tabLane+16)
+	tt.MoveTo(ui.Point{X: a.sideW + tabInset + 80, Y: tabLane + 16})
 	tt.Frame()
 	tt.Frame()
 	after := tt.Image()
@@ -230,19 +230,19 @@ func TestHoverKeepsTheStripStill(t *testing.T) {
 func TestStripWheelScrolls(t *testing.T) {
 	a, tt := stripApp(t, 1180)
 	x, y := float32(a.sideW+tabInset+40), float32(tabLane+16)
-	if a.tabScroll.MaxX <= 0 {
-		t.Fatalf("the fixture must overflow: MaxX=%v", a.tabScroll.MaxX)
+	if a.tabScroll.MaxX() <= 0 {
+		t.Fatalf("the fixture must overflow: MaxX=%v", a.tabScroll.MaxX())
 	}
-	start := a.tabScroll.X
-	tt.Wheel(x, y, 0, 120)
+	start := a.tabScroll.X()
+	tt.Scroll(ui.Point{X: x, Y: y}, 0, 120)
 	tt.Frame()
-	if a.tabScroll.X <= start {
-		t.Fatalf("wheel down: X=%v, was %v", a.tabScroll.X, start)
+	if a.tabScroll.X() <= start {
+		t.Fatalf("wheel down: X=%v, was %v", a.tabScroll.X(), start)
 	}
-	tt.Wheel(x, y, 0, -120)
+	tt.Scroll(ui.Point{X: x, Y: y}, 0, -120)
 	tt.Frame()
-	if a.tabScroll.X >= start+120 {
-		t.Fatalf("wheel up did not come back: X=%v", a.tabScroll.X)
+	if a.tabScroll.X() >= start+120 {
+		t.Fatalf("wheel up did not come back: X=%v", a.tabScroll.X())
 	}
 }
 
@@ -251,24 +251,25 @@ func TestStripWheelScrolls(t *testing.T) {
 func TestStripLaneDrags(t *testing.T) {
 	a, tt := stripApp(t, 1180)
 	a.tabIndex = len(a.tabs) - 1
+	a.refresh()
 	tt.Frame()
-	tt.Move(a.sideW+tabInset+400, 3)
+	tt.MoveTo(ui.Point{X: a.sideW + tabInset + 400, Y: 3})
 	tt.Frame()
 	if !a.tabHover {
 		t.Fatal("the lane does not show its indicator under the pointer")
 	}
 	// The reveal lines the tab up a couple of DIPs short of the end.
-	if a.tabScroll.X < a.tabScroll.MaxX-3 {
-		t.Fatalf("the strip should be at its end: X=%v MaxX=%v", a.tabScroll.X, a.tabScroll.MaxX)
+	if a.tabScroll.X() < a.tabScroll.MaxX()-3 {
+		t.Fatalf("the strip should be at its end: X=%v MaxX=%v", a.tabScroll.X(), a.tabScroll.MaxX())
 	}
-	tt.Press(a.sideW+tabInset+400, 3)
+	tt.Press(ui.Point{X: a.sideW + tabInset + 400, Y: 3}, 0)
 	tt.Frame()
-	tt.Move(a.sideW+tabInset+300, 3)
+	tt.MoveTo(ui.Point{X: a.sideW + tabInset + 300, Y: 3})
 	tt.Frame()
-	tt.Release(a.sideW+tabInset+300, 3)
+	tt.Release(ui.Point{X: a.sideW + tabInset + 300, Y: 3})
 	tt.Frame()
-	if a.tabScroll.X > a.tabScroll.MaxX-3 {
-		t.Fatalf("dragging left did not scroll back: X=%v", a.tabScroll.X)
+	if a.tabScroll.X() > a.tabScroll.MaxX()-3 {
+		t.Fatalf("dragging left did not scroll back: X=%v", a.tabScroll.X())
 	}
 	if a.tabGrabbing {
 		t.Fatal("the lane still grabs after the pointer let go")
@@ -305,18 +306,16 @@ func TestSidebarSelectionSurvivesFileTab(t *testing.T) {
 	s := a.ensureSession(codex.SessionInfo{ID: "thread", Name: "Conversation"})
 	a.tabs = []Tab{{Kind: TabThread, S: s}, {Kind: TabFile, Path: "file.go"}}
 	renderRow := func() *image.RGBA {
-		return ui.Render(func(c *ui.Context) {
-			a.sessionRow(c, s.Info.ID, 12)
+		return ui.Render(func() {
+			a.sessionRow(s.Info.ID, 12)
 		}, 240, 32, 1)
 	}
-
 	a.activateTab(0)
 	selected := renderRow()
 	a.activateTab(1)
 	if !bytes.Equal(selected.Pix, renderRow().Pix) {
 		t.Fatal("switching to a file changed the sidebar selection")
 	}
-
 	a.closeOtherTabsNow()
 	if bytes.Equal(selected.Pix, renderRow().Pix) {
 		t.Fatal("closing the conversation tab kept the sidebar selection")

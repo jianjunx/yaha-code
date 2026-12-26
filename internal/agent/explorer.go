@@ -12,6 +12,7 @@ import (
 	"my-codex/internal/workspace"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -28,7 +29,7 @@ type treeEdit struct {
 	parent string // the folder a new entry goes in
 	target string // the path being renamed
 	name   string
-	field  ui.Handle
+	field  ui.Element
 }
 
 // label names the inline field for assistive technology.
@@ -167,28 +168,33 @@ func (a *App) collapseAll() {
 }
 
 // explorerBody is the folder tree of the working directory.
-func (a *App) explorerBody(c *ui.Context) {
+func (a *App) explorerBody() {
 	root := a.workdir()
 	a.ensureTree(root)
-	tree := ui.Column(c).Grow(1).Focusable().Bind(&a.treeFocus)
+	restore := a.treeFocus.Valid() && ui.Untrack(a.treeFocus.Focused)
+	tree := ui.Column().Style(style.Grow(1)).Focusable().Ref(&a.treeFocus)
+	if restore && a.treeEdit == nil && a.focusCode == "" && !a.focusComposer {
+		tree.Focus()
+	}
 	// The keys of the tree live here, in its own subtree: they act on the
 	// selected row while it holds the keyboard, and leave the rest of the
 	// page alone — a ⌘C in the conversation still copies text.
 	a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
 		tree.OnShortcut(mods, key, func() {
 			fn()
+			a.refresh()
 			if a.treeEdit == nil && key != ui.KeyEnter {
-				a.treeFocus.Focus(c)
+				a.treeFocus.Focus()
 			}
 		})
 	})
 	tree.Children(func() {
-		a.explorerHead(c, root)
+		a.explorerHead(root)
 		if !a.treeOpen {
 			return
 		}
-		ui.Scroll(c).TrackScroll(&a.treeScroll).Grow(1).ScrollbarStyle(design.PaneScrollbar).Padding(0, 0, 10, 0).Children(func() {
-			a.treeRows(c, root, 0)
+		ui.ScrollView().TrackScroll(scrollState(&a.treeScroll)).Style(style.Grow(1), style.Padding(0, 0, 10, 0)).ScrollbarStyle(design.PaneScrollbar).Children(func() {
+			a.treeRows(root, 0)
 		})
 	})
 }
@@ -361,7 +367,8 @@ func (a *App) treeHorizontal(right bool) {
 // without a click first. They stand down while a text field — the
 // conversation's, the terminal's, a rename box — or the source editor
 // has the keyboard, where those keys belong to the text.
-func (a *App) explorerKeysLive(c *ui.Context) bool {
+func (a *App) explorerKeysLive() bool {
+	c := ui.Current()
 	return a.panel == PanelExplorer && !c.FocusTakesText() && !a.codeEditorFocused()
 }
 
@@ -386,95 +393,89 @@ func (a *App) selEntry() (workspace.Entry, bool) {
 
 // explorerHead is the repository row: its name, and the four actions an
 // editor puts there — new file, new folder, refresh, collapse all.
-func (a *App) explorerHead(c *ui.Context, root string) {
-	row := ui.Row(c).Height(30).Padding(0, 6, 0, 4).Gap(2).AlignItems(ui.Center)
+func (a *App) explorerHead(root string) {
+	row := ui.Row().Style(style.Height(30), style.Padding(0, 6, 0, 4), style.Gap(2), style.Align(style.Center))
 	row.Children(func() {
-		chev := ui.ButtonBase(c).Size(18, 18).Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-		hoverSurface(chev, ui.Transparent, design.Hover, design.Hover2)
+		chev := ui.ButtonBase().Style(style.Width(18), style.Height(18), style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer))
+		hoverSurface(chev, style.Transparent, design.Hover, design.Hover2)
 		chev.Children(func() {
-			ic := ui.Icon(c, kit.ChevronRight).FontSize(panelChevronSize).TextColor(design.Ink3)
+			ic := ui.Icon(kit.ChevronRight).Style(style.FontSize(panelChevronSize), style.TextColor(design.Ink3))
 			if a.treeOpen {
-				ic.Rotate(90)
+				ic.Style(style.Rotate(90))
 			}
 		})
-		chev.OnClick(func() {
+		chev.OnClick(a.action(func() {
 			a.treeOpen = !a.treeOpen
 			a.saveState()
-		})
-
-		ui.Text(c, filepath.Base(root)).FontSize(12.4).FontWeight(600).TextColor(design.Ink).
-			PaddingX(3).SingleLine().Ellipsis("…").Grow(1)
-		kit.IconButtonSized(c, kit.FilePlus, 24, panelActionIconSize, design.Ink2, "新建文件", func() {
+		}))
+		ui.Text(filepath.Base(root)).Style(style.FontSize(12.4), style.FontWeight(600), style.TextColor(design.Ink), style.Padding(0, 3, 0, 3), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1))
+		kit.IconButtonSized(kit.FilePlus, 24, panelActionIconSize, design.Ink2, "新建文件", a.action(func() {
 			a.beginCreate(root, "file")
-		})
-		kit.IconButtonSized(c, kit.FolderPlus, 24, panelActionIconSize, design.Ink2, "新建文件夹", func() {
+		}))
+		kit.IconButtonSized(kit.FolderPlus, 24, panelActionIconSize, design.Ink2, "新建文件夹", a.action(func() {
 			a.beginCreate(root, "dir")
-		})
-		kit.IconButtonSized(c, kit.Refresh, 24, 14, design.Ink2, "刷新", func() {
+		}))
+		kit.IconButtonSized(kit.Refresh, 24, 14, design.Ink2, "刷新", a.action(func() {
 			a.refreshTree(root)
-		})
-		kit.IconButtonSized(c, kit.CollapseAll, 24, panelActionIconSize, design.Ink2, "折叠全部", a.collapseAll)
+		}))
+		kit.IconButtonSized(kit.CollapseAll, 24, panelActionIconSize, design.Ink2, "折叠全部", a.action(a.collapseAll))
 	})
 	row.Tooltip(root)
 	a.rowMenu(row, workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}, true)
 	// The root row takes drops too: a row let go here goes back to the top
 	// of the tree, and a file dragged in lands beside it.
 	rootEntry := workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}
-	if _, over := ui.DragOver[treeDrag](row); over || row.FileDragOver() {
-		row.Background(design.Field)
-	}
+
 	a.dropInto(row, rootEntry)
 }
 
 // guides draws the vertical lines that tie a row to the folders above it.
 // They sit in one fixed column, so every row of a depth starts at the same x.
-func (a *App) guides(c *ui.Context, depth int) {
+func (a *App) guides(depth int) {
 	if depth <= 0 {
 		return
 	}
-	col := ui.Row(c).Width(float32(depth) * treeIndent).Height(treeRowH).Shrink(0)
+	col := ui.Row().Style(style.Width(float32(depth)*treeIndent), style.Height(treeRowH), style.NoShrink(true))
 	col.Children(func() {
 		for i := 0; i < depth; i++ {
-			cell := ui.Box(c).Width(treeIndent).Height(treeRowH).AlignItems(ui.Center).Justify(ui.Center)
+			cell := ui.Box().Style(style.Width(treeIndent), style.Height(treeRowH), style.Align(style.Center), style.Justify(style.Center))
 			cell.Children(func() {
-				ui.Box(c).Width(1).Height(treeRowH).Background(design.Line)
+				ui.Box().Style(style.Width(1), style.Height(treeRowH), style.Background(design.Line))
 			})
 		}
 	})
 }
 
 // chevron is the fold arrow in its own column, so files and folders line up.
-func (a *App) chevron(c *ui.Context, open, show bool) {
-	box := ui.Box(c).Width(12).Height(treeRowH).AlignItems(ui.Center).Justify(ui.Center)
+func (a *App) chevron(open, show bool) {
+	box := ui.Box().Style(style.Width(12), style.Height(treeRowH), style.Align(style.Center), style.Justify(style.Center))
 	box.Children(func() {
 		if !show {
 			return
 		}
-		ic := ui.Icon(c, kit.ChevronRight).FontSize(panelChevronSize).TextColor(design.Ink3)
+		ic := ui.Icon(kit.ChevronRight).Style(style.FontSize(panelChevronSize), style.TextColor(design.Ink3))
 		if open {
-			ic.Rotate(90)
+			ic.Style(style.Rotate(90))
 		}
 	})
 }
 
 // treeRows draws a folder's children, and theirs where a folder is open.
-func (a *App) treeRows(c *ui.Context, dir string, depth int) {
+func (a *App) treeRows(dir string, depth int) {
 	if err := a.treeErr[dir]; err != "" {
-		ui.Text(c, shortErr(err)).FontSize(10.8).TextColor(design.RedInk).
-			Padding(2, float32(depth)*treeIndent+30).MaxLines(4)
+		ui.Text(shortErr(err)).Style(style.FontSize(10.8), style.TextColor(design.RedInk), style.Padding(2, float32(depth)*treeIndent+30), style.MaxLines(4))
 		return
 	}
 	entries, ok := a.tree[dir]
 	if !ok {
-		ui.Row(c).Gap(6).Height(treeRowH).Padding(0, float32(depth)*treeIndent+26).
-			AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c).FontSize(10).TextColor(design.Faint)
-			ui.Text(c, "正在读取…").FontSize(10.8).TextColor(design.Faint)
+		ui.Row().Style(style.Gap(6), style.Height(treeRowH), style.Padding(0, float32(depth)*treeIndent+26), style.Align(style.Center)).Children(func() {
+			ui.Spinner().Style(style.FontSize(10), style.TextColor(design.Faint))
+			ui.Text("正在读取…").Style(style.FontSize(10.8), style.TextColor(design.Faint))
 		})
 		return
 	}
 	if a.treeEdit != nil && a.treeEdit.parent == dir && a.treeEdit.kind != "rename" {
-		a.editRow(c, depth, nil)
+		a.editRow(depth, nil)
 	}
 	shown := 0
 	for _, e := range entries {
@@ -483,69 +484,68 @@ func (a *App) treeRows(c *ui.Context, dir string, depth int) {
 		}
 		shown++
 		if e.Dir {
-			a.dirRow(c, e, depth)
+			a.dirRow(e, depth)
 			if a.expanded[e.Path] && depth < 10 {
-				a.treeRows(c, e.Path, depth+1)
+				a.treeRows(e.Path, depth+1)
 			}
 			continue
 		}
-		a.fileRow(c, e, depth)
+		a.fileRow(e, depth)
 	}
 	if shown == 0 && a.treeEdit == nil {
-		ui.Text(c, "空文件夹").FontSize(10.8).TextColor(design.Faint).
-			Padding(2, float32(depth)*treeIndent+30)
+		ui.Text("空文件夹").Style(style.FontSize(10.8), style.TextColor(design.Faint), style.Padding(2, float32(depth)*treeIndent+30))
 	}
 }
 
-func (a *App) dirRow(c *ui.Context, e workspace.Entry, depth int) {
+func (a *App) dirRow(e workspace.Entry, depth int) {
 	if a.treeEdit != nil && a.treeEdit.kind == "rename" && a.treeEdit.target == e.Path {
-		a.editRow(c, depth, kit.FolderGlyph(e.Name, a.expanded[e.Path]))
+		a.editRow(depth, kit.FolderGlyph(e.Name, a.expanded[e.Path]))
 		return
 	}
 	open := a.expanded[e.Path]
-	row := a.rowShell(c, e, depth, true)
+	row := a.rowShell(e, depth, true)
 	row.Children(func() {
-		a.guides(c, depth)
-		a.chevron(c, open, true)
-		ui.Image(c, kit.FolderGlyph(e.Name, open)).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
-		ui.Box(c).Width(6)
+		a.guides(depth)
+		a.chevron(open, true)
+		ui.Image(kit.FolderGlyph(e.Name, open)).Style(style.Width(panelFileIconSize), style.Height(panelFileIconSize), style.NoShrink(true))
+		ui.Box().Style(style.Width(6))
 		nameColor := design.Text
 		if e.Hidden {
 			nameColor = design.Muted
 		}
-		ui.Text(c, e.Name).FontSize(12.3).TextColor(nameColor).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Text(e.Name).Style(style.FontSize(12.3), style.TextColor(nameColor), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
 		// Marks belong at the row's right edge, where an editor keeps
 		// them, so names start at the same x whatever their state.
-		ui.Spacer(c).Grow(1)
+		ui.Spacer().Style(style.Grow(1))
 		if a.dirChanged(e.Path) {
-			ui.Box(c).Size(5, 5).Radius(999).Background(design.Orange).Shrink(0)
+			ui.Box().Style(style.Width(5), style.Height(5), style.Radius(999), style.Background(design.Orange), style.NoShrink(true))
 		}
 	})
 	row.Label(e.Name)
-	row.OnClick(func() {
+	row.OnClick(a.action(func() {
 		if a.clickGuarded() {
 			return
 		}
 		a.selPath = e.Path
 		a.toggleDir(e.Path)
-		a.treeFocus.Focus(c)
-	})
+		a.treeFocus.Focus()
+	}))
 	a.rowMenu(row, e, false)
 	a.dropInto(row, e)
 }
 
-func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
+func (a *App) fileRow(e workspace.Entry, depth int) {
 	if a.treeEdit != nil && a.treeEdit.kind == "rename" && a.treeEdit.target == e.Path {
-		a.editRow(c, depth, kit.FileGlyph(e.Name))
+		a.editRow(depth, kit.FileGlyph(e.Name))
 		return
 	}
 	mark, changed := a.gitMarks[e.Path]
-	row := a.rowShell(c, e, depth, false)
+	row := a.rowShell(e, depth, false)
 	row.Children(func() {
-		a.guides(c, depth)
-		a.chevron(c, false, false)
-		ui.Image(c, kit.FileGlyph(e.Name)).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
-		ui.Box(c).Width(6)
+		a.guides(depth)
+		a.chevron(false, false)
+		ui.Image(kit.FileGlyph(e.Name)).Style(style.Width(panelFileIconSize), style.Height(panelFileIconSize), style.NoShrink(true))
+		ui.Box().Style(style.Width(6))
 		nameColor := design.Text
 		if changed {
 			if mark.Untracked {
@@ -557,16 +557,15 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 		if e.Hidden {
 			nameColor = design.Muted
 		}
-		ui.Text(c, e.Name).FontSize(12.3).TextColor(nameColor).SingleLine().Ellipsis("…").Shrink(1)
-		ui.Spacer(c).Grow(1)
+		ui.Text(e.Name).Style(style.FontSize(12.3), style.TextColor(nameColor), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
+		ui.Spacer().Style(style.Grow(1))
 		if changed {
-			ui.Text(c, mark.Letter()).Font(design.Mono).FontSize(9.5).
-				FontWeight(600).TextColor(changeColor(mark)).Shrink(0)
+			ui.Text(mark.Letter()).Style(style.Font(design.Mono), style.FontSize(9.5), style.FontWeight(600), style.TextColor(changeColor(mark)), style.NoShrink(true))
 		}
 	})
 	row.Label(e.Name)
 	row.Tooltip(workspace.Rel(a.workdir(), e.Path))
-	row.OnClick(func() {
+	row.OnClick(a.action(func() {
 		a.selPath = e.Path
 		if a.clickGuarded() {
 			return
@@ -574,12 +573,15 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 		// One click only lends the strip a tab; a double click keeps it.
 		a.previewFileTab(e.Path, 0)
 		a.focusCode = ""
-		a.treeFocus.Focus(c)
+		a.treeFocus.Focus()
+	}))
+	row.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+			a.selPath = e.Path
+			a.openFileTab(e.Path, 0)
+			a.refresh()
+		}
 	})
-	if row.DoubleClicked() {
-		a.selPath = e.Path
-		a.openFileTab(e.Path, 0)
-	}
 	a.rowMenu(row, e, false)
 	a.dropInto(row, e)
 }
@@ -587,28 +589,22 @@ func (a *App) fileRow(c *ui.Context, e workspace.Entry, depth int) {
 // rowShell is the row a folder or file draws itself in: full width, with the
 // selected one painted like a list row. A row drags to another folder, and
 // one that would take a drop says so with the selected row's ground.
-func (a *App) rowShell(c *ui.Context, e workspace.Entry, depth int, dir bool) ui.Element {
+func (a *App) rowShell(e workspace.Entry, depth int, dir bool) ui.Element {
 	// A button centres what it holds; a tree row starts at its left edge.
-	c.Key(e.Path)
-	row := ui.ButtonBase(c).KeepFocus().Height(treeRowH).FillWidth().Radius(design.RadiusChip).
-		Padding(0, 6, 0, 10).Gap(0).Cursor(ui.CursorPointer).
-		AlignItems(ui.Center).Justify(ui.Start)
+	row := ui.ButtonBase().Key(e.Path).KeepFocus().Style(style.Height(treeRowH), style.Width(style.Fill), style.Radius(design.RadiusChip), style.Padding(0, 6, 0, 10), style.Gap(0), style.Cursor(style.CursorPointer), style.Align(style.Center), style.Justify(style.Start))
 	if a.selPath == e.Path && a.treeReveal {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{})
 		a.treeReveal = false
 	}
-	rest := ui.Transparent
+	rest := style.Transparent
 	if a.selPath == e.Path {
 		rest = design.Field
 	}
 	hoverSurface(row, rest, design.Hover, design.Hover2)
-	if _, over := ui.DragOver[treeDrag](row); over || row.FileDragOver() {
-		row.Background(design.Field)
-	}
+
 	row.Drag(treeDrag{path: e.Path})
-	if row.Dragging() {
-		row.Opacity(.55)
-	}
+	drag := ui.NewSignal(false)
+	row.OnDragging(drag.Set).Style(style.When(drag, style.Opacity(.55)))
 	return row
 }
 
@@ -618,93 +614,93 @@ func (a *App) rowShell(c *ui.Context, e workspace.Entry, depth int, dir bool) ui
 func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 	row.PopoverMenu(func(m *ui.Menu) {
 		if !root && !e.Dir {
-			if m.Item("打开").Chosen() {
+			m.Item("打开").OnClick(a.action(func() {
 				a.openFileTab(e.Path, 0)
-			}
-			if m.Item("用默认程序打开").Chosen() {
+			}))
+			m.Item("用默认程序打开").OnClick(a.action(func() {
 				a.openPath(e.Path)
-			}
+			}))
 			m.Separator()
 		}
 		if e.Dir {
-			if m.Item("新建文件…").Chosen() {
+			m.Item("新建文件…").OnClick(a.action(func() {
 				a.beginCreate(e.Path, "file")
-			}
-			if m.Item("新建文件夹…").Chosen() {
+			}))
+			m.Item("新建文件夹…").OnClick(a.action(func() {
 				a.beginCreate(e.Path, "dir")
-			}
+			}))
 			if !root {
 				m.Separator()
 			}
 		}
-		if m.Item(revealFileLabel()).Shortcut(primaryModifier()|ui.Alt, ui.KeyR).Chosen() {
+		m.Item(revealFileLabel()).Shortcut(primaryModifier()|ui.Alt, ui.KeyR).OnClick(a.action(func() {
 			a.revealFile(e.Path)
-		}
-		if e.Dir && m.Item("在终端中打开").Chosen() {
-			a.openInTerminal(e.Path)
+		}))
+		if e.Dir {
+			m.Item("在终端中打开").OnClick(a.action(func() { a.openInTerminal(e.Path) }))
 		}
 		m.Separator()
 		if e.Dir {
-			if m.Item("在文件夹中查找…").Shortcut(primaryModifier()|ui.Alt, ui.KeyF).Chosen() {
+			m.Item("在文件夹中查找…").Shortcut(primaryModifier()|ui.Alt, ui.KeyF).OnClick(a.action(func() {
 				a.findIn(e.Path)
-			}
+			}))
 		}
 		what := "文件"
 		if e.Dir {
 			what = "文件夹"
 		}
-		if m.Item("将" + what + "添加到聊天").Chosen() {
+		m.Item("将" + what + "添加到聊天").OnClick(a.action(func() {
 			a.mention(e.Path)
-		}
+		}))
 		m.Separator()
-		if m.Item("剪切").Shortcut(primaryModifier(), ui.KeyX).Chosen() {
+		m.Item("剪切").Shortcut(primaryModifier(), ui.KeyX).OnClick(a.action(func() {
 			a.copyFiles(e, true)
-		}
-		if m.Item("复制").Shortcut(primaryModifier(), ui.KeyC).Chosen() {
+		}))
+		m.Item("复制").Shortcut(primaryModifier(), ui.KeyC).OnClick(a.action(func() {
 			a.copyFiles(e, false)
-		}
+		}))
 		paste := m.Item("粘贴").Shortcut(primaryModifier(), ui.KeyV)
 		if a.fileClip == nil {
 			paste.Disabled(true)
-		} else if paste.Chosen() {
-			a.pasteFiles(e)
+		} else {
+			paste.OnClick(a.action(func() { a.pasteFiles(e) }))
 		}
 		m.Separator()
-		if m.Item("复制路径").Shortcut(primaryModifier()|ui.Alt, ui.KeyC).Chosen() {
+		m.Item("复制路径").Shortcut(primaryModifier()|ui.Alt, ui.KeyC).OnClick(a.action(func() {
 			a.copyToClipboard(e.Path, "已复制路径")
-		}
-		if m.Item("复制相对路径").Shortcut(primaryModifier()|ui.Alt|ui.Shift, ui.KeyC).Chosen() {
+		}))
+		m.Item("复制相对路径").Shortcut(primaryModifier()|ui.Alt|ui.Shift, ui.KeyC).OnClick(a.action(func() {
 			rel := workspace.Rel(a.workdir(), e.Path)
 			if rel == "." {
 				rel = filepath.Base(e.Path)
 			}
 			a.copyToClipboard(rel, "已复制相对路径")
-		}
+		}))
 		if !root {
 			m.Separator()
-			if m.Item("重命名…").Shortcut(0, ui.KeyF2).Chosen() {
+			m.Item("重命名…").Shortcut(0, ui.KeyF2).OnClick(a.action(func() {
 				a.beginRename(e)
-			}
-			if m.Item("删除").Shortcut(primaryModifier(), ui.KeyBackspace).Danger().Chosen() {
+			}))
+			m.Item("删除").Shortcut(primaryModifier(), ui.KeyBackspace).Danger().OnClick(a.action(func() {
 				a.deleteEntry(e)
-			}
+			}))
 		}
 		if root {
 			m.Separator()
-			if m.Item("刷新").Chosen() {
+			m.Item("刷新").OnClick(a.action(func() {
 				a.refreshTree(e.Path)
-			}
-			if m.Item("折叠全部").Chosen() {
+			}))
+			m.Item("折叠全部").OnClick(a.action(func() {
 				a.collapseAll()
-			}
-			if m.Item("显示隐藏文件").Checked(a.showHidden).Chosen() {
+			}))
+			m.Item("显示隐藏文件").Checked(a.showHidden).OnClick(a.action(func() {
 				a.showHidden = !a.showHidden
 				a.saveState()
-			}
+			}))
 			m.Separator()
-			if m.Item("切换项目…").Chosen() {
+			m.Item("切换项目…").OnClick(a.action(func() {
 				a.pickFolder()
-			}
+			}))
 		}
 	})
 }
@@ -725,13 +721,12 @@ func (a *App) beginRename(e workspace.Entry) {
 }
 
 // editRow keeps the icon and indentation in place while the name is edited.
-func (a *App) editRow(c *ui.Context, depth int, glyph *ui.SVG) {
+func (a *App) editRow(depth int, glyph *ui.SVG) {
 	edit := a.treeEdit
 	if edit == nil {
 		return
 	}
-	row := ui.Row(c).Key("tree-edit:"+edit.kind+":"+edit.target).Height(treeRowH).
-		FillWidth().Padding(0, 6, 0, 10).AlignItems(ui.Center).Justify(ui.Start)
+	row := ui.Row().Key("tree-edit:"+edit.kind+":"+edit.target).Style(style.Height(treeRowH), style.Width(style.Fill), style.Padding(0, 6, 0, 10), style.Align(style.Center), style.Justify(style.Start))
 	filledInput(row)
 	placeholder := ""
 	switch edit.kind {
@@ -743,37 +738,52 @@ func (a *App) editRow(c *ui.Context, depth int, glyph *ui.SVG) {
 		placeholder = "文件夹名"
 	}
 	row.Children(func() {
-		a.guides(c, depth)
-		a.chevron(c, false, false)
-		ui.Image(c, glyph).Size(panelFileIconSize, panelFileIconSize).Shrink(0)
-		ui.Box(c).Width(6)
-		field := ui.TextInputBase(c, &edit.name).Bind(&edit.field)
+		a.guides(depth)
+		a.chevron(false, false)
+		ui.Image(glyph).Style(style.Width(panelFileIconSize), style.Height(panelFileIconSize), style.NoShrink(true))
+		ui.Box().Style(style.Width(6))
+		opening := a.inputs[&edit.name] == nil
+		field := ui.TextInputBase(a.inputSignal(&edit.name))
+		field.Ref(&edit.field)
 		if edit.kind != "rename" {
-			field.Placeholder(placeholder).PlaceholderColor(design.Ink3)
-			if field.Focused() {
-				row.Background(design.AccentTint)
-			}
+			field.Placeholder(placeholder)
+			row.Style(style.FocusWithin(style.Background(design.AccentTint)))
 		}
-		field.FontSize(12.3).Height(22).Grow(1).TextColor(design.Text)
+		field.Style(style.PlaceholderColor(design.Ink3), style.FontSize(12.3), style.Height(22), style.Grow(1), style.TextColor(design.Text))
 		// Named for assistive technology, and for the tests that read the
 		// frame's labels to check the field lands where a name does.
 		field.Label(edit.label())
-		field.AutoFocus()
-		if edit.kind == "rename" && field.FocusLeft() {
-			a.treeEdit = nil
-			return
+		if opening {
+			field.AutoFocus()
+		}
+		if edit.kind == "rename" {
+			// A Dynamic creates the replacement before unmounting this field.
+			// Cancel only if the explorer actually stopped showing the edit.
+			ui.OnCleanup(func() {
+				if a.treeEdit == edit && edit.field == field.Element {
+					a.treeEdit = nil
+				}
+			})
+			field.OnFocus(func(on bool) {
+				if !on && edit.field == field.Element && a.treeEdit == edit {
+					a.treeEdit = nil
+					a.refresh()
+				}
+			})
 		}
 		field.OnTextKey(func(k ui.TextKey) bool {
 			switch k.Key {
 			case ui.KeyEnter:
 				a.commitEdit(k.Text())
+				a.refresh()
 				if a.treeEdit == nil {
-					a.treeFocus.Focus(c)
+					a.treeFocus.Focus()
 				}
 				return true
 			case ui.KeyEscape:
 				a.treeEdit = nil
-				a.treeFocus.Focus(c)
+				a.refresh()
+				a.treeFocus.Focus()
 				return true
 			}
 			return false
@@ -880,12 +890,15 @@ func (a *App) dropInto(row ui.Element, e workspace.Entry) {
 	if !e.Dir {
 		dir = filepath.Dir(e.Path)
 	}
-	if from, ok := ui.Drop[treeDrag](row); ok {
-		a.treeDrop = &treeDrop{from: from.path, onto: dir}
-	}
-	if paths := row.DroppedFiles(); len(paths) > 0 {
-		a.fsDrop = &fsDrop{dir: dir, paths: paths}
-	}
+	over := ui.NewSignal(false)
+	row.OnDragOver(func(_ treeDrag, on bool) { over.Set(on) }).OnFileDragOver(over.Set).Style(style.When(over, style.Background(design.Field)))
+	row.OnDrop(func(from treeDrag, _ ui.Point) { a.treeDrop = &treeDrop{from: from.path, onto: dir}; a.refresh() })
+	row.OnFileDrop(func(paths []string) {
+		if len(paths) > 0 {
+			a.fsDrop = &fsDrop{dir: dir, paths: paths}
+			a.refresh()
+		}
+	})
 }
 
 // commitEdit writes the new file or folder, or renames the target. The field
@@ -1179,7 +1192,7 @@ func (a *App) revealFile(path string) {
 }
 
 // changeColor is the color a file's name takes for its Git state.
-func changeColor(ch workspace.Change) ui.Color {
+func changeColor(ch workspace.Change) style.Color {
 	switch {
 	case ch.Conflict:
 		return design.RedInk

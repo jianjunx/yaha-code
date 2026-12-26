@@ -2,10 +2,13 @@
 // primitives and chat pieces built on MyGo's native ui package.
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	// mark is a filled logo: brand paths are drawn as their own silhouette,
+	// where the Lucide stroke style would hollow them out.
+)
 
-// mark is a filled logo: brand paths are drawn as their own silhouette,
-// where the Lucide stroke style would hollow them out.
 func mark(body string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="` + body + `"/></svg>`))
 }
@@ -17,7 +20,7 @@ func icon(body string) *ui.SVG {
 // The icon set, drawn in the Lucide style so it inherits text color and size.
 // ClaudeMark is the orange the Claude logo carries; it stays readable on
 // both surfaces where a gray silhouette would turn into a gear.
-var ClaudeMark = ui.Hex("#d97757")
+var ClaudeMark = s.Hex("#d97757")
 
 var (
 	Usage             = icon(`<path d="M12 8l4 4-4 4-4-4z" fill="currentColor" stroke="none"/>`)

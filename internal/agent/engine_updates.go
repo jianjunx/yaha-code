@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"my-codex/internal/agentapi"
@@ -22,7 +23,7 @@ type engineUpdate struct {
 	failure                 string
 }
 
-func (a *App) engineRow(c *ui.Context, k agentapi.Kind) {
+func (a *App) engineRow(k agentapi.Kind) {
 	ready := a.agentReady(k)
 	u := a.engineUpdates[k]
 	if u == nil {
@@ -33,36 +34,39 @@ func (a *App) engineRow(c *ui.Context, k agentapi.Kind) {
 	if !ready {
 		ink = design.Muted
 	}
-	ui.Row(c).FillWidth().Height(36).AlignItems(ui.Center).Gap(6).PaddingX(4).Children(func() {
-		b := ui.ButtonBase(c).Grow(1).Height(32).Justify(ui.Start).Radius(design.RadiusControl).PaddingX(6).Gap(7).AlignItems(ui.Center).Label(name).Disabled(!ready).DimDisabled(false)
+	ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Align(s.Center), s.Gap(6), s.Padding(0, 4, 0, 4)).Children(func() {
+		b := ui.ButtonBase().Style(s.Grow(1), s.Height(32), s.Justify(s.Start), s.Radius(design.RadiusControl), s.Padding(0, 6, 0, 6), s.Gap(7), s.Align(s.Center)).Label(name).Disabled(!ready).DimDisabled(false)
 		if ready {
-			b.Cursor(ui.CursorPointer).AccessSelected(a.agent == k)
-			hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
-			b.OnClick(func() { a.agentPickerOpen = false; a.selectAgent(k) })
+			b.Style(s.Cursor(s.CursorPointer)).AccessSelected(a.agent == k)
+			hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
+			b.OnClick(a.action(func() { a.agentPickerOpen = false; a.selectAgent(k) }))
 		}
 		if u.current != "" {
 			b.Tooltip(name + " " + u.current)
 		}
 		b.Children(func() {
 			if ready && a.agent == k {
-				ui.Icon(c, kit.Check).FontSize(12).TextColor(ink)
+				ui.Icon(kit.Check).Style(s.FontSize(12), s.TextColor(ink))
 			} else {
-				ui.Box(c).Width(12)
+				ui.Box().Style(s.Width(12))
 			}
-			ui.Icon(c, engineIcon(k)).FontSize(15).TextColor(ink)
-			ui.Text(c, name).FontSize(design.SizeMD).TextColor(ink).SingleLine().Ellipsis("…").Shrink(1)
+			ui.Icon(engineIcon(k)).Style(s.FontSize(15), s.TextColor(ink))
+			ui.Text(name).Style(s.FontSize(design.SizeMD), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1))
 		})
 		action := "安装"
 		if ready {
 			action = "升级"
 		}
+
 		switch {
 		case u.busy:
-			ui.Box(c).Size(48, 24).Center().Children(func() { ui.Spinner(c).Size(15, 15).TextColor(design.AccentInk).Label("正在" + action + name) })
+			ui.Box().Style(s.Width(48), s.Height(24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Spinner().Style(s.Width(15), s.Height(15), s.TextColor(design.AccentInk)).Label("正在" + action + name)
+			})
 		case u.restart:
-			ui.Text(c, "重启生效").FontSize(design.SizeSM).TextColor(design.Ink2).Tooltip("已升级至 " + u.latest)
+			ui.Text("重启生效").Style(s.FontSize(design.SizeSM), s.TextColor(design.Ink2)).Tooltip("已升级至 " + u.latest)
 		case a.conn != ConnConnecting && (!ready || agentinstall.Newer(u.latest, u.current)):
-			button := ui.ButtonBase(c).Size(48, 24).Center().Radius(design.RadiusChip).Cursor(ui.CursorPointer).Label(action + name)
+			button := ui.ButtonBase().Style(s.Width(48), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).Label(action + name)
 			fg := design.OnAccent
 			if ready {
 				fg = design.Ink
@@ -70,17 +74,18 @@ func (a *App) engineRow(c *ui.Context, k agentapi.Kind) {
 			} else {
 				hoverSurface(button, design.Accent, design.AccentHover, design.AccentPressed)
 			}
-			button.OnClick(func() { a.installEngine(k) })
+			button.OnClick(a.action(func() { a.installEngine(k) }))
 			if ready {
 				button.Tooltip(u.current + " → " + u.latest + "，重启后生效")
 			} else {
 				button.Tooltip("通过 npm 全局安装，权限不足时改用应用目录")
 			}
-			button.Children(func() { ui.Text(c, action).FontSize(design.SizeSM).FontWeight(500).TextColor(fg) })
+			button.Children(func() { ui.Text(action).Style(s.FontSize(design.SizeSM), s.FontWeight(500), s.TextColor(fg)) })
 		}
 	})
+
 	if u.failure != "" {
-		ui.Text(c, u.failure).FontSize(11.5).TextColor(design.RedInk).MaxLines(2).Tooltip(u.failure).PaddingX(8)
+		ui.Text(u.failure).Style(s.FontSize(11.5), s.TextColor(design.RedInk), s.MaxLines(2), s.Padding(0, 8, 0, 8)).Tooltip(u.failure)
 	}
 }
 

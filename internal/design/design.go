@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,298 +23,298 @@ var PaneScrollbar = ui.ScrollbarStyle{TrackWidth: 6, ThumbWidth: 6}
 
 // Palette is one appearance's colors.
 type Palette struct {
-	Page       ui.Color // window / page
-	Ground     ui.Color // striped page ground
-	Canvas     ui.Color // recessed area: diff view, chips behind a page
-	Surface    ui.Color // workspace and cards
-	SurfaceHi  ui.Color // a card under the pointer
-	Elevated   ui.Color // composer, menus and dialogs
-	Inset      ui.Color // soft inset fields
-	Hover      ui.Color // hover
-	Hover2     ui.Color // pressed / active
-	Field      ui.Color // filled chips, selected rows
-	Ink        ui.Color // primary text
-	Ink2       ui.Color // secondary text
-	Ink3       ui.Color // tertiary text
-	Line       ui.Color // hairline
-	LineStrong ui.Color
-	LineSoft   ui.Color
-	GridLine   ui.Color
-	Stripe     ui.Color // the diagonal rule on the ground
-	StripeBg   ui.Color
+	Page       s.Color // window / page
+	Ground     s.Color // striped page ground
+	Canvas     s.Color // recessed area: diff view, chips behind a page
+	Surface    s.Color // workspace and cards
+	SurfaceHi  s.Color // a card under the pointer
+	Elevated   s.Color // composer, menus and dialogs
+	Inset      s.Color // soft inset fields
+	Hover      s.Color // hover
+	Hover2     s.Color // pressed / active
+	Field      s.Color // filled chips, selected rows
+	Ink        s.Color // primary text
+	Ink2       s.Color // secondary text
+	Ink3       s.Color // tertiary text
+	Line       s.Color // hairline
+	LineStrong s.Color
+	LineSoft   s.Color
+	GridLine   s.Color
+	Stripe     s.Color // the diagonal rule on the ground
+	StripeBg   s.Color
 
-	Link          ui.Color
-	Info          ui.Color
-	InfoTint      ui.Color
-	Focus         ui.Color
-	OverlayLine   ui.Color
-	Accent        ui.Color
-	AccentHover   ui.Color
-	AccentPressed ui.Color
-	AccentInk     ui.Color // accent-colored text on a tint
-	AccentTint    ui.Color
-	OnAccent      ui.Color // text on the accent
+	Link          s.Color
+	Info          s.Color
+	InfoTint      s.Color
+	Focus         s.Color
+	OverlayLine   s.Color
+	Accent        s.Color
+	AccentHover   s.Color
+	AccentPressed s.Color
+	AccentInk     s.Color // accent-colored text on a tint
+	AccentTint    s.Color
+	OnAccent      s.Color // text on the accent
 
-	Green      ui.Color
-	GreenInk   ui.Color
-	GreenTint  ui.Color
-	Orange     ui.Color
-	OrangeInk  ui.Color
-	OrangeTint ui.Color
-	Red        ui.Color
-	RedInk     ui.Color
-	RedTint    ui.Color
-	RedLine    ui.Color
-	Purple     ui.Color
-	PurpleTint ui.Color
-	Teal       ui.Color
-	TealTint   ui.Color
+	Green      s.Color
+	GreenInk   s.Color
+	GreenTint  s.Color
+	Orange     s.Color
+	OrangeInk  s.Color
+	OrangeTint s.Color
+	Red        s.Color
+	RedInk     s.Color
+	RedTint    s.Color
+	RedLine    s.Color
+	Purple     s.Color
+	PurpleTint s.Color
+	Teal       s.Color
+	TealTint   s.Color
 
 	// Bubble is the user's message bubble, CodeInk the inline code color,
 	// Term* the terminal drawer: its ground, its tab strip, the tab on
 	// screen, and the text it prints.
-	Bubble    ui.Color
-	CodeInk   ui.Color
-	TermBg    ui.Color
-	TermBar   ui.Color
-	TermTab   ui.Color
-	TermInk   ui.Color
-	TermInk2  ui.Color
-	TermLine  ui.Color
-	TermHover ui.Color
+	Bubble    s.Color
+	CodeInk   s.Color
+	TermBg    s.Color
+	TermBar   s.Color
+	TermTab   s.Color
+	TermInk   s.Color
+	TermInk2  s.Color
+	TermLine  s.Color
+	TermHover s.Color
 
-	TooltipBg     ui.Color
-	TooltipFg     ui.Color
-	TooltipMuted  ui.Color
-	TooltipBorder ui.Color
+	TooltipBg     s.Color
+	TooltipFg     s.Color
+	TooltipMuted  s.Color
+	TooltipBorder s.Color
 }
 
 var lightPalette = Palette{
-	Page:       ui.Hex("#f8f8f8"),
-	Ground:     ui.Hex("#f8f8f8"),
-	Canvas:     ui.Hex("#f5f5f5"),
-	Surface:    ui.Hex("#ffffff"),
-	SurfaceHi:  ui.Hex("#fafafa"),
-	Elevated:   ui.Hex("#ffffff"),
-	Inset:      ui.Hex("#f8f8f8"),
-	Hover:      ui.Hex("#f0f0f0"),
-	Hover2:     ui.Hex("#e3e3e3"),
-	Field:      ui.Hex("#f5f5f5"),
-	Ink:        ui.Hex("#1f1f1f"),
-	Ink2:       ui.Hex("#666666"),
-	Ink3:       ui.Hex("#8a8a8a"),
-	Line:       ui.Hex("#eeeeee"),
-	LineStrong: ui.Hex("#e3e3e3"),
-	LineSoft:   ui.Hex("#f5f5f5"),
-	GridLine:   ui.Hex("#eeeeee"),
-	Stripe:     ui.Hex("#00000008"),
-	StripeBg:   ui.Hex("#f8f8f8"),
+	Page:       s.Hex("#f8f8f8"),
+	Ground:     s.Hex("#f8f8f8"),
+	Canvas:     s.Hex("#f5f5f5"),
+	Surface:    s.Hex("#ffffff"),
+	SurfaceHi:  s.Hex("#fafafa"),
+	Elevated:   s.Hex("#ffffff"),
+	Inset:      s.Hex("#f8f8f8"),
+	Hover:      s.Hex("#f0f0f0"),
+	Hover2:     s.Hex("#e3e3e3"),
+	Field:      s.Hex("#f5f5f5"),
+	Ink:        s.Hex("#1f1f1f"),
+	Ink2:       s.Hex("#666666"),
+	Ink3:       s.Hex("#8a8a8a"),
+	Line:       s.Hex("#eeeeee"),
+	LineStrong: s.Hex("#e3e3e3"),
+	LineSoft:   s.Hex("#f5f5f5"),
+	GridLine:   s.Hex("#eeeeee"),
+	Stripe:     s.Hex("#00000008"),
+	StripeBg:   s.Hex("#f8f8f8"),
 
-	Link:          ui.Hex("#0060cc"),
-	Info:          ui.Hex("#0076e3"),
-	InfoTint:      ui.Hex("#f8f9ff"),
-	Focus:         ui.Hex("#aaaaaa"),
-	OverlayLine:   ui.Hex("#e3e3e3"),
-	Accent:        ui.Hex("#222222"),
-	AccentHover:   ui.Hex("#333333"),
-	AccentPressed: ui.Hex("#111111"),
-	AccentInk:     ui.Hex("#222222"),
-	AccentTint:    ui.Hex("#eaeaea"),
-	OnAccent:      ui.Hex("#ffffff"),
+	Link:          s.Hex("#0060cc"),
+	Info:          s.Hex("#0076e3"),
+	InfoTint:      s.Hex("#f8f9ff"),
+	Focus:         s.Hex("#aaaaaa"),
+	OverlayLine:   s.Hex("#e3e3e3"),
+	Accent:        s.Hex("#222222"),
+	AccentHover:   s.Hex("#333333"),
+	AccentPressed: s.Hex("#111111"),
+	AccentInk:     s.Hex("#222222"),
+	AccentTint:    s.Hex("#eaeaea"),
+	OnAccent:      s.Hex("#ffffff"),
 
-	Green:      ui.Hex("#00a03f"),
-	GreenInk:   ui.Hex("#008249"),
-	GreenTint:  ui.Hex("#f8fbf1"),
-	Orange:     ui.Hex("#feb400"),
-	OrangeInk:  ui.Hex("#996000"),
-	OrangeTint: ui.Hex("#fff8f3"),
-	Red:        ui.Hex("#f35837"),
-	RedInk:     ui.Hex("#c8401b"),
-	RedTint:    ui.Hex("#fef8f7"),
-	RedLine:    ui.Hex("#ffded8"),
-	Purple:     ui.Hex("#7a5af8"),
-	PurpleTint: ui.Hex("#f1ecff"),
-	Teal:       ui.Hex("#16a6c7"),
-	TealTint:   ui.Hex("#e5f6fa"),
+	Green:      s.Hex("#00a03f"),
+	GreenInk:   s.Hex("#008249"),
+	GreenTint:  s.Hex("#f8fbf1"),
+	Orange:     s.Hex("#feb400"),
+	OrangeInk:  s.Hex("#996000"),
+	OrangeTint: s.Hex("#fff8f3"),
+	Red:        s.Hex("#f35837"),
+	RedInk:     s.Hex("#c8401b"),
+	RedTint:    s.Hex("#fef8f7"),
+	RedLine:    s.Hex("#ffded8"),
+	Purple:     s.Hex("#7a5af8"),
+	PurpleTint: s.Hex("#f1ecff"),
+	Teal:       s.Hex("#16a6c7"),
+	TealTint:   s.Hex("#e5f6fa"),
 
-	Bubble:  ui.Hex("#f5f5f5"),
-	CodeInk: ui.Hex("#333333"),
+	Bubble:  s.Hex("#f5f5f5"),
+	CodeInk: s.Hex("#333333"),
 
 	// A light terminal: a white sheet under the page, with the tab strip a
 	// step greyer so the active tab reads as raised.
-	TermBg:    ui.Hex("#ffffff"),
-	TermBar:   ui.Hex("#f8f8f8"),
-	TermTab:   ui.Hex("#ffffff"),
-	TermInk:   ui.Hex("#1f1f1f"),
-	TermInk2:  ui.Hex("#666666"),
-	TermLine:  ui.Hex("#e3e3e3"),
-	TermHover: ui.Hex("#f0f0f0"),
+	TermBg:    s.Hex("#ffffff"),
+	TermBar:   s.Hex("#f8f8f8"),
+	TermTab:   s.Hex("#ffffff"),
+	TermInk:   s.Hex("#1f1f1f"),
+	TermInk2:  s.Hex("#666666"),
+	TermLine:  s.Hex("#e3e3e3"),
+	TermHover: s.Hex("#f0f0f0"),
 
-	TooltipBg:     ui.Hex("#222222"),
-	TooltipFg:     ui.Hex("#ffffff"),
-	TooltipMuted:  ui.Hex("#b4b4b4"),
-	TooltipBorder: ui.Hex("#333333"),
+	TooltipBg:     s.Hex("#222222"),
+	TooltipFg:     s.Hex("#ffffff"),
+	TooltipMuted:  s.Hex("#b4b4b4"),
+	TooltipBorder: s.Hex("#333333"),
 }
 
 var darkPalette = Palette{
-	Page:       ui.Hex("#000000"),
-	Ground:     ui.Hex("#000000"),
-	Canvas:     ui.Hex("#111111"),
-	Surface:    ui.Hex("#0d0d0d"),
-	SurfaceHi:  ui.Hex("#202020"),
-	Elevated:   ui.Hex("#1a1a1a"),
-	Inset:      ui.Hex("#161616"),
-	Hover:      ui.Hex("#252525"),
-	Hover2:     ui.Hex("#343434"),
-	Field:      ui.Hex("#202020"),
-	Ink:        ui.Hex("#e6e6e6"),
-	Ink2:       ui.Hex("#b4b4b4"),
-	Ink3:       ui.Hex("#8f8f8f"),
-	Line:       ui.Hex("#1a1a1a"),
-	LineStrong: ui.Hex("#202020"),
-	LineSoft:   ui.Hex("#161616"),
-	GridLine:   ui.Hex("#1a1a1a"),
-	Stripe:     ui.Hex("#ffffff08"),
-	StripeBg:   ui.Hex("#000000"),
+	Page:       s.Hex("#000000"),
+	Ground:     s.Hex("#000000"),
+	Canvas:     s.Hex("#111111"),
+	Surface:    s.Hex("#0d0d0d"),
+	SurfaceHi:  s.Hex("#202020"),
+	Elevated:   s.Hex("#1a1a1a"),
+	Inset:      s.Hex("#161616"),
+	Hover:      s.Hex("#252525"),
+	Hover2:     s.Hex("#343434"),
+	Field:      s.Hex("#202020"),
+	Ink:        s.Hex("#e6e6e6"),
+	Ink2:       s.Hex("#b4b4b4"),
+	Ink3:       s.Hex("#8f8f8f"),
+	Line:       s.Hex("#1a1a1a"),
+	LineStrong: s.Hex("#202020"),
+	LineSoft:   s.Hex("#161616"),
+	GridLine:   s.Hex("#1a1a1a"),
+	Stripe:     s.Hex("#ffffff08"),
+	StripeBg:   s.Hex("#000000"),
 
-	Link:          ui.Hex("#4cb3ff"),
-	Info:          ui.Hex("#4cb3ff"),
-	InfoTint:      ui.Hex("#001a35"),
-	Focus:         ui.Hex("#666666"),
-	OverlayLine:   ui.Hex("#383838"),
-	Accent:        ui.Hex("#eeeeee"),
-	AccentHover:   ui.Hex("#ffffff"),
-	AccentPressed: ui.Hex("#cccccc"),
-	AccentInk:     ui.Hex("#eeeeee"),
-	AccentTint:    ui.Hex("#292929"),
-	OnAccent:      ui.Hex("#111111"),
+	Link:          s.Hex("#4cb3ff"),
+	Info:          s.Hex("#4cb3ff"),
+	InfoTint:      s.Hex("#001a35"),
+	Focus:         s.Hex("#666666"),
+	OverlayLine:   s.Hex("#383838"),
+	Accent:        s.Hex("#eeeeee"),
+	AccentHover:   s.Hex("#ffffff"),
+	AccentPressed: s.Hex("#cccccc"),
+	AccentInk:     s.Hex("#eeeeee"),
+	AccentTint:    s.Hex("#292929"),
+	OnAccent:      s.Hex("#111111"),
 
-	Green:      ui.Hex("#80c933"),
-	GreenInk:   ui.Hex("#80c933"),
-	GreenTint:  ui.Hex("#061f00"),
-	Orange:     ui.Hex("#ffbe45"),
-	OrangeInk:  ui.Hex("#ffbe45"),
-	OrangeTint: ui.Hex("#251700"),
-	Red:        ui.Hex("#e95350"),
-	RedInk:     ui.Hex("#ff8079"),
-	RedTint:    ui.Hex("#340b0c"),
-	RedLine:    ui.Hex("#8a3334"),
-	Purple:     ui.Hex("#a98bff"),
-	PurpleTint: ui.Hex("#201a35"),
-	Teal:       ui.Hex("#4cc3da"),
-	TealTint:   ui.Hex("#11262c"),
+	Green:      s.Hex("#80c933"),
+	GreenInk:   s.Hex("#80c933"),
+	GreenTint:  s.Hex("#061f00"),
+	Orange:     s.Hex("#ffbe45"),
+	OrangeInk:  s.Hex("#ffbe45"),
+	OrangeTint: s.Hex("#251700"),
+	Red:        s.Hex("#e95350"),
+	RedInk:     s.Hex("#ff8079"),
+	RedTint:    s.Hex("#340b0c"),
+	RedLine:    s.Hex("#8a3334"),
+	Purple:     s.Hex("#a98bff"),
+	PurpleTint: s.Hex("#201a35"),
+	Teal:       s.Hex("#4cc3da"),
+	TealTint:   s.Hex("#11262c"),
 
-	Bubble:  ui.Hex("#202020"),
-	CodeInk: ui.Hex("#eeeeee"),
+	Bubble:  s.Hex("#202020"),
+	CodeInk: s.Hex("#eeeeee"),
 
-	TermBg:    ui.Hex("#0d0d0d"),
-	TermBar:   ui.Hex("#000000"),
-	TermTab:   ui.Hex("#1a1a1a"),
-	TermInk:   ui.Hex("#e6e6e6"),
-	TermInk2:  ui.Hex("#b4b4b4"),
-	TermLine:  ui.Hex("#202020"),
-	TermHover: ui.Hex("#252525"),
+	TermBg:    s.Hex("#0d0d0d"),
+	TermBar:   s.Hex("#000000"),
+	TermTab:   s.Hex("#1a1a1a"),
+	TermInk:   s.Hex("#e6e6e6"),
+	TermInk2:  s.Hex("#b4b4b4"),
+	TermLine:  s.Hex("#202020"),
+	TermHover: s.Hex("#252525"),
 
-	TooltipBg:     ui.Hex("#252525"),
-	TooltipFg:     ui.Hex("#eeeeee"),
-	TooltipMuted:  ui.Hex("#b4b4b4"),
-	TooltipBorder: ui.Hex("#343434"),
+	TooltipBg:     s.Hex("#252525"),
+	TooltipFg:     s.Hex("#eeeeee"),
+	TooltipMuted:  s.Hex("#b4b4b4"),
+	TooltipBorder: s.Hex("#343434"),
 }
 
 // The tokens every page reads. They hold the active palette and are
 // reassigned by SetMode before a frame builds, which is why pages must read
 // them while building rather than caching them.
 var (
-	Page       ui.Color
-	Ground     ui.Color
-	Canvas     ui.Color
-	Surface    ui.Color
-	SurfaceHi  ui.Color
-	Elevated   ui.Color
-	Inset      ui.Color
-	Hover      ui.Color
-	Hover2     ui.Color
-	Field      ui.Color
-	Ink        ui.Color
-	Ink2       ui.Color
-	Ink3       ui.Color
-	Line       ui.Color
-	LineStrong ui.Color
-	LineSoft   ui.Color
-	GridLine   ui.Color
-	Stripe     ui.Color
-	StripeBg   ui.Color
+	Page       s.Color
+	Ground     s.Color
+	Canvas     s.Color
+	Surface    s.Color
+	SurfaceHi  s.Color
+	Elevated   s.Color
+	Inset      s.Color
+	Hover      s.Color
+	Hover2     s.Color
+	Field      s.Color
+	Ink        s.Color
+	Ink2       s.Color
+	Ink3       s.Color
+	Line       s.Color
+	LineStrong s.Color
+	LineSoft   s.Color
+	GridLine   s.Color
+	Stripe     s.Color
+	StripeBg   s.Color
 
-	Link          ui.Color
-	Info          ui.Color
-	InfoTint      ui.Color
-	Focus         ui.Color
-	OverlayLine   ui.Color
-	Accent        ui.Color
-	AccentHover   ui.Color
-	AccentPressed ui.Color
-	AccentInk     ui.Color
-	AccentTint    ui.Color
-	OnAccent      ui.Color
+	Link          s.Color
+	Info          s.Color
+	InfoTint      s.Color
+	Focus         s.Color
+	OverlayLine   s.Color
+	Accent        s.Color
+	AccentHover   s.Color
+	AccentPressed s.Color
+	AccentInk     s.Color
+	AccentTint    s.Color
+	OnAccent      s.Color
 
-	Green      ui.Color
-	GreenInk   ui.Color
-	GreenTint  ui.Color
-	Orange     ui.Color
-	OrangeInk  ui.Color
-	OrangeTint ui.Color
-	Red        ui.Color
-	RedInk     ui.Color
-	RedTint    ui.Color
-	RedLine    ui.Color
-	Purple     ui.Color
-	PurpleTint ui.Color
-	Teal       ui.Color
-	TealTint   ui.Color
+	Green      s.Color
+	GreenInk   s.Color
+	GreenTint  s.Color
+	Orange     s.Color
+	OrangeInk  s.Color
+	OrangeTint s.Color
+	Red        s.Color
+	RedInk     s.Color
+	RedTint    s.Color
+	RedLine    s.Color
+	Purple     s.Color
+	PurpleTint s.Color
+	Teal       s.Color
+	TealTint   s.Color
 
-	Bubble  ui.Color
-	CodeInk ui.Color
+	Bubble  s.Color
+	CodeInk s.Color
 
-	TermBg    ui.Color
-	TermBar   ui.Color
-	TermTab   ui.Color
-	TermInk   ui.Color
-	TermInk2  ui.Color
-	TermLine  ui.Color
-	TermHover ui.Color
+	TermBg    s.Color
+	TermBar   s.Color
+	TermTab   s.Color
+	TermInk   s.Color
+	TermInk2  s.Color
+	TermLine  s.Color
+	TermHover s.Color
 
-	TooltipBg     ui.Color
-	TooltipFg     ui.Color
-	TooltipMuted  ui.Color
-	TooltipBorder ui.Color
+	TooltipBg     s.Color
+	TooltipFg     s.Color
+	TooltipMuted  s.Color
+	TooltipBorder s.Color
 )
 
 // Dark equivalents of the terminal's chrome, which stays dark in both modes.
 var (
-	DarkPage   = ui.Hex("#17181a")
-	DarkCanvas = ui.Hex("#1c1d1f")
-	DarkInset  = ui.Hex("#1f2022")
-	DarkLine   = ui.Hex("#2e3033")
-	DarkInk    = ui.Hex("#f2f3f4")
-	DarkInk2   = ui.Hex("#a5a8ad")
-	DarkInk3   = ui.Hex("#6c6f75")
+	DarkPage   = s.Hex("#17181a")
+	DarkCanvas = s.Hex("#1c1d1f")
+	DarkInset  = s.Hex("#1f2022")
+	DarkLine   = s.Hex("#2e3033")
+	DarkInk    = s.Hex("#f2f3f4")
+	DarkInk2   = s.Hex("#a5a8ad")
+	DarkInk3   = s.Hex("#6c6f75")
 )
 
 // Backwards-compatible names used throughout the UI code.
 var (
-	Bg          ui.Color
-	Sidebar     ui.Color
-	SidebarAlt  ui.Color
-	Text        ui.Color
-	Muted       ui.Color
-	Faint       ui.Color
-	Hairline    ui.Color
-	HairlineStr ui.Color
-	SurfaceHov  ui.Color
-	SurfaceAct  ui.Color
-	Raised      ui.Color
-	Blue        ui.Color
-	Amber       ui.Color
+	Bg          s.Color
+	Sidebar     s.Color
+	SidebarAlt  s.Color
+	Text        s.Color
+	Muted       s.Color
+	Faint       s.Color
+	Hairline    s.Color
+	HairlineStr s.Color
+	SurfaceHov  s.Color
+	SurfaceAct  s.Color
+	Raised      s.Color
+	Blue        s.Color
+	Amber       s.Color
 )
 
 var (
@@ -386,7 +387,7 @@ func apply(p Palette, isDark bool) {
 }
 
 // HexString formats a color as #rrggbb, for the window's native background.
-func HexString(c ui.Color) string {
+func HexString(c s.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }
 
@@ -463,25 +464,27 @@ func Shadow(e ui.Element, level int) ui.Element {
 	if DarkMode() {
 		strength = 2.5
 	}
-	shade := func(alpha float32) ui.Color { return ui.RGBA(0, 0, 0, alpha*strength) }
+	shade := func(alpha float32) s.Color { return s.RGBA(0, 0, 0, alpha*strength) }
 	switch level {
 	case 1: // button
-		return e.Shadow(0, 1, 2, 0, shade(.05))
+
+		return e.Style(s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Spread: 0, Color: shade(.05)}))
 	case 2: // card
-		return e.Shadow(0, 1, 3, 0, shade(.04)).
-			Shadow(0, 4, 12, -4, shade(.07))
+
+		return e.Style(s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Spread: 0, Color: shade(.04)}, s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: -4, Color: shade(.07)}))
 	case 3: // popover
-		return e.Shadow(0, 2, 6, -2, shade(.08)).
-			Shadow(0, 8, 24, -6, shade(.12))
+
+		return e.Style(s.Shadow(s.BoxShadow{Y: 2, Blur: 6, Spread: -2, Color: shade(.08)}, s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -6, Color: shade(.12)}))
 	default: // dialog
-		return e.Shadow(0, 6, 16, -4, shade(.10)).
-			Shadow(0, 16, 48, -8, shade(.15))
+
+		return e.Style(s.Shadow(s.BoxShadow{Y: 6, Blur: 16, Spread: -4, Color: shade(.10)}, s.BoxShadow{X: 0, Y: 16, Blur: 48, Spread: -8, Color: shade(.15)}))
 	}
 }
 
 // Popover separates a floating panel even when the anchor is also elevated.
 func Popover(panel ui.Element) ui.Element {
-	panel.Radius(RadiusCard).Background(Elevated).Border(1, OverlayLine)
+
+	panel.Style(s.Radius(RadiusCard), s.Background(Elevated), s.BorderWidth(1), s.BorderColor(OverlayLine))
 	return Shadow(panel, 3)
 }
 
@@ -558,28 +561,28 @@ func buildTheme(dark bool) *ui.Theme {
 	t.Font = Sans
 	t.TooltipDelay = 400 * time.Millisecond
 	if dark {
-		t.Selection = ui.RGBA(76, 179, 255, 0.30)
-		t.Scrollbar = ui.RGBA(255, 255, 255, 0.28)
+		t.Selection = s.RGBA(76, 179, 255, 0.30)
+		t.Scrollbar = s.RGBA(255, 255, 255, 0.28)
 		t.ScrollbarStyle = ui.ScrollbarStyle{
 			TrackWidth: 10,
 			ThumbWidth: 4,
 			Radius:     3,
 			MinLength:  28,
-			Thumb:      ui.RGBA(255, 255, 255, 0.16),
-			Hover:      ui.RGBA(255, 255, 255, 0.3),
-			Active:     ui.RGBA(255, 255, 255, 0.44),
+			Thumb:      s.RGBA(255, 255, 255, 0.16),
+			Hover:      s.RGBA(255, 255, 255, 0.3),
+			Active:     s.RGBA(255, 255, 255, 0.44),
 		}
 	} else {
-		t.Selection = ui.RGBA(0, 118, 227, 0.16)
-		t.Scrollbar = ui.RGBA(0, 0, 0, 0.22)
+		t.Selection = s.RGBA(0, 118, 227, 0.16)
+		t.Scrollbar = s.RGBA(0, 0, 0, 0.22)
 		t.ScrollbarStyle = ui.ScrollbarStyle{
 			TrackWidth: 10,
 			ThumbWidth: 4,
 			Radius:     3,
 			MinLength:  28,
-			Thumb:      ui.RGBA(0, 0, 0, 0.16),
-			Hover:      ui.RGBA(0, 0, 0, 0.3),
-			Active:     ui.RGBA(0, 0, 0, 0.42),
+			Thumb:      s.RGBA(0, 0, 0, 0.16),
+			Hover:      s.RGBA(0, 0, 0, 0.3),
+			Active:     s.RGBA(0, 0, 0, 0.42),
 		}
 	}
 	return &t

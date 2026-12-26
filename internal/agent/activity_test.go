@@ -35,7 +35,7 @@ func TestLiveCommandsFoldWithoutHidingCommentary(t *testing.T) {
 	if len(rows) != 6 || !rows[1].fold || len(rows[1].items) != 2 || rows[2].fold || !rows[3].fold || rows[4].fold || rows[5].fold {
 		t.Fatalf("incorrect live grouping: %+v", rows)
 	}
-	tt := ui.NewTester(a.chat, 740, 800)
+	tt := ui.NewTester(a.mount(a.chat), 740, 800)
 	for _, text := range []string{"1 条命令失败", "First progress paragraph", "Second progress paragraph", "Current command"} {
 		if !tt.HasText(text) {
 			t.Fatalf("missing %s: %v", text, tt.Texts())
@@ -67,6 +67,7 @@ func TestLiveCommandsFoldWithoutHidingCommentary(t *testing.T) {
 	}
 	running.Complete = true
 	running.Status = "completed"
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("Current command") || tt.HasText("Current output") {
@@ -81,6 +82,7 @@ func TestLiveCommandsFoldWithoutHidingCommentary(t *testing.T) {
 	final.Phase = "final_answer"
 	s.Items = append(s.Items, final)
 	s.finishTurn("turn", "completed", 8*time.Second)
+	a.refresh()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Final result") || tt.HasText("First progress paragraph") || tt.HasText("Second progress paragraph") {
@@ -95,7 +97,7 @@ func TestWaitingStateFillsHiddenReasoningGap(t *testing.T) {
 	a.current = s
 	s.Active, s.TurnID = true, "turn"
 	s.Items = []*codex.Item{{ID: "thought", TurnID: "turn", Kind: codex.KindReasoning, Summary: []string{"Hidden reasoning contents"}}}
-	tt := ui.NewTester(a.chat, 700, 500)
+	tt := ui.NewTester(a.mount(a.chat), 700, 500)
 	if !tt.HasText("正在思考下一步…") || tt.HasText("Hidden reasoning contents") || tt.HasText("Codex 正在工作") {
 		t.Fatalf("wrong thinking state: %v", tt.Texts())
 	}
@@ -104,12 +106,14 @@ func TestWaitingStateFillsHiddenReasoningGap(t *testing.T) {
 		writeActivityShot(t, tt, dir, "thinking-loading.png")
 	}
 	s.Items = append(s.Items, &codex.Item{ID: "reply", TurnID: "turn", Kind: codex.KindAgentMessage, Text: "Streaming response"})
+	a.refresh()
 	tt.Frame()
 	tt.Advance(time.Second)
 	if tt.HasText("正在思考下一步…") || !tt.HasText("Streaming response") {
 		t.Fatalf("loading remained during response: %v", tt.Texts())
 	}
 	s.Active = false
+	a.refresh()
 	tt.Frame()
 	if waitingLabel(s) != "" {
 		t.Fatal("loader remained after turn stopped")
@@ -157,7 +161,7 @@ func TestFinishedProcessShowsOnlyDuration(t *testing.T) {
 	a.current = s
 	s.Items = []*codex.Item{{ID: "failed", TurnID: "turn", Kind: codex.KindCommand, Command: "Failed command", Status: "failed"}}
 	s.finishTurn("turn", "failed", 272*time.Second)
-	tt := ui.NewTester(a.chat, 700, 500)
+	tt := ui.NewTester(a.mount(a.chat), 700, 500)
 	if !tt.HasText("用时 4分32秒") || tt.HasText("项失败") || tt.HasText("Failed command") {
 		t.Fatalf("folded process should show only duration: %v", tt.Texts())
 	}
@@ -179,7 +183,7 @@ func TestLoadingDoesNotCoverApproval(t *testing.T) {
 	s.Active = true
 	s.TurnID = "turn"
 	a.approvals = []*Approval{{ThreadID: "approval", Kind: "command", Title: "Permission required", Decisions: []string{"accept", "cancel"}}}
-	tt := ui.NewTester(a.chat, 700, 600)
+	tt := ui.NewTester(a.mount(a.chat), 700, 600)
 	if tt.HasText("正在理解你的需求…") {
 		t.Fatal("loader shown while waiting for user approval")
 	}
@@ -193,7 +197,7 @@ func TestInterruptedCommandDoesNotKeepAnimating(t *testing.T) {
 	s.Items = []*codex.Item{{ID: "command", TurnID: "turn", Kind: codex.KindCommand, Command: "Interrupted command", Status: "inProgress"}}
 	s.finishTurn("turn", "interrupted", time.Second)
 	s.thinking["turn:turn"] = true
-	tt := ui.NewTester(a.chat, 700, 500)
+	tt := ui.NewTester(a.mount(a.chat), 700, 500)
 	stoppedIcon, found := tt.Find("已停止")
 	if tt.HasText("执行中") || !found || stoppedIcon.W > 12 {
 		t.Fatalf("stale running state: %v", tt.Texts())

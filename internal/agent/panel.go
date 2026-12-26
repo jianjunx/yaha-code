@@ -7,6 +7,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,20 +39,22 @@ const (
 )
 
 // sideWidth is the room the strip takes from the page.
-func (a *App) sideWidth(c *ui.Context) float32 {
+func (a *App) sideWidth() float32 {
 	if a.panel == PanelNone {
 		return railWidth
 	}
-	return railWidth + a.panelWidth(c)
+	return railWidth + a.panelWidth()
 }
 
 // panelWidth is the width the panel really gets: the one the divider was
 // left at, unless the window cannot hold it and still leave the rail and a
 // readable conversation. Narrowing the window then squeezes the panel, while
 // the width it remembers stays put, so widening it brings the panel back.
-func (a *App) panelWidth(c *ui.Context) float32 {
-	w, _ := c.Size()
-	return panelWidthFor(a.panelW, w-a.sidebarWidth(c))
+func (a *App) panelWidth() float32 {
+	c := ui.Current()
+
+	w := c.Size().Peek().Width
+	return panelWidthFor(a.panelW, w-a.sidebarWidth())
 }
 
 // panelWidthFor is the same maths for a page with avail DIPs to share
@@ -66,31 +69,36 @@ func panelWidthFor(want, avail float32) float32 {
 // sidePanels is the right edge: the tool panel and the rail beside it,
 // both under the tab strip. The window's corner button lives at the end of
 // that strip, so it stays put whether a view is open or not.
-func (a *App) sidePanels(c *ui.Context) {
-	w := a.sideWidth(c)
-	col := ui.Column(c).Key("project-panel:" + projectKey(a.cwd)).Width(w).MinWidth(w).MaxWidth(w).Shrink(0).FillHeight().
-		Background(design.Surface)
-	col.Children(func() {
-		row := ui.Row(c).Grow(1).AlignItems(ui.Stretch)
-		row.Children(func() {
-			if a.panel != PanelNone {
-				a.panelCard(c)
-			}
-			a.railCard(c)
+func (a *App) sidePanels(width func() float32) {
+	open, swap := a.panelOpen, a.panelSwap
+	visible := func() float32 { return width() * open.Get() }
+	tool := a.panel
+	closing := tool == PanelNone
+	if closing {
+		tool = a.lastPanel
+	}
+	total := func() float32 { return railWidth + visible() }
+	ui.Row().Key("project-panel:"+projectKey(a.cwd)).Style(s.Width(total), s.MinWidth(total), s.MaxWidth(total), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Background(design.Surface)).Children(func() {
+		// Slide a full-width tool behind the rail without reflowing its contents.
+		ui.Column().Style(s.Width(visible), s.NoShrink(true), s.Overflow(s.Clip)).Disabled(closing).Children(func() {
+			ui.Show(func() bool { return !closing || open.Get() > 0 }, func() {
+				a.panelCard(tool, width, swap)
+			})
 		})
+		a.railCard()
 	})
 }
 
 // sideToggle opens the tool panel, or folds it back into the rail.
-func (a *App) sideToggle(c *ui.Context) {
+func (a *App) sideToggle() {
 	open := a.panel != PanelNone
 	tip := "展开面板"
 	if open {
 		tip = "收起面板"
 	}
-	b := kit.IconButtonSized(c, kit.PanelRight, 26, 14, design.Ink3, tip, a.toggleSidePanel)
+	b := kit.IconButtonSized(kit.PanelRight, 26, 14, design.Ink3, tip, a.action(a.toggleSidePanel))
 	if open {
-		b.Background(design.Field)
+		b.Style(s.Background(design.Field))
 	}
 }
 
@@ -112,58 +120,54 @@ func (a *App) toggleSidePanel() {
 }
 
 // railCard is the strip of views at the window's edge.
-func (a *App) railCard(c *ui.Context) {
-	card := ui.Column(c).Width(railWidth).MinWidth(railWidth).MaxWidth(railWidth).Shrink(0).FillHeight().
-		Background(design.Page).PaddingY(8).AlignItems(ui.Center).Gap(6)
+func (a *App) railCard() {
+	card := ui.Column().Style(s.Width(railWidth), s.MinWidth(railWidth), s.MaxWidth(railWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(design.Page), s.Padding(8, 0, 8, 0), s.Align(s.Center), s.Gap(6))
 	card.Children(func() {
-		a.railView(c, kit.Files, shortcutLabel("资源管理器  ⌘B"), PanelExplorer)
-		a.railView(c, kit.Search, shortcutLabel("搜索  ⇧⌘F"), PanelSearch)
-		a.railView(c, kit.GitBranch, "源代码管理", PanelGit)
-		ui.Spacer(c).Grow(1)
-		ui.Box(c).Width(18).Height(1).Background(design.Line).Margin(0, 0, 7, 0)
-		a.railAction(c, kit.Terminal, "终端  ⌃`", a.termOpen, a.toggleTerminal)
+		a.railView(kit.Files, shortcutLabel("资源管理器  ⌘B"), PanelExplorer)
+		a.railView(kit.Search, shortcutLabel("搜索  ⇧⌘F"), PanelSearch)
+		a.railView(kit.GitBranch, "源代码管理", PanelGit)
+		ui.Spacer().Style(s.Grow(1))
+		ui.Box().Style(s.Width(18), s.Height(1), s.Background(design.Line), s.Margin(0, 0, 7, 0))
+		a.railAction(kit.Terminal, "终端  ⌃`", a.termOpen, a.toggleTerminal)
 		if a.agent == agentapi.KindCodex {
-			a.usageButton(c)
+			a.usageButton()
 		}
-		a.railAction(c, kit.Settings, shortcutLabel("设置  ⌘,"), a.settingsOpen, a.toggleSettings)
+		a.railAction(kit.Settings, shortcutLabel("设置  ⌘,"), a.settingsOpen, a.toggleSettings)
 	})
 }
 
 // railView is one view button, painted with its panel when that is open,
 // and a count of changed files on the Git one, as an editor shows.
-func (a *App) railView(c *ui.Context, ic *ui.SVG, tip string, p Panel) {
+func (a *App) railView(ic *ui.SVG, tip string, p Panel) {
 	active := a.panel == p
-	b := ui.ButtonBase(c).Size(30, 30).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer))
 	if active {
 		hoverSurface(b, design.AccentTint, design.AccentTint, design.Hover2)
 	} else {
-		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+		hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		color := design.Ink2
 		if active {
 			color = design.AccentInk
 		}
-		ui.Icon(c, ic).FontSize(15.5).TextColor(color)
+		ui.Icon(ic).Style(s.FontSize(15.5), s.TextColor(color))
 		if p == PanelGit {
 			if n := a.changeCount(); n > 0 {
 				label := fmt.Sprint(n)
 				if n > 99 {
 					label = "99+"
 				}
-				badge := ui.Row(c).Absolute().Right(-1).Bottom(-1).Height(14).
-					MinWidth(14).PaddingX(3).Radius(999).Background(design.Accent).
-					AlignItems(ui.Center).Justify(ui.Center)
+				badge := ui.Row().Style(s.Position(s.Absolute), s.Right(-1), s.Bottom(-1), s.Height(14), s.MinWidth(14), s.Padding(0, 3, 0, 3), s.Radius(999), s.Background(design.Accent), s.Align(s.Center), s.Justify(s.Center))
 				badge.Children(func() {
-					ui.Text(c, label).FontSize(8.5).FontWeight(700).
-						TextColor(design.OnAccent).SingleLine()
+					ui.Text(label).Style(s.FontSize(8.5), s.FontWeight(700), s.TextColor(design.OnAccent), s.SingleLine(true))
 				})
 			}
 		}
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
-	b.OnClick(func() { a.togglePanel(p) })
+	b.OnClick(a.action(func() { a.togglePanel(p) }))
 }
 
 // changeCount is how many files Git reports changed, staged or not.
@@ -172,57 +176,49 @@ func (a *App) changeCount() int {
 }
 
 // railAction is a button that does something rather than open a panel.
-func (a *App) railAction(c *ui.Context, ic *ui.SVG, tip string, on bool, fn func()) {
-	b := ui.ButtonBase(c).Size(30, 30).Radius(design.RadiusControl).Cursor(ui.CursorPointer)
+func (a *App) railAction(ic *ui.SVG, tip string, on bool, fn func()) {
+	b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer))
 	if on {
 		hoverSurface(b, design.AccentTint, design.AccentTint, design.Hover2)
 	} else {
-		hoverSurface(b, ui.Transparent, design.Hover, design.Hover2)
+		hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	}
 	b.Children(func() {
 		color := design.Ink2
 		if on {
 			color = design.AccentInk
 		}
-		ui.Icon(c, ic).FontSize(15.5).TextColor(color)
+		ui.Icon(ic).Style(s.FontSize(15.5), s.TextColor(color))
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
-	b.OnClick(fn)
+	b.OnClick(a.action(fn))
 }
 
 // panelCard is the tool beside the rail: the same surface as the rail, so
 // the two read as one column, with a hairline on each side separating it
 // from the page and from the rail.
-func (a *App) panelCard(c *ui.Context) {
-	card := ui.Column(c).Width(a.panelWidth(c)).MinWidth(a.panelWidth(c)).MaxWidth(a.panelWidth(c)).Shrink(0).FillHeight().
-		Background(design.Surface).BorderWidth(0, 1, 0, 1).BorderColor(design.Line)
-	if !a.resizing {
-		card.Transition(ui.ElementTransition{
-			Animation: &design.EaseOutStrong,
-			Size:      true,
-			Enter:     &ui.Motion{X: 10, Opacity: 0, Scale: .98},
-			Exit:      &ui.Motion{X: 8, Opacity: 0},
-		})
-	}
+func (a *App) panelCard(tool Panel, width func() float32, swap *ui.Animated) {
+	card := ui.Column().Style(s.Width(width), s.MinWidth(width), s.MaxWidth(width), s.NoShrink(true), s.Height(s.Fill), s.Background(design.Surface), s.BorderColor(design.Line), s.BorderWidth(0, 1, 0, 1))
+	card.Style(s.Opacity(func() float32 { return .35 + .65*swap.Get() }), s.X(func() float32 { return 10 * (1 - swap.Get()) }))
 	card.Children(func() {
-		a.panelHeader(c)
-		switch a.panel {
+		a.panelHeader(tool)
+		switch tool {
 		case PanelExplorer:
-			a.explorerBody(c)
+			a.explorerBody()
 		case PanelSearch:
-			a.findBody(c)
+			a.findBody()
 		case PanelGit:
-			a.gitBody(c)
+			a.gitBody()
 		}
 	})
 }
 
 // panelHeader is the panel's one quiet line: its name and a menu. The rail
 // beside it already closes the panel, so there is no second close button.
-func (a *App) panelHeader(c *ui.Context) {
+func (a *App) panelHeader(tool Panel) {
 	title := ""
-	switch a.panel {
+	switch tool {
 	case PanelExplorer:
 		title = "资源管理器"
 	case PanelSearch:
@@ -230,59 +226,55 @@ func (a *App) panelHeader(c *ui.Context) {
 	case PanelGit:
 		title = "源代码管理"
 	}
-	ui.Row(c).Height(34).Padding(0, 8, 0, 12).Gap(2).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(12.2).FontWeight(600).TextColor(design.Ink).
-			PaddingX(4).Grow(1).SingleLine()
-		menu := kit.IconButtonSized(c, kit.More, 24, panelActionIconSize, design.Ink3, "面板操作", nil)
+	ui.Row().Style(s.Height(34), s.Padding(0, 8, 0, 12), s.Gap(2), s.Align(s.Center)).Children(func() {
+		ui.Text(title).Style(s.FontSize(12.2), s.FontWeight(600), s.TextColor(design.Ink), s.Padding(0, 4, 0, 4), s.Grow(1), s.SingleLine(true))
+		menu := kit.IconButtonSized(kit.More, 24, panelActionIconSize, design.Ink3, "面板操作", nil)
 		menu.Label("面板操作")
 		menu.PopoverMenuButton(func(m *ui.Menu) {
 			switch a.panel {
 			case PanelExplorer:
-				if m.Item("刷新").Chosen() {
+				m.Item("刷新").OnClick(a.action(func() {
 					a.refreshTree(a.workdir())
-				}
-				if m.Item(revealFileLabel()).Chosen() {
+				}))
+				m.Item(revealFileLabel()).OnClick(a.action(func() {
 					a.revealFile(a.workdir())
-				}
+				}))
 				m.Separator()
-				if m.Item("显示隐藏文件").Checked(a.showHidden).Chosen() {
+				m.Item("显示隐藏文件").Checked(a.showHidden).OnClick(a.action(func() {
 					a.showHidden = !a.showHidden
 					a.saveState()
-				}
-				if m.Item("折叠全部").Chosen() {
+				}))
+				m.Item("折叠全部").OnClick(a.action(func() {
 					a.collapseAll()
-				}
+				}))
 				m.Separator()
-				if m.Item("切换项目…").Chosen() {
+				m.Item("切换项目…").OnClick(a.action(func() {
 					a.pickFolder()
-				}
+				}))
 			case PanelSearch:
-				if m.Item("重新搜索").Chosen() {
+				m.Item("重新搜索").OnClick(a.action(func() {
 					a.runFind()
-				}
-				if m.Item("显示替换").Checked(a.findReplaceOpen).Chosen() {
+				}))
+				m.Item("显示替换").Checked(a.findReplaceOpen).OnClick(a.action(func() {
 					a.findReplaceOpen = !a.findReplaceOpen
 					a.findFocus = a.findReplaceOpen
-				}
-				if m.Item("包含与排除").Checked(a.findFiltersOpen).Chosen() {
+				}))
+				m.Item("包含与排除").Checked(a.findFiltersOpen).OnClick(a.action(func() {
 					a.findFiltersOpen = !a.findFiltersOpen
-				}
+				}))
 				m.Separator()
-				if m.Item("全部替换…").Chosen() {
+				m.Item("全部替换…").OnClick(a.action(func() {
 					a.replaceAll()
-				}
+				}))
 			case PanelGit:
 				a.gitMenu(m)
 			}
 			m.Separator()
-			if m.Item("收起面板").Chosen() {
+			m.Item("收起面板").OnClick(a.action(func() {
 				a.toggleSidePanel()
-			}
+			}))
 		}, ui.PopoverMenuButtonOptions{
-			At:   ui.AnchorBottomEnd,
-			Self: ui.AnchorTopEnd,
-			Item: func(item ui.Element) { item.FontSize(12.5) },
-		})
+			Placement: ui.Placement{Align: s.End}, Item: s.FontSize(12.5)})
 	})
 }
 
@@ -290,6 +282,7 @@ func (a *App) panelHeader(c *ui.Context) {
 func (a *App) togglePanel(p Panel) {
 	a.closeGitQuick()
 	if a.panel == p {
+		a.lastPanel = p
 		a.panel = PanelNone
 		a.saveState()
 		return

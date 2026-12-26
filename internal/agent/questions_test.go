@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/codex"
 	"os"
@@ -17,7 +18,9 @@ func TestApprovalCardShowsOneQuestionAndKeepsAnswers(t *testing.T) {
 		{ID: "two", Question: "填写 PRD 路径"},
 		{ID: "three", Question: "是否评审原型", Options: []InputOption{{Label: "yes"}, {Label: "no"}}},
 	}}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Justify(ui.End).Children(func() { a.approvalCard(c, ap) }) }, 700, 550)
+	tt := ui.NewTester(a.mount(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.End)).Children(func() { a.approvalCard(ap) })
+	}), 700, 550)
 	if !tt.HasText("1 / 3") || !tt.HasText("选择需求编号") || tt.HasText("填写 PRD 路径") {
 		t.Fatalf("not a step card: %v", tt.Texts())
 	}
@@ -64,7 +67,7 @@ func TestApprovalCardShowsOneQuestionAndKeepsAnswers(t *testing.T) {
 func TestSkippingOneQuestionPreservesOtherAnswers(t *testing.T) {
 	a := New()
 	ap := &Approval{Kind: "userInput", Questions: []InputQuestion{{ID: "one", Question: "Optional", Answer: "old"}, {ID: "two", Question: "Required", Answer: "kept"}}}
-	tt := ui.NewTester(func(c *ui.Context) { a.questionForm(c, ap) }, 600, 350)
+	tt := ui.NewTester(a.mount(func() { a.questionForm(ap) }), 600, 350)
 	if err := tt.Click("跳过"); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +93,7 @@ func TestOptionChoicesAdvanceButNeverSubmitAutomatically(t *testing.T) {
 		{ID: "three", Question: "第三题", Options: []InputOption{{Label: "选项三"}}},
 	}}
 	a.approvals = []*Approval{ap}
-	tt := ui.NewTester(func(c *ui.Context) { a.questionForm(c, ap) }, 650, 400)
+	tt := ui.NewTester(a.mount(func() { a.questionForm(ap) }), 650, 400)
 	for i, label := range []string{"选项一", "选项二", "选项三"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
@@ -107,6 +110,7 @@ func TestOptionChoicesAdvanceButNeverSubmitAutomatically(t *testing.T) {
 	}
 	ap.Questions = ap.Questions[:1]
 	ap.QuestionIndex = 0
+	a.refresh()
 	tt.Frame()
 	if err := tt.Click("选项一"); err != nil {
 		t.Fatal(err)
@@ -130,7 +134,7 @@ func TestFormMinimizesToRightWithoutLosingAnswers(t *testing.T) {
 		{ID: "two", Question: "补充说明"},
 	}}
 	a.approvals = []*Approval{ap}
-	tt := ui.NewTesterWith(a.chat, 800, 650, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(a.mount(a.chat), 800, 650, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if err := tt.Click("方案 A"); err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +165,28 @@ func TestFormMinimizesToRightWithoutLosingAnswers(t *testing.T) {
 	tt.Frame()
 	if ap.Minimized || ap.QuestionIndex != 1 || ap.Questions[0].Answer != "方案 A" || ap.Questions[1].Answer != "保留这个答案" || !tt.HasText("补充说明") {
 		t.Fatalf("restored form lost its current question or answers: %+v", ap)
+	}
+}
+
+func TestApprovalAnswerSurvivesIncomingUpdate(t *testing.T) {
+	a := New()
+	ap := &Approval{Questions: []InputQuestion{{ID: "one", Question: "地址"}, {ID: "two", Question: "下一题"}}}
+	tt := ui.NewTester(a.mount(func() { a.questionForm(ap) }), 600, 320)
+	if err := tt.Click("回答：地址"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("AB")
+	tt.Key(0, ui.KeyLeft)
+	a.refresh()
+	tt.Frame()
+	tt.Type("中")
+	if got := ap.Questions[0].Answer; got != "A中B" {
+		t.Fatalf("answer after refresh: %q", got)
+	}
+	if err := tt.Click("继续"); err != nil {
+		t.Fatal(err)
+	}
+	if ap.QuestionIndex != 1 || a.inputs[&ap.Questions[0].Answer] != nil {
+		t.Fatal("previous question still mounted")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -55,12 +56,12 @@ func (a *App) mdOptions(s *Session) *markdown.Options {
 	if s.md.Theme == nil || s.mdDark != design.DarkMode() {
 		s.mdDark = design.DarkMode()
 		s.md.Theme = a.mdTheme()
-		s.md.Reveal = &markdown.Reveal{Unit: markdown.ByWord, CatchUp: 260e6, Fade: 240e6}
+		s.md.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
 	}
 	return &s.md
 }
 
-func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
+func (a *App) userRow(s *Session, it *codex.Item) {
 	msg := presentUserMessage(it)
 	if msg.text == "" && len(msg.replies) == 0 && len(msg.attachments) == 0 {
 		return
@@ -73,40 +74,36 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 			files = append(files, attachment)
 		}
 	}
-	ui.Column(c).FillWidth().AlignItems(ui.End).Gap(6).Margin(8, 0, 12, 0).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(6), style.Margin(8, 0, 12, 0)).Children(func() {
 		if len(images) > 0 {
-			ui.Row(c).Key("message-images").FillWidth().Gap(6).Wrap().Justify(ui.End).Children(func() {
-				for index, image := range images {
-					c.Key(index)
-					a.imageThumbnail(c, image, nil, 92, 68, "消息图片", nil)
+			ui.Row().Key("message-images").Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true), style.Justify(style.End)).Children(func() {
+				for _, image := range images {
+					a.imageThumbnail(image, nil, 92, 68, "消息图片", nil)
 				}
 			})
 		}
 		if msg.text == "" && len(msg.replies) == 0 && len(files) == 0 {
 			return
 		}
-		bubble := ui.Column(c).Key("message-bubble").MaxWidthPercent(82).Shrink(1).Padding(10, 16).Radius(design.RadiusCard, design.RadiusCard, design.RadiusXS, design.RadiusCard).
-			Background(design.Bubble).Label("用户消息")
-		bubble.Transition(ui.ElementTransition{
-			Animation: &design.EaseOutStrong,
-			Enter:     &ui.Motion{Y: 8, Opacity: 0, Scale: .98},
-			Exit:      &ui.Motion{Opacity: 1},
-		})
-		bubble.Gap(6).Children(func() {
+		bubble := ui.Column().Key("message-bubble").Style(style.MaxWidth(style.Percent(82)), style.Shrink(1), style.Padding(10, 16), style.Background(design.Bubble), style.Radius(design.RadiusCard, design.RadiusCard, design.RadiusXS, design.RadiusCard)).Label("用户消息")
+
+		bubble.Style(ui.Animate(&ui.Transition{Animation: design.EaseOutStrong}), style.Enter(style.Y(8), style.Opacity(0), style.Scale(.98)))
+
+		bubble.Style(style.Gap(6)).Children(func() {
 			if len(files) > 0 {
-				ui.Row(c).Gap(6).Wrap().Children(func() {
+				ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
 					for _, attachment := range files {
-						a.messageText(c, s.Info.CWD, fileChipText(attachment.path), nil)
+						a.messageText(s.Info.CWD, fileChipText(attachment.path), nil)
 					}
 				})
 			}
+
 			for _, reply := range msg.replies {
-				ui.Column(c).Gap(5).Children(func() {
+				ui.Column().Style(style.Gap(5)).Children(func() {
 					if reply.Question != "" {
-						ui.Text(c, reply.Question).FontSize(12).LineHeight(1.4).TextColor(design.Muted).
-							BorderWidth(0, 0, 0, 2).BorderColor(design.LineStrong).Padding(1, 0, 1, 8).Selectable()
+						ui.Text(reply.Question).Style(style.FontSize(12), style.LineHeight(1.4), style.TextColor(design.Muted), style.BorderColor(design.LineStrong), style.Padding(1, 0, 1, 8), style.BorderWidth(0, 0, 0, 2)).Selectable()
 					}
-					a.messageText(c, s.Info.CWD, reply.Answer, it.Inputs)
+					a.messageText(s.Info.CWD, reply.Answer, it.Inputs)
 				})
 			}
 			if msg.text != "" {
@@ -114,63 +111,53 @@ func (a *App) userRow(c *ui.Context, s *Session, it *codex.Item) {
 				if it.ComposerText != "" {
 					body = it.ComposerText
 				}
-				a.messageText(c, s.Info.CWD, body, it.Inputs)
+				a.messageText(s.Info.CWD, body, it.Inputs)
 			}
 		})
 	})
 }
 
-func (a *App) agentRow(c *ui.Context, s *Session, it *codex.Item) {
+func (a *App) agentRow(s *Session, it *codex.Item) {
+	c := ui.Current()
 	if strings.TrimSpace(it.Text) == "" {
 		return
 	}
-	col := ui.Column(c).FillWidth().Padding(4, 0, 8, 0)
-	col.Transition(ui.ElementTransition{
-		Ease:     design.CurveOut,
-		Duration: design.Base * time.Millisecond,
-		Enter:    &ui.Motion{Y: 8, Opacity: 0},
-		Exit:     &ui.Motion{},
-	})
-	type messageAnchor struct {
-		slug    string
-		version uint64
-	}
-	anchor := ui.Local(col, "conversation-anchor", func() messageAnchor { return messageAnchor{} })
+	col := ui.Column().Style(style.Width(style.Fill), style.Padding(4, 0, 8, 0))
+
+	col.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Ease: design.CurveOut, Duration: design.Base * time.Millisecond}}), style.Enter(style.Y(8), style.Opacity(0)))
 	options := *a.mdOptions(s)
 	theme := *options.Theme
-	width := a.contentWidth(c)
+	width := a.contentWidth()
 	bodyWidth := width - 2*minf(28, width*.045)
 	// Let a prose column use most of the reading width while keeping space
 	// for a short label column. The renderer scrolls wider tables sideways.
 	theme.TableMaxColumn = maxf(12, bodyWidth*.8/theme.FontSize)
 	options.Theme = &theme
-	options.Anchor, options.AnchorVersion = anchor.slug, anchor.version
-	services := c.Services()
+
 	cwd := s.Info.CWD
 	if cwd == "" {
 		cwd = a.workdir()
 	}
 	options.LinkIcon = a.messageLinkIcon
 	options.LinkMenu = func(m *ui.Menu, destination string) {
-		a.conversationLinkMenu(m, services, cwd, destination)
+		a.conversationLinkMenu(m, c, cwd, destination)
 	}
-	options.OnLink = func(destination string) {
-		if slug, ok := strings.CutPrefix(destination, "#"); ok {
-			anchor.slug = slug
-			anchor.version++
-			services.Invalidate()
-			return
+	options.OnLink = func(destination string) bool {
+		if strings.HasPrefix(destination, "#") {
+			return false
 		}
-		a.openConversationLink(services, cwd, destination)
+		a.openConversationLink(c, cwd, destination)
+		a.refresh()
+		return true
 	}
 	col.Children(func() {
-		options.Block = func(c *ui.Context, d *parser.Document, i int) bool {
-			return a.referenceParagraph(c, cwd, d, i, a.dollars.items)
+		options.Block = func(d *parser.Document, i int) bool {
+			return a.referenceParagraph(cwd, d, i, a.dollars.items)
 		}
 		if it.Complete {
-			markdown.View(c, it.Text, &options)
+			markdown.View(it.Text, &options)
 		} else {
-			markdown.Stream(c, it.Text, &options)
+			markdown.Stream(it.Text, false, &options)
 		}
 	})
 }
@@ -187,42 +174,39 @@ func thinkingText(it *codex.Item) string {
 // folded, and the trace itself behind a hairline when it is open. It has no
 // card of its own, so a long turn reads as a sequence of steps rather than
 // a stack of boxes.
-func (a *App) thinkingRow(c *ui.Context, s *Session, it *codex.Item) {
+func (a *App) thinkingRow(s *Session, it *codex.Item) {
 	body := thinkingText(it)
 	if body == "" {
 		return
 	}
 	open := s.thinking[it.ID]
-	ui.Column(c).FillWidth().Children(func() {
-		head := ui.ButtonBase(c).FillWidth().Height(28).Padding(0, 6).Gap(7).
-			Radius(design.RadiusChip).Cursor(ui.CursorPointer)
-		hoverSurface(head, ui.Transparent, design.Hover, design.Hover2)
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
+		head := ui.ButtonBase().Style(style.Width(style.Fill), style.Height(28), style.Padding(0, 6), style.Gap(7), style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer))
+		hoverSurface(head, style.Transparent, design.Hover, design.Hover2)
 		head.Children(func() {
-			ui.Icon(c, kit.Sparkle).FontSize(12).TextColor(design.Accent)
-			ui.Text(c, "思考").FontSize(12).FontWeight(500).TextColor(design.Ink)
+			ui.Icon(kit.Sparkle).Style(style.FontSize(12), style.TextColor(design.Accent))
+			ui.Text("思考").Style(style.FontSize(12), style.FontWeight(500), style.TextColor(design.Ink))
 			preview := firstLineOf(body)
+
 			if !open && preview != "" {
-				ui.Text(c, preview).FontSize(11.5).TextColor(design.Ink3).
-					SingleLine().Ellipsis("…").Shrink(1).Grow(1).Margin(0, 0, 0, 4)
+				ui.Text(preview).Style(style.FontSize(11.5), style.TextColor(design.Ink3), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.Grow(1), style.Margin(0, 0, 0, 4))
 			} else {
-				ui.Spacer(c).Grow(1)
+				ui.Spacer().Style(style.Grow(1))
 			}
 			if !it.Complete {
-				kit.Dots(c)
+				kit.Dots()
 			}
-			chev := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Faint)
+			chev := ui.Icon(kit.ChevronRight).Style(style.FontSize(10.5), style.TextColor(design.Faint))
 			if open {
-				chev.Rotate(90)
+				chev.Style(style.Rotate(90))
 			}
 		})
-		head.OnClick(func() { s.thinking[it.ID] = !open })
+		head.OnClick(a.action(func() { s.thinking[it.ID] = !open }))
 
 		if open && body != "" {
-			trace := ui.Column(c).Padding(0, 34, 8, 8).Gap(4).
-				BorderWidth(0, 0, 0, 1).BorderColor(design.Line)
+			trace := ui.Column().Style(style.Padding(0, 34, 8, 8), style.Gap(4), style.BorderColor(design.Line), style.BorderWidth(0, 0, 0, 1))
 			trace.Children(func() {
-				ui.Text(c, body).FontSize(12.4).TextColor(design.Ink2).LineHeight(1.65).
-					Selectable().MaxLines(48)
+				ui.Text(body).Style(style.FontSize(12.4), style.TextColor(design.Ink2), style.LineHeight(1.65), style.MaxLines(48)).Selectable()
 			})
 		}
 	})
@@ -232,19 +216,18 @@ func (a *App) thinkingRow(c *ui.Context, s *Session, it *codex.Item) {
 // its content, with a monospaced label, an optional muted meta pill, and a
 // trailing status slot. Chips hug their text so a run of tool calls reads as
 // a paragraph of actions rather than a column of bars.
-func compactChip(c *ui.Context, ic *ui.SVG, label, detail string, trailing func()) ui.Element {
-	b := ui.Row(c).Height(26).PaddingX(8).Gap(6).Radius(design.RadiusChip).
-		Background(design.Surface).AlignItems(ui.Center).AlignSelf(ui.Start).MaxWidthPercent(100)
-	b.Border(1, design.Line)
+func compactChip(ic *ui.SVG, label, detail string, trailing func()) ui.Element {
+	b := ui.Row().Style(style.Height(26), style.Padding(0, 8, 0, 8), style.Gap(6), style.Radius(design.RadiusChip), style.Background(design.Surface), style.Align(style.Center), style.AlignSelf(style.Start), style.MaxWidth(style.Percent(100)))
+
+	b.Style(style.BorderWidth(1), style.BorderColor(design.Line))
 	hoverSurface(b, design.Inset, design.Hover, design.Hover2)
 	b.Children(func() {
 		if ic != nil {
-			ui.Icon(c, ic).FontSize(11.5).TextColor(design.Ink3)
+			ui.Icon(ic).Style(style.FontSize(11.5), style.TextColor(design.Ink3))
 		}
-		ui.Text(c, label).Font(design.Mono).FontSize(11.8).TextColor(design.Ink).
-			SingleLine().Ellipsis("…").Shrink(1)
+		ui.Text(label).Style(style.Font(design.Mono), style.FontSize(11.8), style.TextColor(design.Ink), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
 		if detail != "" {
-			kit.Meta(c, detail)
+			kit.Meta(detail)
 		}
 		if trailing != nil {
 			trailing()
@@ -254,62 +237,58 @@ func compactChip(c *ui.Context, ic *ui.SVG, label, detail string, trailing func(
 }
 
 // commandRow is a Tool Chip for one shell command, expandable to its output.
-func (a *App) commandRow(c *ui.Context, s *Session, it *codex.Item) {
+func (a *App) commandRow(s *Session, it *codex.Item) {
 	open := s.output[it.ID]
 	running := runningActivity(s, it)
-	col := ui.Column(c).Gap(0).FillWidth()
-	col.Transition(ui.ElementTransition{
-		Animation: &design.EaseOutStrong,
-		Height:    true,
-		Enter:     &ui.Motion{Y: 6, Opacity: 0},
-		Exit:      &ui.Motion{},
-	})
+	col := ui.Column().Style(style.Gap(0), style.Width(style.Fill))
+
+	col.Style(ui.Animate(&ui.Transition{Animation: design.EaseOutStrong, Height: true}), style.Enter(style.Y(6), style.Opacity(0)))
 	col.Children(func() {
-		head := compactChip(c, kit.Terminal, it.Title(), "", func() {
+		head := compactChip(kit.Terminal, it.Title(), "", func() {
 			if !running {
 				switch it.Status {
 				case "failed":
-					ui.Icon(c, kit.Alert).FontSize(11.5).TextColor(design.RedInk).Label("失败").Tooltip("执行失败")
+					ui.Icon(kit.Alert).Style(style.FontSize(11.5), style.TextColor(design.RedInk)).Label("失败").Tooltip("执行失败")
 				case "declined":
-					ui.Icon(c, kit.Stop).FontSize(10).TextColor(design.Ink3).Label("已拒绝").Tooltip("已拒绝")
+					ui.Icon(kit.Stop).Style(style.FontSize(10), style.TextColor(design.Ink3)).Label("已拒绝").Tooltip("已拒绝")
 				default:
 					if activityDone(it) && (it.Status == "completed" || it.Status == "" || it.Status == "inProgress") {
-						ui.Icon(c, kit.Check).FontSize(11.5).TextColor(design.GreenInk).Label("已完成").Tooltip("已完成")
+						ui.Icon(kit.Check).Style(style.FontSize(11.5), style.TextColor(design.GreenInk)).Label("已完成").Tooltip("已完成")
 					} else {
-						ui.Icon(c, kit.Stop).FontSize(10).TextColor(design.Ink3).Label("已停止").Tooltip("已停止")
+						ui.Icon(kit.Stop).Style(style.FontSize(10), style.TextColor(design.Ink3)).Label("已停止").Tooltip("已停止")
 					}
 				}
 			}
+
 			if it.Output != "" {
-				chev := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Faint)
+				chev := ui.Icon(kit.ChevronRight).Style(style.FontSize(10.5), style.TextColor(design.Faint))
 				if open {
-					chev.Rotate(90)
+					chev.Style(style.Rotate(90))
 				}
 			}
 		})
 		if running {
 			kit.Flow(head)
 		}
-		head = kit.Pressable(head, it.Title(), func() {
+		head = kit.Pressable(head, it.Title(), a.action(func() {
 			if it.Output != "" {
 				s.output[it.ID] = !open
 			}
-		})
+		}))
+
 		if open && it.Output != "" {
-			ui.Box(c).Height(6)
-			out := ui.Column(c).Radius(design.RadiusCard).Background(design.Inset).
-				Border(1, design.Line).Clip().Padding(10, 12)
+			ui.Box().Style(style.Height(6))
+			out := ui.Column().Style(style.Radius(design.RadiusCard), style.Background(design.Inset), style.BorderWidth(1), style.BorderColor(design.Line), style.Overflow(style.Clip), style.Padding(10, 12))
 			out.Children(func() {
-				ui.Scroll(c).MaxHeight(260).Children(func() {
-					ui.Text(c, strings.TrimRight(it.Output, "\n")).Font(design.Mono).FontSize(12).
-						TextColor(design.Ink).LineHeight(1.6).Selectable().NoWrap()
+				ui.ScrollView().Style(style.MaxHeight(260)).Children(func() {
+					ui.Text(strings.TrimRight(it.Output, "\n")).Style(style.Font(design.Mono), style.FontSize(12), style.TextColor(design.Ink), style.LineHeight(1.6), style.NoWrap(true)).Selectable()
 				})
 			})
 		}
 	})
 }
 
-func (a *App) statusBadge(c *ui.Context, s *Session, it *codex.Item) {
+func (a *App) statusBadge(s *Session, it *codex.Item) {
 	if !activityDone(it) {
 		label := "已停止"
 		if runningActivity(s, it) {
@@ -318,31 +297,32 @@ func (a *App) statusBadge(c *ui.Context, s *Session, it *codex.Item) {
 				label = "等待中"
 			}
 		}
-		ui.Text(c, label).FontSize(10.5).TextColor(design.Ink3).Role(ui.RoleStatus)
+		ui.Text(label).Style(style.FontSize(10.5), style.TextColor(design.Ink3)).Role(ui.RoleStatus)
 		return
 	}
+
 	switch it.Status {
 	case "inProgress", "":
-		ui.Icon(c, kit.Check).FontSize(11.5).TextColor(design.Green)
+		ui.Icon(kit.Check).Style(style.FontSize(11.5), style.TextColor(design.Green))
 	case "completed":
 		if it.Duration > 0 {
-			ui.Text(c, humanDuration(it.Duration)).Font(design.Mono).FontSize(10.5).TextColor(design.Ink3)
+			ui.Text(humanDuration(it.Duration)).Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.Ink3))
 		}
-		ui.Icon(c, kit.Check).FontSize(11.5).TextColor(design.Green)
+		ui.Icon(kit.Check).Style(style.FontSize(11.5), style.TextColor(design.Green))
 	case "failed":
-		kit.StatusTag(c, "失败", "red")
+		kit.StatusTag("失败", "red")
 	case "declined":
-		kit.StatusTag(c, "已拒绝", "")
+		kit.StatusTag("已拒绝", "")
 	default:
-		kit.StatusTag(c, it.Status, "")
+		kit.StatusTag(it.Status, "")
 	}
 }
 
 // changeRow shows a patch as a Tool Chip with +/− counts and a Diff Table.
-func (a *App) changeRow(c *ui.Context, s *Session, it *codex.Item) {
+func (a *App) changeRow(s *Session, it *codex.Item) {
 	if len(it.Changes) == 0 {
 		if runningActivity(s, it) {
-			kit.Flow(compactChip(c, kit.FileText, "正在修改文件", "", func() { a.statusBadge(c, s, it) }))
+			kit.Flow(compactChip(kit.FileText, "正在修改文件", "", func() { a.statusBadge(s, it) }))
 		}
 		return
 	}
@@ -352,44 +332,38 @@ func (a *App) changeRow(c *ui.Context, s *Session, it *codex.Item) {
 		adds += ch.Additions()
 		dels += ch.Deletions()
 	}
-	col := ui.Column(c).Gap(0).FillWidth()
-	col.Transition(ui.ElementTransition{
-		Animation: &design.EaseOutStrong,
-		Height:    true,
-		Enter:     &ui.Motion{Y: 6, Opacity: 0},
-		Exit:      &ui.Motion{},
-	})
+	col := ui.Column().Style(style.Gap(0), style.Width(style.Fill))
+
+	col.Style(ui.Animate(&ui.Transition{Animation: design.EaseOutStrong, Height: true}), style.Enter(style.Y(6), style.Opacity(0)))
 	col.Children(func() {
 		name := it.Changes[0].RelativePath(s.Info.CWD)
-		head := compactChip(c, kit.FileText, name, "", func() {
+		head := compactChip(kit.FileText, name, "", func() {
 			if adds > 0 {
-				ui.Textf(c, "+%d", adds).Font(design.Mono).FontSize(10.5).
-					FontWeight(500).TextColor(design.GreenInk)
+				ui.Textf("+%d", adds).Style(style.Font(design.Mono), style.FontSize(10.5), style.FontWeight(500), style.TextColor(design.GreenInk))
 			}
 			if dels > 0 {
-				ui.Textf(c, "-%d", dels).Font(design.Mono).FontSize(10.5).
-					FontWeight(500).TextColor(design.RedInk)
+				ui.Textf("-%d", dels).Style(style.Font(design.Mono), style.FontSize(10.5), style.FontWeight(500), style.TextColor(design.RedInk))
 			}
 			if len(it.Changes) > 1 {
-				kit.Meta(c, fmt.Sprintf("+%d", len(it.Changes)-1))
+				kit.Meta(fmt.Sprintf("+%d", len(it.Changes)-1))
 			}
-			chev := ui.Icon(c, kit.ChevronRight).FontSize(10.5).TextColor(design.Faint)
+			chev := ui.Icon(kit.ChevronRight).Style(style.FontSize(10.5), style.TextColor(design.Faint))
 			if open {
-				chev.Rotate(90)
+				chev.Style(style.Rotate(90))
 			}
 		})
 		if runningActivity(s, it) {
 			kit.Flow(head)
 		}
-		head = kit.Pressable(head, name, func() { s.output[it.ID] = !open })
+		head = kit.Pressable(head, name, a.action(func() { s.output[it.ID] = !open }))
+
 		if open {
-			ui.Box(c).Height(6)
-			out := ui.Column(c).Radius(design.RadiusCard).Background(design.Surface).
-				Border(1, design.Line).Clip().Padding(2, 0, 4, 0)
+			ui.Box().Style(style.Height(6))
+			out := ui.Column().Style(style.Radius(design.RadiusCard), style.Background(design.Surface), style.BorderWidth(1), style.BorderColor(design.Line), style.Overflow(style.Clip), style.Padding(2, 0, 4, 0))
 			out = design.Shadow(out, 2)
 			out.Children(func() {
 				for _, ch := range it.Changes {
-					a.diffBody(c, ch.Diff)
+					a.diffBody(ch.Diff)
 				}
 			})
 		}
@@ -398,21 +372,21 @@ func (a *App) changeRow(c *ui.Context, s *Session, it *codex.Item) {
 
 // diffBody is the Diff Table's rows: pale green additions, pale red
 // removals, hairline separators and JetBrains Mono throughout.
-func (a *App) diffBody(c *ui.Context, diff string) {
+func (a *App) diffBody(diff string) {
 	lines := strings.Split(strings.TrimRight(diff, "\n"), "\n")
 	limit := len(lines)
 	truncated := false
 	if limit > 60 {
 		limit, truncated = 60, true
 	}
-	ui.Column(c).Children(func() {
+	ui.Column().Children(func() {
 		for _, line := range lines[:limit] {
 			switch {
 			case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"),
 				strings.HasPrefix(line, "diff --git"), strings.HasPrefix(line, "index "):
 				continue
 			}
-			bg := ui.Transparent
+			bg := style.Transparent
 			color := design.Ink2
 			switch {
 			case strings.HasPrefix(line, "+"):
@@ -422,18 +396,16 @@ func (a *App) diffBody(c *ui.Context, diff string) {
 			case strings.HasPrefix(line, "@@"):
 				color, bg = design.AccentInk, design.AccentTint
 			}
-			ui.Text(c, line).Font(design.Mono).FontSize(11).TextColor(color).
-				Background(bg).Padding(1, 11).NoWrap().Selectable()
+			ui.Text(line).Style(style.Font(design.Mono), style.FontSize(11), style.TextColor(color), style.Background(bg), style.Padding(1, 11), style.NoWrap(true)).Selectable()
 		}
 		if truncated {
-			ui.Textf(c, "还有 %d 行…", len(lines)-limit).FontSize(10.5).
-				TextColor(design.Ink3).Padding(4, 11)
+			ui.Textf("还有 %d 行…", len(lines)-limit).Style(style.FontSize(10.5), style.TextColor(design.Ink3), style.Padding(4, 11))
 		}
 	})
 }
 
 // taskList shows the current turn's checklist above the composer.
-func (a *App) taskList(c *ui.Context, s *Session) {
+func (a *App) taskList(s *Session) {
 	steps := s.Plan
 	done := 0
 	for _, st := range steps {
@@ -441,34 +413,28 @@ func (a *App) taskList(c *ui.Context, s *Session) {
 			done++
 		}
 	}
-	card := ui.Column(c).Radius(design.RadiusCard).Background(design.Surface).
-		Border(1, design.Line).Clip()
+	card := ui.Column().Style(style.Radius(design.RadiusCard), style.Background(design.Surface), style.BorderWidth(1), style.BorderColor(design.Line), style.Overflow(style.Clip))
 	card = design.Shadow(card, 1)
-	card.Transition(ui.ElementTransition{
-		Animation: &design.EaseOutStrong,
-		Enter:     &ui.Motion{Y: 8, Opacity: 0},
-		Exit:      &ui.Motion{},
-	})
+
+	card.Style(ui.Animate(&ui.Transition{Animation: design.EaseOutStrong}), style.Enter(style.Y(8), style.Opacity(0)))
 	card.Children(func() {
-		header := ui.ButtonBase(c).FillWidth().Height(34).Padding(0, 12).Gap(8).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		hoverSurface(header, ui.Transparent, design.Hover, design.Hover2)
-		header.Label("待办任务").AccessSelected(s.planOpen).OnClick(func() { s.planOpen = !s.planOpen })
+		header := ui.ButtonBase().Style(style.Width(style.Fill), style.Height(34), style.Padding(0, 12), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer))
+		hoverSurface(header, style.Transparent, design.Hover, design.Hover2)
+		header.Label("待办任务").AccessSelected(s.planOpen).OnClick(a.action(func() { s.planOpen = !s.planOpen }))
 		header.Children(func() {
-			ui.Icon(c, kit.Layers).FontSize(12).TextColor(design.Ink3)
-			ui.Text(c, "待办任务").FontSize(12).FontWeight(600).TextColor(design.Ink).Grow(1)
-			ui.Textf(c, "%d/%d", done, len(steps)).Font(design.Mono).FontSize(10).
-				TextColor(design.Ink3)
-			chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
+			ui.Icon(kit.Layers).Style(style.FontSize(12), style.TextColor(design.Ink3))
+			ui.Text("待办任务").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(design.Ink), style.Grow(1))
+			ui.Textf("%d/%d", done, len(steps)).Style(style.Font(design.Mono), style.FontSize(10), style.TextColor(design.Ink3))
+			chevron := ui.Icon(kit.ChevronRight).Style(style.FontSize(10), style.TextColor(design.Faint))
 			if s.planOpen {
-				chevron.Rotate(90)
+				chevron.Style(style.Rotate(90))
 			}
 		})
 		if !s.planOpen {
 			return
 		}
-		ui.Scroll(c).MaxHeight(150).Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
+		ui.ScrollView().Style(style.MaxHeight(150)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill)).Children(func() {
 				for _, st := range steps {
 					status := strings.ToLower(st.Status)
 					tag, kind := "待办", ""
@@ -478,18 +444,18 @@ func (a *App) taskList(c *ui.Context, s *Session) {
 					case "inprogress":
 						tag, kind = "进行中", "blue"
 					}
-					kit.Hairline(c)
-					ui.Row(c).Height(32).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+					kit.Hairline()
+					ui.Row().Style(style.Height(32), style.Padding(0, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
 						switch status {
 						case "completed":
-							ui.Icon(c, kit.Check).FontSize(12).TextColor(design.Green)
+							ui.Icon(kit.Check).Style(style.FontSize(12), style.TextColor(design.Green))
 						case "inprogress":
-							kit.StatusMark(c, kit.CircleDot, 12, design.Info, true)
+							kit.StatusMark(kit.CircleDot, 12, design.Info, true)
 						default:
-							ui.Icon(c, kit.Circle).FontSize(12).TextColor(design.Faint)
+							ui.Icon(kit.Circle).Style(style.FontSize(12), style.TextColor(design.Faint))
 						}
-						ui.Text(c, st.Step).FontSize(12.2).TextColor(design.Ink).Grow(1).SingleLine().Ellipsis("…")
-						kit.StatusTag(c, tag, kind)
+						ui.Text(st.Step).Style(style.FontSize(12.2), style.TextColor(design.Ink), style.Grow(1), style.SingleLine(true), style.Ellipsis("…"))
+						kit.StatusTag(tag, kind)
 					})
 				}
 			})
@@ -498,7 +464,7 @@ func (a *App) taskList(c *ui.Context, s *Session) {
 }
 
 // toolRow is a one-line Tool Chip for web searches, MCP calls and the like.
-func (a *App) toolRow(c *ui.Context, s *Session, it *codex.Item) {
+func (a *App) toolRow(s *Session, it *codex.Item) {
 	ic := kit.Globe
 	label := it.Title()
 	switch it.Kind {
@@ -520,32 +486,34 @@ func (a *App) toolRow(c *ui.Context, s *Session, it *codex.Item) {
 		detail = it.Text
 	}
 	open := s.output[it.ID]
-	ui.Column(c).Gap(5).FillWidth().Children(func() {
-		chip := compactChip(c, ic, label, "", func() {
+	ui.Column().Style(style.Gap(5), style.Width(style.Fill)).Children(func() {
+		chip := compactChip(ic, label, "", func() {
 			if it.Status != "" || !activityDone(it) {
-				a.statusBadge(c, s, it)
+				a.statusBadge(s, it)
 			}
+
 			if detail != "" {
-				chevron := ui.Icon(c, kit.ChevronRight).FontSize(10).TextColor(design.Faint)
+				chevron := ui.Icon(kit.ChevronRight).Style(style.FontSize(10), style.TextColor(design.Faint))
 				if open {
-					chevron.Rotate(90)
+					chevron.Style(style.Rotate(90))
 				}
 			}
 		})
 		if runningActivity(s, it) {
 			kit.Flow(chip)
 		}
+
 		if !it.Complete && it.Output != "" {
-			ui.Text(c, it.Output).FontSize(11.5).TextColor(design.Ink3).SingleLine().Ellipsis("…")
+			ui.Text(it.Output).Style(style.FontSize(11.5), style.TextColor(design.Ink3), style.SingleLine(true), style.Ellipsis("…"))
 		}
 		if detail == "" {
 			return
 		}
-		kit.Pressable(chip, label, func() { s.output[it.ID] = !open })
+		kit.Pressable(chip, label, a.action(func() { s.output[it.ID] = !open }))
+
 		if open {
-			ui.Scroll(c).MaxHeight(180).Padding(8).Background(design.Inset).
-				Radius(design.RadiusControl).Children(func() {
-				ui.Text(c, detail).Font(design.Mono).FontSize(11.2).TextColor(design.Ink2).Selectable()
+			ui.ScrollView().Style(style.MaxHeight(180), style.Padding(8), style.Background(design.Inset), style.Radius(design.RadiusControl)).Children(func() {
+				ui.Text(detail).Style(style.Font(design.Mono), style.FontSize(11.2), style.TextColor(design.Ink2)).Selectable()
 			})
 		}
 	})

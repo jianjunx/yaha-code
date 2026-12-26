@@ -505,34 +505,37 @@ func (a *App) threadActions(id, name string, active, archived bool) func(*ui.Men
 		if a.pinned[id] {
 			pin = "取消置顶"
 		}
-		if m.Item(pin).Chosen() {
+		m.Item(pin).OnClick(a.action(func() {
 			a.togglePin(id)
-		}
-		if m.Item("重命名").Chosen() {
+		}))
+
+		m.Item("重命名").OnClick(a.action(func() {
 			a.renaming = id
 			a.renameDraft = name
-		}
-		if m.Item("复制任务 ID").Chosen() {
+		}))
+		m.Item("复制任务 ID").OnClick(a.action(func() {
 			if err := a.clipboard(id); err != nil {
 				a.setNotice("复制失败：" + err.Error())
 			} else {
 				a.setNotice("已复制任务 ID")
 			}
-		}
-		if active && m.Item("中断这一轮").Chosen() {
-			a.interruptTurn(a.sessions[id])
+		}))
+
+		if active {
+			m.Item("中断这一轮").OnClick(a.action(func() { a.interruptTurn(a.sessions[id]) }))
 		}
 		m.Separator()
+
 		if archived {
-			if m.Item("移出归档").Chosen() {
+			m.Item("移出归档").OnClick(a.action(func() {
 				a.archiveThread(id, false)
-			}
-		} else if m.Item("归档").Chosen() {
-			a.archiveThread(id, true)
+			}))
+		} else {
+			m.Item("归档").OnClick(a.action(func() { a.archiveThread(id, true) }))
 		}
 		m.Separator()
-		if m.Item("永久删除").Danger().Chosen() {
+		m.Item("永久删除").Danger().OnClick(a.action(func() {
 			a.deleteThread(id, name)
-		}
+		}))
 	}
 }

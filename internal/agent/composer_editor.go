@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -18,6 +19,8 @@ import (
 // The buffer keeps portable links. MyGo lays out each replacement inline and
 // handles its selection, navigation, deletion and undo as a single character.
 type composerBuffer struct {
+	element                 ui.Element
+	revision                *ui.Signal[uint64]
 	editor                  *editor.State
 	baseTheme               *editor.Theme
 	project, synced, parsed string
@@ -171,7 +174,7 @@ func (a *App) prepareComposer() {
 		return
 	}
 	st := &editor.State{
-		Buffer: editor.NewBuffer(a.draft), Font: ui.Font{Family: design.Sans, Size: design.SizeBase}, LineHeight: 1.65,
+		Buffer: editor.NewBuffer(a.draft), Font: editor.Font{Family: design.Sans, Size: design.SizeBase}, LineHeight: 1.65,
 		SoftWrap: true, LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true, NoAutoClose: true,
 		NoIndentGuides: true, NoScrollPastEnd: true, NoScrollbars: true, Whitespace: editor.WhitespaceNone,
 		Label: "描述你要做的事", Placeholder: "想要说点什么？",
@@ -220,10 +223,21 @@ func (a *App) insertComposer(text string) {
 	b.synced, b.version, b.caret = a.draft, b.editor.Buffer.Version(), b.editor.Cursor()
 }
 
-func (a *App) composerEditor(c *ui.Context) ui.Element {
+// Changes to the input only invalidate its height, suggestions and send button.
+// Keep the editor mounted while typing so selection and input methods survive.
+func (a *App) trackComposer() {
+	a.composition.revision.Get()
+}
+
+func (b *composerBuffer) changed() {
+	b.revision.Set(b.revision.Peek() + 1)
+}
+
+func (a *App) composerEditor() ui.Element {
+	c := ui.Current()
 	b := &a.composition
 	st := b.editor
-	services := c.Services()
+
 	if base := a.codeTheme(); b.baseTheme != base {
 		theme := *base
 		theme.Background = design.Elevated
@@ -231,31 +245,32 @@ func (a *App) composerEditor(c *ui.Context) ui.Element {
 		theme.MatchingBracket = design.Elevated.Alpha(0)
 		b.baseTheme, st.Theme = base, &theme
 	}
-	// MyGo's editor menu applies Paste directly to its buffer. Convert that
-	// insertion in the same undo slot as a keyboard or system-menu paste.
-	menuVersion, selection := st.Buffer.Version(), st.Selection()
-	st.ContextMenu = func(_ *ui.Menu) {
-		if st.Buffer.Version() == menuVersion {
-			return
-		}
-		clipboard := services.ReadClipboard()
-		marked := linkifyPaste(clipboard)
-		start := min(selection.Anchor, selection.Head)
-		if marked != clipboard && st.Cursor() == start+len(clipboard) && st.Buffer.Slice(start, st.Cursor()) == clipboard && st.Run(editor.Undo) {
-			st.Insert(marked)
-		}
+	b.revision = ui.NewSignal(uint64(0))
+	// The context menu performs a paste directly. Remember the selection as
+	// the menu opens, and convert a pasted URL in the same undo slot.
+	var menuVersion uint64
+	var selection editor.Selection
+	menuOpen := false
+	st.ContextMenu = func(*ui.Menu) {
+		menuVersion, selection = st.Buffer.Version(), st.Selection()
+		menuOpen = true
 	}
-	st.OnInput = func(ev ui.InputEvent) bool {
-		pasteCommand := ev.Kind == ui.InputCommand && (ev.Text == "paste" || ev.Text == "pasteAndMatchStyle")
-		pasteKey := ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyV && (ev.Mods == ui.Cmd || ev.Mods == ui.Ctrl)
+	st.OnInput = func(ev editor.InputEvent) bool {
+		menuOpen = false
+		pasteCommand := ev.Kind == editor.InputCommand && (ev.Text == "paste" || ev.Text == "pasteAndMatchStyle")
+		pasteKey := ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyV && (ev.Mods == ui.Cmd || ev.Mods == ui.Ctrl)
 		if pasteCommand || pasteKey {
-			if text := services.ReadClipboard(); text != "" {
+			if text := c.Clipboard().Text(); text != "" {
 				st.Insert(linkifyPaste(text))
 				return true
 			}
-			return a.pasteImage(services)
+			if a.pasteImage(c) {
+				a.refresh()
+				return true
+			}
+			return false
 		}
-		if ev.Kind == ui.InputText && ev.Text == " " && a.pickerOpen {
+		if ev.Kind == editor.InputText && ev.Text == " " && a.pickerOpen {
 			prefix := a.composerPrefix()
 			for _, trigger := range []string{"/", "$"} {
 				start, _, ok := prefixedToken(prefix, trigger)
@@ -271,16 +286,18 @@ func (a *App) composerEditor(c *ui.Context) ui.Element {
 				}
 			}
 		}
-		if ev.Kind != ui.InputKeyDown {
+		if ev.Kind != editor.InputKeyDown {
 			return false
 		}
 		if a.composerPickerKey(ev.Key, ev.Mods) {
+			b.changed()
 			return true
 		}
 		if ev.Key == ui.KeyEnter {
 			switch ev.Mods {
 			case 0:
 				a.submit(strings.TrimSpace(st.Buffer.String()))
+				a.refresh()
 				return true
 			case ui.Shift:
 				st.Insert("\n")
@@ -289,72 +306,104 @@ func (a *App) composerEditor(c *ui.Context) ui.Element {
 		}
 		return false
 	}
-	if b.version != st.Buffer.Version() || b.caret != st.Cursor() {
-		if b.version != st.Buffer.Version() {
-			a.draft = st.Buffer.String()
-			b.synced = a.draft
-			b.version = st.Buffer.Version()
-		}
-		b.caret = st.Cursor()
-		a.pickerIndex, a.pickerReveal = 0, true
-		a.pickerOpen = len(a.composerOptions(a.composerPrefix())) > 0
-		a.searchMention()
-		a.updateDollarPicker()
+	focused := b.element.Valid() && ui.Untrack(b.element.Focused)
+	b.element = editor.View(st).Style(s.Width(s.Fill), s.Height(func() float32 {
+		a.trackComposer()
+		return max(55, min(178, float32(st.LineTop(st.Buffer.LineCount()))))
+	}))
+	if focused {
+		b.element.Focus()
 	}
-	chips := b.parse(a.draft)
-	if b.needsLayout {
-		b.needsLayout = false
-		var replacements []editor.Replacement
-		// Measure the space between glyphs because MeasureText trims trailing spaces.
-		spaced, _ := c.MeasureText(0, ui.Span{Text: "i i", Font: st.Font.Family, Size: st.Font.Size})
-		joined, _ := c.MeasureText(0, ui.Span{Text: "ii", Font: st.Font.Family, Size: st.Font.Size})
-		space := spaced - joined
-		for _, chip := range chips {
-			replacements = append(replacements, a.chipReplacement(c, chip, space))
-		}
-		st.SetReplacements(replacements)
+
+	type position struct {
+		version uint64
+		caret   int
 	}
-	h := float32(st.LineTop(st.Buffer.LineCount()))
-	return editor.View(c, st).FillWidth().Height(max(55, min(178, h)))
+	ui.Watch(func() position { return position{st.Version(), st.Cursor()} }, func(pos, _ position) {
+		if b.editor != st {
+			return
+		}
+		if menuOpen && pos.version != menuVersion {
+			menuOpen = false
+			clipboard := c.Clipboard().Text()
+			marked := linkifyPaste(clipboard)
+			start := min(selection.Anchor, selection.Head)
+			if marked != clipboard && st.Cursor() == start+len(clipboard) && st.Buffer.Slice(start, st.Cursor()) == clipboard && st.Run(editor.Undo) {
+				st.Insert(marked)
+			}
+		}
+		if b.version != st.Buffer.Version() || b.caret != st.Cursor() {
+			if b.version != st.Buffer.Version() {
+				a.draft = st.Buffer.String()
+				b.synced = a.draft
+				b.version = st.Buffer.Version()
+			}
+			b.caret = st.Cursor()
+			a.pickerIndex, a.pickerReveal = 0, true
+			a.pickerOpen = len(a.composerOptions(a.composerPrefix())) > 0
+			a.searchMention()
+			a.updateDollarPicker()
+		}
+		chips := b.parse(a.draft)
+		if b.needsLayout {
+			b.needsLayout = false
+			var replacements []editor.Replacement
+			// Measure the space between glyphs because ShapeText trims trailing spaces.
+
+			spaced := ui.ShapeText("i i", s.Of(s.Font(st.Font.Family), s.FontSize(st.Font.Size)), 0).Width
+			joined := ui.ShapeText("ii", s.Of(s.Font(st.Font.Family), s.FontSize(st.Font.Size)), 0).Width
+			space := spaced - joined
+			for _, chip := range chips {
+				replacements = append(replacements, a.chipReplacement(chip, space))
+			}
+			st.SetReplacements(replacements)
+		}
+		b.changed()
+	})
+	return b.element
 }
 
-func (a *App) chipReplacement(c *ui.Context, chip composerChip, space float32) editor.Replacement {
+func (a *App) chipReplacement(chip composerChip, space float32) editor.Replacement {
 	var site *sitePreview
 	if chip.kind == "link" {
 		site = a.sitePreview(chip.target)
 	}
 	label, glyph, artwork := chipAppearance(chip, site)
 	chip.label = label
-	w, _ := c.MeasureText(0, ui.Span{Text: chip.label, Size: 12, Font: design.Sans})
+
+	w := ui.ShapeText(chip.label, s.Of(s.FontSize(12), s.Font(design.Sans)), 0).Width
 	clickable := chip.kind == "file" || chip.kind == "link"
 	return editor.Replacement{Start: chip.start, End: chip.end, Width: min(240, w+30) + 2*space, Interactive: clickable,
-		Content: func(c *ui.Context, e ui.Element, _ editor.Replacement) {
+		Content: func(e ui.Element, _ editor.Replacement) {
+			c := ui.Current()
 			labelColor := design.Ink
 			if clickable || chip.kind == "skill" {
 				labelColor = design.AccentInk
 			}
-			e.Center().PaddingX(space).Children(func() {
+
+			e.Style(s.Align(s.Center), s.Justify(s.Center), s.PaddingX(space)).Children(func() {
 				var row ui.Element
 				if clickable {
-					row = ui.ButtonBase(c)
-					services := c.Services()
-					row.Label(chip.label).KeepFocus().Cursor(ui.CursorPointer).Tooltip(chip.target).OnClick(func() {
+					row = ui.ButtonBase()
+
+					row.Label(chip.label).KeepFocus().Style(s.Cursor(s.CursorPointer)).Tooltip(chip.target).OnClick(a.action(func() {
 						if chip.kind == "file" {
 							a.openFileTab(chip.target, 0)
 						} else {
-							services.OpenURL(chip.target)
+							c.OpenURL(chip.target)
 						}
-					})
+					}))
 				} else {
-					row = ui.Row(c).Label(chip.label)
+					row = ui.Row().Label(chip.label)
 				}
-				row.FillWidth().Height(19).PaddingX(5).Gap(4).AlignItems(ui.Center).Justify(ui.Start).Radius(5).Background(design.Inset).Children(func() {
+
+				row.Style(s.Width(s.Fill), s.Height(19), s.PaddingX(5), s.Gap(4), s.Align(s.Center), s.Justify(s.Start), s.Radius(5), s.Background(design.Inset)).Children(func() {
 					if artwork != nil {
-						ui.Image(c, artwork).Size(14, 14).Shrink(0)
+						ui.Image(func() ui.ImageSource { return artwork }).Style(s.Width(14), s.Height(14), s.NoShrink(true))
 					} else {
-						ui.Icon(c, glyph).FontSize(14).TextColor(design.Ink3)
+						ui.Icon(glyph).Style(s.FontSize(14), s.TextColor(design.Ink3))
 					}
-					ui.Text(c, chip.label).FontSize(12).TextColor(labelColor).SingleLine().Ellipsis("…").Shrink(1)
+					ui.Text(chip.label).Style(s.FontSize(12), s.TextColor(labelColor), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1))
 				})
 			})
 		}}

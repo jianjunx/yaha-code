@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"my-codex/internal/deepseek"
 	"my-codex/internal/design"
@@ -86,7 +87,7 @@ func (a *App) discoverModels(d *providerDraft, direct bool) {
 	}()
 }
 
-func (a *App) modelPickerPage(c *ui.Context, f *settingsForm) {
+func (a *App) modelPickerPage(f *settingsForm) {
 	d := f.provider
 	m := d.picker
 	var selected []deepseek.ProviderModel
@@ -109,24 +110,24 @@ func (a *App) modelPickerPage(c *ui.Context, f *settingsForm) {
 			}
 		}
 	}
-	settingsCard(c, kit.CPU, "添加模型 · "+providerName(d.p), func() {
+	settingsCard(kit.CPU, "添加模型 · "+providerName(d.p), func() {
 		if f.busy {
-			ui.Spinner(c).Size(16, 16)
+			ui.Spinner().Style(s.Width(16), s.Height(16))
 			return
 		}
-		kit.QuietButton(c, "取消", func() {
+		kit.QuietButton("取消", a.action(func() {
 			if m.direct {
 				a.settingsForm = nil
 			} else {
 				d.picker = nil
 				f.err = ""
 			}
-		})
+		}))
 		text := "加入列表"
 		if m.direct {
 			text = "批量添加"
 		}
-		kit.PrimaryButton(c, fmt.Sprintf("%s (%d)", text, len(selected)), func() {
+		kit.PrimaryButton(fmt.Sprintf("%s (%d)", text, len(selected)), a.action(func() {
 			if len(selected) == 0 {
 				return
 			}
@@ -143,37 +144,44 @@ func (a *App) modelPickerPage(c *ui.Context, f *settingsForm) {
 				d.editing = -1
 				f.err = ""
 			}
-		}).Disabled(m.loading || len(selected) == 0)
+		})).Disabled(m.loading || len(selected) == 0)
 	}, func() {
 		if f.busy {
 			return
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.TextInput(c, &m.query).Label("搜索可用模型").Placeholder("搜索模型名称或 ID").Height(32).Grow(1).FontSize(design.SizeMD)
-			kit.IconButton(c, kit.Refresh, "重新获取", func() { a.discoverModels(d, m.direct) }).Label("重新获取").Disabled(m.loading)
-			kit.SecondaryButton(c, "手动添加", func() { d.picker = nil; f.err = ""; d.addModel() })
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			filter := a.inputSignal(&m.query)
+			input := ui.TextInput(filter).OnChange(func() { m.query = filter.Peek(); a.refresh() })
+
+			input.Placeholder("搜索模型名称或 ID").Label("搜索可用模型").Style(s.Height(32), s.Grow(1), s.FontSize(design.SizeMD))
+			kit.IconButton(kit.Refresh, "重新获取", a.action(func() { a.discoverModels(d, m.direct) })).Label("重新获取").Disabled(m.loading)
+			kit.SecondaryButton("手动添加", a.action(func() { d.picker = nil; f.err = ""; d.addModel() }))
 		})
 		if f.err != "" {
-			settingsHint(c, f.err)
+			settingsHint(f.err)
 		}
 		if m.err != "" {
-			settingsHint(c, m.err)
+			settingsHint(m.err)
 		}
+
 		if m.loading {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() { ui.Spinner(c).Size(16, 16); settingsHint(c, "正在获取模型列表…") })
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Spinner().Style(s.Width(16), s.Height(16))
+				settingsHint("正在获取模型列表…")
+			})
 			return
 		}
 		if len(m.rows) == 0 {
 			if m.err == "" {
-				settingsHint(c, "提供商未返回可用模型，可手动添加。")
+				settingsHint("提供商未返回可用模型，可手动添加。")
 			}
 			return
 		}
 		if len(filtered) == 0 {
-			settingsHint(c, "没有匹配的模型")
+			settingsHint("没有匹配的模型")
 			return
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			all := available > 0 && available == marked
 			label := "全选"
 			if query != "" {
@@ -182,41 +190,42 @@ func (a *App) modelPickerPage(c *ui.Context, f *settingsForm) {
 			if all {
 				label = "取消" + label
 			}
-			kit.QuietButton(c, label, func() {
+			kit.QuietButton(label, a.action(func() {
 				for _, v := range filtered {
 					if !v.existing {
 						v.checked = !all
 					}
 				}
-			}).Disabled(available == 0)
-			settingsHint(c, fmt.Sprintf("%d 个可添加", available))
-			ui.Spacer(c).Grow(1)
+			})).Disabled(available == 0)
+			settingsHint(fmt.Sprintf("%d 个可添加", available))
+			ui.Spacer().Style(s.Grow(1))
 			if len(selected) > 0 {
-				kit.QuietButton(c, "清空选择", func() {
+				kit.QuietButton("清空选择", a.action(func() {
 					for i := range m.rows {
 						m.rows[i].checked = false
 					}
-				})
+				}))
 			}
 		})
-		kit.Hairline(c)
-		ui.Column(c).Gap(3).Children(func() {
+		kit.Hairline()
+		ui.Column().Style(s.Gap(3)).Children(func() {
 			for _, v := range filtered[:min(m.limit, len(filtered))] {
 				id := v.model.ID
-				ui.Row(c).Key(id).Gap(8).Height(32).AlignItems(ui.Center).Children(func() {
-					ui.Checkbox(c, &v.checked, id).Label(id).Disabled(v.existing).MaxWidth(380)
+				ui.Row().Key(id).Style(s.Gap(8), s.Height(32), s.Align(s.Center)).Children(func() {
+					checked := ui.NewSignal(v.checked)
+					ui.Checkbox(checked, id).OnChange(func() { v.checked = checked.Peek(); a.refresh() }).Label(id).Disabled(v.existing).Style(s.MaxWidth(380))
 					if v.model.Name != "" {
-						ui.Text(c, v.model.Name).FontSize(design.SizeSM).TextColor(design.Ink2).Grow(1).SingleLine().Ellipsis("…")
+						ui.Text(v.model.Name).Style(s.FontSize(design.SizeSM), s.TextColor(design.Ink2), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
 					}
-					ui.Spacer(c).Grow(1)
+					ui.Spacer().Style(s.Grow(1))
 					if v.existing {
-						kit.Tag(c, "已添加", design.Ink2, design.Field)
+						kit.Tag("已添加", design.Ink2, design.Field)
 					}
 				})
 			}
 		})
 		if m.limit < len(filtered) {
-			kit.QuietButton(c, "显示更多", func() { m.limit += 40 })
+			kit.QuietButton("显示更多", a.action(func() { m.limit += 40 }))
 		}
 	})
 }
