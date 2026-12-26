@@ -163,17 +163,24 @@ func (a *App) toggleDir(path string) {
 
 // collapseAll folds every folder of the tree.
 func (a *App) collapseAll() {
+	a.clearTreeSelection()
 	a.expanded = map[string]bool{}
 	a.saveState()
 }
 
 // explorerBody is the folder tree of the working directory.
 func (a *App) explorerBody() {
+	// The closing animation still paints the explorer, but it must not
+	// remount a rename field or reclaim keyboard focus.
+	closing := a.panel != PanelExplorer
+	if closing && a.treeEdit != nil && a.treeEdit.kind == "rename" {
+		a.treeEdit = nil
+	}
 	root := a.workdir()
 	a.ensureTree(root)
 	restore := a.treeFocus.Valid() && ui.Untrack(a.treeFocus.Focused)
 	tree := ui.Column().Style(style.Grow(1)).Focusable().Ref(&a.treeFocus)
-	if restore && a.treeEdit == nil && a.focusCode == "" && !a.focusComposer {
+	if !closing && restore && a.treeEdit == nil && a.focusCode == "" && !a.codeEditorFocused() && !a.focusComposer {
 		tree.Focus()
 	}
 	// The keys of the tree live here, in its own subtree: they act on the
@@ -188,13 +195,33 @@ func (a *App) explorerBody() {
 			}
 		})
 	})
-	tree.Children(func() {
-		a.explorerHead(root)
-		if !a.treeOpen {
-			return
+	// Refresh just the rows on a background context click. Remounting the
+	// menu owner would dismiss the menu as soon as it opened.
+	cleared := ui.NewSignal(false)
+	rootEntry := workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}
+	rootMenu := a.rowMenu(rootEntry, true)
+	tree.PopoverMenu(func(m *ui.Menu) {
+		if a.selPath != "" || a.treeEdit != nil {
+			a.clearTreeSelection()
+			cleared.Set(true)
 		}
-		ui.ScrollView().TrackScroll(scrollState(&a.treeScroll)).Style(style.Grow(1), style.Padding(0, 0, 10, 0)).ScrollbarStyle(design.PaneScrollbar).Children(func() {
-			a.treeRows(root, 0)
+		rootMenu(m)
+	})
+	tree.Children(func() {
+		a.explorerHead(rootEntry)
+		// Rows handle their own clicks and menus. The remaining viewport
+		// belongs to the workspace, even when its tree is folded.
+		body := ui.ScrollView().TrackScroll(scrollState(&a.treeScroll)).Style(style.Grow(1), style.Padding(0, 0, 10, 0)).ScrollbarStyle(design.PaneScrollbar)
+		body.OnClick(a.action(func() {
+			a.clearTreeSelection()
+			a.treeFocus.Focus()
+		}))
+		body.Children(func() {
+			ui.DynamicOn(cleared.Get, func(bool) {
+				if a.treeOpen {
+					a.treeRows(root, 0)
+				}
+			})
 		})
 	})
 }
@@ -391,9 +418,27 @@ func (a *App) selEntry() (workspace.Entry, bool) {
 	return workspace.Entry{}, false
 }
 
+func (a *App) clearTreeSelection() {
+	a.selPath, a.treeReveal, a.treeEdit = "", false, nil
+}
+
+// A selected file anchors creation beside it, a folder inside it.
+func (a *App) createParent() string {
+	root := a.workdir()
+	e, ok := a.selEntry()
+	if !ok || !inside(root, e.Path) {
+		return root
+	}
+	if e.Dir {
+		return e.Path
+	}
+	return filepath.Dir(e.Path)
+}
+
 // explorerHead is the repository row: its name, and the four actions an
 // editor puts there — new file, new folder, refresh, collapse all.
-func (a *App) explorerHead(root string) {
+func (a *App) explorerHead(rootEntry workspace.Entry) {
+	root := rootEntry.Path
 	row := ui.Row().Style(style.Height(30), style.Padding(0, 6, 0, 4), style.Gap(2), style.Align(style.Center))
 	row.Children(func() {
 		chev := ui.ButtonBase().Style(style.Width(18), style.Height(18), style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer))
@@ -408,24 +453,21 @@ func (a *App) explorerHead(root string) {
 			a.treeOpen = !a.treeOpen
 			a.saveState()
 		}))
-		ui.Text(filepath.Base(root)).Style(style.FontSize(12.4), style.FontWeight(600), style.TextColor(design.Ink), style.Padding(0, 3, 0, 3), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1))
+		ui.Text(rootEntry.Name).Style(style.FontSize(12.4), style.FontWeight(600), style.TextColor(design.Ink), style.Padding(0, 3, 0, 3), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1))
 		kit.IconButtonSized(kit.FilePlus, 24, panelActionIconSize, design.Ink2, "新建文件", a.action(func() {
-			a.beginCreate(root, "file")
-		}))
+			a.beginCreate(a.createParent(), "file")
+		})).Label("在当前目录新建文件")
 		kit.IconButtonSized(kit.FolderPlus, 24, panelActionIconSize, design.Ink2, "新建文件夹", a.action(func() {
-			a.beginCreate(root, "dir")
-		}))
-		kit.IconButtonSized(kit.Refresh, 24, 14, design.Ink2, "刷新", a.action(func() {
+			a.beginCreate(a.createParent(), "dir")
+		})).Label("在当前目录新建文件夹")
+		kit.IconButtonSized(kit.Refresh, 24, panelActionIconSize, design.Ink2, "刷新", a.action(func() {
 			a.refreshTree(root)
 		}))
 		kit.IconButtonSized(kit.CollapseAll, 24, panelActionIconSize, design.Ink2, "折叠全部", a.action(a.collapseAll))
 	})
 	row.Tooltip(root)
-	a.rowMenu(row, workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}, true)
 	// The root row takes drops too: a row let go here goes back to the top
 	// of the tree, and a file dragged in lands beside it.
-	rootEntry := workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}
-
 	a.dropInto(row, rootEntry)
 }
 
@@ -530,7 +572,7 @@ func (a *App) dirRow(e workspace.Entry, depth int) {
 		a.toggleDir(e.Path)
 		a.treeFocus.Focus()
 	}))
-	a.rowMenu(row, e, false)
+	row.PopoverMenu(a.rowMenu(e, false))
 	a.dropInto(row, e)
 }
 
@@ -565,24 +607,32 @@ func (a *App) fileRow(e workspace.Entry, depth int) {
 	})
 	row.Label(e.Name)
 	row.Tooltip(workspace.Rel(a.workdir(), e.Path))
+	// Opening the preview remounts the row. ObserveInput sees the system
+	// click count before MyGo resets it for the replacement element.
+	// Commit only on a completed click, never on a drag or canceled press.
+	pin := false
+	row.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown {
+			pin = ev.Button == 0 && ev.Clicks == 2 && a.selPath == e.Path
+		} else if ev.Kind == ui.InputKeyDown || ev.Canceled {
+			pin = false
+		}
+	})
 	row.OnClick(a.action(func() {
-		a.selPath = e.Path
 		if a.clickGuarded() {
 			return
 		}
-		// One click only lends the strip a tab; a double click keeps it.
+		a.selPath = e.Path
+		if pin {
+			pin = false
+			a.openFileTab(e.Path, 0)
+			return
+		}
 		a.previewFileTab(e.Path, 0)
 		a.focusCode = ""
 		a.treeFocus.Focus()
 	}))
-	row.OnPointer(func(ev ui.PointerEvent) {
-		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
-			a.selPath = e.Path
-			a.openFileTab(e.Path, 0)
-			a.refresh()
-		}
-	})
-	a.rowMenu(row, e, false)
+	row.PopoverMenu(a.rowMenu(e, false))
 	a.dropInto(row, e)
 }
 
@@ -611,8 +661,8 @@ func (a *App) rowShell(e workspace.Entry, depth int, dir bool) ui.Element {
 // rowMenu is the right-click menu of a row, with the shortcuts an editor's
 // explorer lists: rename, cut and paste of whole paths, and the search
 // scoped to a folder.
-func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
-	row.PopoverMenu(func(m *ui.Menu) {
+func (a *App) rowMenu(e workspace.Entry, root bool) func(*ui.Menu) {
+	return func(m *ui.Menu) {
 		if !root && !e.Dir {
 			m.Item("打开").OnClick(a.action(func() {
 				a.openFileTab(e.Path, 0)
@@ -702,17 +752,24 @@ func (a *App) rowMenu(row ui.Element, e workspace.Entry, root bool) {
 				a.pickFolder()
 			}))
 		}
-	})
+	}
 }
 
 // beginCreate opens an inline field under a folder.
 func (a *App) beginCreate(parent, kind string) {
-	if kind == "dir" {
-		a.expanded[parent] = true
-		a.ensureTree(parent)
+	root := a.workdir()
+	if !inside(root, parent) {
+		return
 	}
 	a.treeOpen = true
-	a.selPath = parent
+	a.clearTreeSelection()
+	if parent != root {
+		a.selPath = parent
+		for dir := parent; dir != filepath.Clean(root); dir = filepath.Dir(dir) {
+			a.expanded[dir] = true
+			a.ensureTree(dir)
+		}
+	}
 	a.treeEdit = &treeEdit{kind: kind, parent: parent, name: ""}
 }
 

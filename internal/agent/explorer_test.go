@@ -460,6 +460,7 @@ func TestExplorerRenameCancelsWhenFocusLeaves(t *testing.T) {
 			tt.SetFocused(false)
 		}},
 		{"explorer closes", func(_ *testing.T, a *App, _ *ui.Tester) {
+			a.lastPanel = PanelExplorer
 			a.panel = PanelNone
 			a.refresh()
 		}},
@@ -495,5 +496,137 @@ func TestExplorerRenameCancelsWhenFocusLeaves(t *testing.T) {
 				t.Fatalf("blur changed the file name: %v", err)
 			}
 		})
+	}
+}
+
+func TestExplorerDoubleClickPinsAndFocuses(t *testing.T) {
+	for _, loaded := range []bool{true, false} {
+		name := "loading"
+		if loaded {
+			name = "loaded"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+			t.Cleanup(flushState)
+			a, tt, root := treeApp(t)
+			path := filepath.Join(root, "alpha.go")
+			// Save the row position before the preview adds a same-named tab.
+			r, ok := tt.Find("alpha.go")
+			if !ok {
+				t.Fatal("missing file row")
+			}
+			p := r.Center()
+			pick(t, tt, "alpha.go")
+			if a.activeTab() == nil || !a.activeTab().Temp || !a.treeFocus.Focused() {
+				t.Fatal("single click should preview with tree focus")
+			}
+			finish := func() {
+				tab := a.activeTab()
+				a.finishFileRead(tab.fileRead, "", a.codeState(path, 0, false, "package main\n"), nil, "")
+				a.refresh()
+				tt.Frame()
+			}
+			if loaded {
+				finish()
+			}
+			tt.PressButton(p, 0, 2)
+			tt.ReleaseButton(p, 0)
+			if tab := a.activeTab(); tab == nil || tab.Temp || tab.Path != path {
+				t.Fatal("double click did not pin the preview")
+			}
+			if !loaded {
+				finish()
+			}
+			if !a.codeEditorFocused() {
+				t.Fatal("file tree took focus back from the editor")
+			}
+			tt.Key(ui.Cmd, ui.KeyF)
+			if !tt.HasText("Find") {
+				t.Fatal("editor did not receive Cmd+F")
+			}
+			tt.Key(0, ui.KeyEscape)
+			pick(t, tt, "notes.md")
+			if len(a.tabs) != 2 || a.tabs[0].Temp || a.tabs[0].Path != path {
+				t.Fatal("next preview replaced pinned file")
+			}
+		})
+	}
+}
+
+func TestExplorerCreateFromSelection(t *testing.T) {
+	for _, test := range []struct{ button, kind string }{
+		{"在当前目录新建文件", "file"},
+		{"在当前目录新建文件夹", "dir"},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+			t.Cleanup(flushState)
+			a, tt, root := treeApp(t)
+			sub := filepath.Join(root, "sub")
+			pick(t, tt, "sub")
+			pick(t, tt, "sub") // selected but collapsed
+			pick(t, tt, test.button)
+			if edit := a.treeEdit; edit == nil || edit.parent != sub || edit.kind != test.kind || !edit.field.Focused() {
+				t.Fatalf("expected a focused field inside sub, got %+v", edit)
+			}
+			tt.Type("created")
+			tt.Key(0, ui.KeyEnter)
+			settle(t, tt, func() bool {
+				info, err := os.Stat(filepath.Join(sub, "created"))
+				return err == nil && info.IsDir() == (test.kind == "dir")
+			})
+			pick(t, tt, "sub")
+			r, _ := tt.Find("sub")
+			tt.ClickAt(ui.Point{X: r.Center().X, Y: r.Y + 300})
+			tt.Frame()
+			if a.selPath != "" {
+				t.Fatalf("selection after blank click: %q", a.selPath)
+			}
+			pick(t, tt, test.button)
+			if edit := a.treeEdit; edit == nil || edit.parent != root || edit.kind != test.kind || !edit.field.Focused() {
+				t.Fatalf("expected a focused field at root, got %+v", edit)
+			}
+		})
+	}
+}
+
+func TestExplorerBlankMenu(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(flushState)
+	a, tt, root := treeApp(t)
+	pick(t, tt, "sub")
+	r, _ := tt.Find("sub")
+	tt.RightClickAt(ui.Point{X: r.Center().X, Y: r.Y + 300})
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("显示隐藏文件"); !ok || a.selPath != "" {
+		t.Fatalf("missing root menu or stale selection %q", a.selPath)
+	}
+	pick(t, tt, "新建文件…")
+	if edit := a.treeEdit; edit == nil || edit.parent != root || edit.kind != "file" {
+		t.Fatalf("blank menu created in wrong folder: %+v", edit)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	r, _ = tt.Find("sub")
+	tt.RightClickAt(r.Center())
+	tt.Frame()
+	tt.Frame()
+	pick(t, tt, "新建文件夹…")
+	if edit := a.treeEdit; edit == nil || edit.parent != filepath.Join(root, "sub") || edit.kind != "dir" {
+		t.Fatalf("row menu created in wrong folder: %+v", edit)
+	}
+}
+
+func TestExplorerCreateBesideSelectedFile(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(flushState)
+	a, tt, root := treeApp(t)
+	pick(t, tt, "sub")
+	pick(t, tt, "inner.go")
+	pick(t, tt, "在当前目录新建文件")
+	pick(t, tt, "新建文件") // the field itself must not count as blank space
+	if edit := a.treeEdit; edit == nil || edit.parent != filepath.Join(root, "sub") || !edit.field.Focused() {
+		t.Fatalf("expected a focused field beside inner.go, got %+v", edit)
 	}
 }
