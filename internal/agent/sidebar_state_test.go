@@ -275,3 +275,30 @@ func TestSidebarSearchKeepsCaretAcrossRefresh(t *testing.T) {
 		t.Fatal("sidebar search took focus from settings")
 	}
 }
+
+func TestSidebarGlassBackdrop(t *testing.T) {
+	for _, mode := range []string{"light", "dark"} {
+		a := New()
+		a.themeMode = mode
+		a.collapsed = false
+		a.panel = PanelSearch
+		tt := ui.NewTester(a.view, 1180, 820)
+		tt.Frame()
+		for _, glass := range []bool{true, false} {
+			tt.SetVibrancy(glass)
+			tt.Frame()
+			img := tt.Image()
+			for _, x := range []int{10, 1170} {
+				alpha := img.RGBAAt(x, 400).A
+				if (glass && (alpha < 244 || alpha > 245)) || (!glass && alpha != 255) {
+					t.Errorf("%s glass=%t sidebar x=%d alpha=%d", mode, glass, x, alpha)
+				}
+			}
+			for _, x := range []int{550, 1050} {
+				if alpha := img.RGBAAt(x, 400).A; alpha != 255 {
+					t.Errorf("%s glass=%t main surface x=%d alpha=%d", mode, glass, x, alpha)
+				}
+			}
+		}
+	}
+}

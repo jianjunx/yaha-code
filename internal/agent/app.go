@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -630,6 +631,10 @@ func Run() error {
 	// once and repeated behind the answer.
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { a.quitWithUnsaved(e) })
 	mygo.App.WhenReady(func() {
+		material := mygo.VibrancyNone
+		if runtime.GOOS == "darwin" {
+			material = mygo.VibrancyGlass
+		}
 		a.mu.Lock()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Yaha Code",
@@ -638,6 +643,7 @@ func Run() error {
 			MinWidth:        960,
 			MinHeight:       560,
 			BackgroundColor: design.WindowBackground(a.darkAppearance()),
+			Vibrancy:        material,
 			StateKey:        "main",
 			TitleBarStyle:   mygo.TitleBarHidden,
 			// Center the 14 DIP macOS controls on the tab row, below its scroll lane.
@@ -2186,9 +2192,14 @@ func (a *App) windowContent() {
 		a.shortcut(primaryModifier(), ui.KeyBracketRight, a.forward)
 	}
 
+	// The sidebars share one backdrop. The rounded main surface below
+	// masks the glass behind the editor, tabs and tool panels.
+	backdrop := design.Page
 	if c.Vibrancy().Peek() {
-		c.Root().Style(style.Background(design.Surface))
+		// Let only a hint of the system material show through the sidebar color.
+		backdrop = design.Page.Alpha(0.96)
 	}
+	c.Root().Style(style.Background(backdrop))
 
 	bar := c.TitleBar().Peek()
 	if debugLog {
@@ -2210,7 +2221,7 @@ func (a *App) windowContent() {
 	fold := a.sidebarFold()
 	sidebarVisible := func() float32 { return sidebarWidth.Get() * (1 - fold) }
 	panelVisible := func() float32 { return panelWidthFor(panelWidth.Get(), windowWidth-sidebarVisible()) }
-	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch), style.Background(design.Page)).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
 		// Keep the contents at their full width while sliding them out of
 		// view. Reflowing the project list would wrap text on every frame.
 

@@ -49,7 +49,7 @@ func (a *App) sidebarToggle(bar ui.TitleBar, width *ui.Signal[float32]) {
 }
 
 func (a *App) sidebar(bar ui.TitleBar, width *ui.Signal[float32]) {
-	col := ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Width(width), style.Background(design.Page))
+	col := ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Width(width))
 	col.DragWindow()
 	col.Children(func() {
 		ui.Box().Style(style.Height(barHeight(bar)), style.NoShrink(true))

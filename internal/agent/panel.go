@@ -123,7 +123,7 @@ func railDivider() {
 
 // railCard is the strip of views at the window's edge.
 func (a *App) railCard(bar ui.TitleBar) {
-	card := ui.Column().Style(s.Width(railWidth), s.MinWidth(railWidth), s.MaxWidth(railWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(design.Page), s.Padding(0, 0, 8, 0), s.Align(s.Center), s.Gap(6))
+	card := ui.Column().Style(s.Width(railWidth), s.MinWidth(railWidth), s.MaxWidth(railWidth), s.NoShrink(true), s.Height(s.Fill), s.Padding(0, 0, 8, 0), s.Align(s.Center), s.Gap(6))
 	card.Children(func() {
 		// The divider follows barHeight directly, without the rail's icon gap.
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.NoShrink(true)).Children(func() {
