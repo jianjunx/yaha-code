@@ -517,15 +517,13 @@ func (a *App) closeTabsUnder(path string) {
 	}
 }
 
-// tabBar is the window's own bar: the open tabs, and the button that folds
-// the tool panel. There is no address bar above it; a tab already says where
-// you are.
+// tabBar spans the editor and the tool panel between the sidebars.
 func (a *App) tabBar(bar ui.TitleBar) {
 	h := barHeight(bar)
 	col := ui.Column().Style(style.Width(style.Fill), style.NoShrink(true), style.Background(design.Surface), style.BorderColor(design.Line), style.BorderWidth(0, 0, 1, 0))
 	col.Children(func() {
 		lane := a.tabScrollbar()
-		row := ui.Row().Style(style.Height(h-tabLane), style.Width(style.Fill), style.Padding(0, 10, 0, 8+a.tabOffset()), style.Align(style.Center))
+		row := ui.Row().Style(style.Height(h-tabLane), style.Width(style.Fill), style.Padding(0, 10, tabLane, 8+a.tabOffset()), style.Align(style.Center))
 		row.DragWindow()
 		var strip ui.Element
 		row.Children(func() {
@@ -543,26 +541,15 @@ func (a *App) tabBar(bar ui.TitleBar) {
 			// A tab let go past the last one goes to the end.
 			strip.OnDrop(func(from tabDrag, _ ui.Point) { a.drop = &tabDrop{from: from.key}; a.refresh() })
 		})
-		// The bar's fixed end: the window's one corner button. It rides over
-		// the strip, so a long row of tabs cannot push it off the bar.
-		tools := ui.Row().Style(style.Position(style.Absolute), style.Right(tabInset), style.Top(tabButtonTop(bar)), style.Height(tabButton), style.Gap(tabGap), style.Align(style.Center))
-		tools.Children(func() {
-			a.sideToggle()
-		})
 		// The indicator shows while the pointer is on the bar, the way a
 		// scroll bar of the system does, and stays while it is dragged.
 		col.OnHover(func(on bool) { a.tabHover = on; lane.Repaint() })
 	})
 }
 
-// The bar's fixed end, measured from the window's right edge: the corner
-// button. The strip stops short of it, so the two never overlap however many
-// tabs are open.
 const (
 	tabInset  = 10
 	tabButton = 26
-	tabGap    = 8
-	tabEnd    = tabInset + tabButton
 	// tabLane is the strip of the indicator above the tabs: just enough for
 	// its hairline, so the tabs sit near the window's top edge rather than
 	// under a band of empty bar. tabMark is the width the icon, the dot and
@@ -576,21 +563,12 @@ func (a *App) tabOffset() float32 {
 	return a.sidebarFold() * (c.TitleBar().Peek().Left + tabButton + 6)
 }
 
-func tabButtonTop(bar ui.TitleBar) float32 { return (barHeight(bar) + tabLane - tabButton) / 2 }
+func tabButtonTop(bar ui.TitleBar) float32 { return (barHeight(bar) - tabButton) / 2 }
 
-// tabStripWidth is the room the tabs get: the bar runs the whole window less
-// the sidebar, the bar's own insets and its fixed end. The strip scrolls
-// inside that rather than growing to its content and pushing the buttons off
-// the bar.
+// The right toggle sits in the rail, outside the tab strip.
 func (a *App) tabStripWidth() float32 {
-	c := ui.Current()
-
-	w := c.Size().Peek().Width
-	w -= a.sidebarWidth() + a.tabOffset()
-	// The bar's left inset, its fixed end, and a little air between them so
-	// a clipped tab does not touch the button.
-	w -= tabInset + tabEnd + 4
-	return maxf(w, 80)
+	w := ui.Current().Size().Peek().Width
+	return maxf(w-a.sidebarWidth()-a.tabOffset()-railWidth-2*tabInset, 80)
 }
 
 // tabScrollbar is the strip's own indicator, a hairline over the tabs rather
@@ -670,10 +648,9 @@ func (a *App) tabWheel(ev ui.ScrollEvent) bool {
 	return true
 }
 
-// barHeight is the window bar's own height: the room the window controls
-// take, the indicator's lane and the tabs themselves, with a little air
-// under them. The tabs ride high in it, the way a title bar's do.
-func barHeight(bar ui.TitleBar) float32 { return maxf(bar.Bottom, 34) + 4 }
+// Match the indicator lane with equal space below the tabs so the
+// tabs and both sidebar buttons stay centered on the title bar.
+func barHeight(bar ui.TitleBar) float32 { return maxf(bar.Bottom, 34) + 2*tabLane }
 
 // tabDrag is what a tab hands a drop target: the key of the tab it moves,
 // so a drop lands on a position rather than on a frame's index.

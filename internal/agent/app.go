@@ -2220,15 +2220,15 @@ func (a *App) windowContent() {
 				a.sidebar(bar, sidebarWidth)
 			})
 		}
-		// The tab strip is the window's bar: it runs from the sidebar to
-		// the window's right edge, over the tool panel, so tabs have the
-		// whole width and the panel starts under them.
-		main := ui.Column().Key("main").Style(style.Width(0), style.Grow(1), style.Background(design.Surface))
+		// Both sidebars sit on the page background. Clip the tabs, editor,
+		// terminal and tool panel together inside the shared rounded surface.
+		leftRadius, leftBorder := float32(0), float32(0)
 		if visible > 0 {
-			radius := design.RadiusWindow * (1 - a.sidebarFold())
-
-			main.Style(style.Radius(radius, 0, 0, radius), style.BorderWidth(0, 0, 0, 1), style.BorderColor(design.Line), style.Overflow(style.Clip))
+			leftRadius, leftBorder = design.RadiusWindow*(1-fold), 1
 		}
+		main := ui.Column().Key("main").Style(style.Width(0), style.Grow(1), style.Background(design.Surface),
+			style.Radius(leftRadius, design.RadiusWindow, design.RadiusWindow, leftRadius),
+			style.BorderWidth(0, 1, 0, leftBorder), style.BorderColor(design.Line), style.Overflow(style.Clip))
 		main.Children(func() {
 			a.tabBar(bar)
 			ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
@@ -2252,9 +2252,10 @@ func (a *App) windowContent() {
 						a.terminalDrawer()
 					}
 				})
-				a.sidePanels(panelVisible)
+				a.sidePanel(panelVisible)
 			})
 		})
+		a.railCard(bar)
 		// The two dividers sit over the seams, last so they take the
 		// pointer the panes would.
 		a.dividers(bar, sidebarWidth, panelWidth, panelVisible)

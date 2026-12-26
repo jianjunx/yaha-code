@@ -67,10 +67,8 @@ func panelWidthFor(want, avail float32) float32 {
 	return maxf(want, panelMin)
 }
 
-// sidePanels is the right edge: the tool panel and the rail beside it,
-// both under the tab strip. The window's corner button lives at the end of
-// that strip, so it stays put whether a view is open or not.
-func (a *App) sidePanels(width func() float32) {
+// sidePanel slides the tool below the tabs while the rail stays fixed.
+func (a *App) sidePanel(width func() float32) {
 	open, swap := a.panelOpen, a.panelSwap
 	visible := func() float32 { return width() * open.Get() }
 	tool := a.panel
@@ -78,29 +76,28 @@ func (a *App) sidePanels(width func() float32) {
 	if closing {
 		tool = a.lastPanel
 	}
-	total := func() float32 { return railWidth + visible() }
-	ui.Row().Key("project-panel:"+projectKey(a.cwd)).Style(s.Width(total), s.MinWidth(total), s.MaxWidth(total), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Background(design.Surface)).Children(func() {
-		// Slide a full-width tool behind the rail without reflowing its contents.
-		ui.Column().Style(s.Width(visible), s.NoShrink(true), s.Overflow(s.Clip)).Disabled(closing).Children(func() {
-			ui.Show(func() bool { return !closing || open.Get() > 0 }, func() {
-				a.panelCard(tool, width, swap)
-			})
+	ui.Column().Key("project-panel:"+projectKey(a.cwd)).Style(s.Width(visible), s.NoShrink(true), s.Overflow(s.Clip)).Disabled(closing).Children(func() {
+		ui.Show(func() bool { return !closing || open.Get() > 0 }, func() {
+			a.panelCard(tool, width, swap)
 		})
-		a.railCard()
 	})
 }
 
-// sideToggle opens the tool panel, or folds it back into the rail.
-func (a *App) sideToggle() {
+// sideToggle shares its title-bar baseline and inset with the sidebar toggle.
+func (a *App) sideToggle(bar ui.TitleBar) {
 	open := a.panel != PanelNone
-	tip := "展开面板"
+	tip, ink := "展开面板", design.Ink2
 	if open {
-		tip = "收起面板"
+		tip, ink = "收起面板", design.AccentInk
 	}
-	b := kit.IconButtonSized(kit.PanelRight, tabButton, panelActionIconSize, design.Ink3, tip, a.action(a.toggleSidePanel))
-	if open {
-		b.Style(s.Background(design.Field))
-	}
+	header := ui.Column().Style(s.Width(s.Fill), s.Height(barHeight(bar)), s.NoShrink(true), s.Align(s.Center), s.Padding(tabButtonTop(bar), 0, 0, 0))
+	header.DragWindow()
+	header.Children(func() {
+		button := kit.IconButtonSized(kit.PanelRight, tabButton, panelActionIconSize, ink, tip, a.action(a.toggleSidePanel)).Label(tip).AccessSelected(open)
+		if open {
+			hoverSurface(button, design.AccentTint, design.AccentTint, design.Hover2)
+		}
+	})
 }
 
 // toggleSidePanel folds the panel away, and brings back the last one.
@@ -120,15 +117,24 @@ func (a *App) toggleSidePanel() {
 	a.syncPanel()
 }
 
+func railDivider() {
+	ui.Box().Style(s.Width(18), s.Height(1), s.Background(design.Line), s.Margin(0, 0, 7, 0))
+}
+
 // railCard is the strip of views at the window's edge.
-func (a *App) railCard() {
-	card := ui.Column().Style(s.Width(railWidth), s.MinWidth(railWidth), s.MaxWidth(railWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(design.Page), s.Padding(8, 0, 8, 0), s.Align(s.Center), s.Gap(6))
+func (a *App) railCard(bar ui.TitleBar) {
+	card := ui.Column().Style(s.Width(railWidth), s.MinWidth(railWidth), s.MaxWidth(railWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(design.Page), s.Padding(0, 0, 8, 0), s.Align(s.Center), s.Gap(6))
 	card.Children(func() {
+		// The divider follows barHeight directly, without the rail's icon gap.
+		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			a.sideToggle(bar)
+			railDivider()
+		})
 		a.railView(kit.Files, shortcutLabel("资源管理器  ⌘B"), PanelExplorer)
 		a.railView(kit.Search, shortcutLabel("搜索  ⇧⌘F"), PanelSearch)
 		a.railView(kit.GitBranch, "源代码管理", PanelGit)
 		ui.Spacer().Style(s.Grow(1))
-		ui.Box().Style(s.Width(18), s.Height(1), s.Background(design.Line), s.Margin(0, 0, 7, 0))
+		railDivider()
 		a.railAction(kit.Terminal, "终端  ⌃`", a.termOpen, a.toggleTerminal)
 		if a.agent == agentapi.KindCodex {
 			a.usageButton()
@@ -196,11 +202,9 @@ func (a *App) railAction(ic *ui.SVG, tip string, on bool, fn func()) {
 	b.OnClick(a.action(fn))
 }
 
-// panelCard is the tool beside the rail: the same surface as the rail, so
-// the two read as one column, with a hairline on each side separating it
-// from the page and from the rail.
+// The main surface already draws the border alongside the rail.
 func (a *App) panelCard(tool Panel, width func() float32, swap *ui.Animated) {
-	card := ui.Column().Style(s.Width(width), s.MinWidth(width), s.MaxWidth(width), s.NoShrink(true), s.Height(s.Fill), s.Background(design.Surface), s.BorderColor(design.Line), s.BorderWidth(0, 1, 0, 1))
+	card := ui.Column().Style(s.Width(width), s.MinWidth(width), s.MaxWidth(width), s.NoShrink(true), s.Height(s.Fill), s.Background(design.Surface), s.BorderColor(design.Line), s.BorderWidth(0, 0, 0, 1))
 	card.Style(s.Opacity(func() float32 { return .35 + .65*swap.Get() }), s.X(func() float32 { return 10 * (1 - swap.Get()) }))
 	card.Children(func() {
 		a.panelHeader(tool)

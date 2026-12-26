@@ -203,15 +203,18 @@ func (a *App) terminalDrawer() {
 	}
 	size := ui.NewSignal(height)
 	ui.Column().Key("terminal-drawer").Style(s.Width(s.Fill), s.Height(size), s.MinHeight(size), s.NoShrink(true), s.Overflow(s.Clip), s.Background(design.TermBg)).Children(func() {
-		a.termGrip(size)
 		a.termBar()
 		a.termScreen()
+		a.termGrip(size)
 	})
 }
 
 func (a *App) termGrip(size *ui.Signal[float32]) {
-	grip := ui.Box().Style(s.Height(5), s.Width(s.Fill), s.Cursor(s.CursorResizeRow), s.Background(design.TermLine))
-	grip.Style(s.Hover(s.Background(design.Accent)), s.Pressed(s.Background(design.Accent)))
+	// Keep the full resize target over the top of the terminal bar, but
+	// paint only a hairline so it cannot be mistaken for a scrollbar.
+	grip := ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Height(5), s.Width(s.Fill), s.Cursor(s.CursorResizeRow),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(design.TermLine),
+		s.Hover(s.BorderColor(design.Accent)), s.Pressed(s.BorderColor(design.Accent)))
 	var start, height float32
 	grip.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
@@ -263,7 +266,7 @@ func (a *App) termTabItem(i int) {
 		if active {
 			ink = design.TermInk
 		}
-		ui.Icon(kit.Terminal).Style(s.FontSize(11), s.TextColor(ink))
+		ui.Icon(kit.Terminal).Style(s.FontSize(13), s.Margin(0, -1), s.TextColor(ink))
 		ui.Text(t.Name).Style(s.Font(design.Mono), s.FontSize(10.5), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(120))
 		slot := ui.Row().Style(s.Width(16), s.Height(16), s.Justify(s.Center), s.Align(s.Center))
 		hover := ui.NewSignal(false)

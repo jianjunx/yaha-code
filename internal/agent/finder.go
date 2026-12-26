@@ -184,7 +184,10 @@ func (a *App) findToggle(ic *ui.SVG, tip string, on *bool) {
 		if *on {
 			color = design.AccentInk
 		}
-		ui.Icon(ic).Style(s.FontSize(14), s.TextColor(color))
+		glyph := ui.Icon(ic).Style(s.FontSize(14), s.TextColor(color))
+		if ic == kit.CaseSensitive || ic == kit.WholeWord {
+			glyph.Style(s.FontSize(16))
+		}
 	})
 	b.Label(tip)
 	b.Tooltip(tip)

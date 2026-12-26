@@ -217,7 +217,10 @@ func (a *App) settingsNav() {
 			hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 		}
 		b.Children(func() {
-			ui.Icon(icon).Style(s.FontSize(16), s.TextColor(ink), s.NoShrink(true))
+			glyph := ui.Icon(icon).Style(s.FontSize(16), s.TextColor(ink), s.NoShrink(true))
+			if icon == kit.DeepSeek {
+				glyph.Style(s.FontSize(19), s.Margin(0, -1.5))
+			}
 			ui.Text(label).Style(s.FontSize(design.SizeMD), s.FontWeight(s.Weight(weight)), s.TextColor(ink), s.SingleLine(true))
 		})
 		b.OnClick(a.action(func() {

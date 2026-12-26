@@ -444,7 +444,7 @@ func (a *App) fileBar(t *Tab) {
 		kit.IconButtonSized(kit.FolderOpen, 24, 14, design.Ink3, revealFileLabel(), a.action(func() {
 			a.revealFile(t.Path)
 		}))
-		kit.IconButtonSized(kit.ArrowUpRight, 24, 14, design.Ink3, "在默认程序中打开", a.action(func() {
+		kit.IconButtonSized(kit.ArrowUpRight, 24, 18, design.Ink3, "在默认程序中打开", a.action(func() {
 			a.openPath(t.Path)
 		}))
 	})

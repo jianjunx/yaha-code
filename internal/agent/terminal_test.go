@@ -196,3 +196,26 @@ func TestTerminalKeepsFocusWhenSurroundingContentChanges(t *testing.T) {
 		t.Fatal("terminal output and composer layout lost keyboard focus")
 	}
 }
+
+func TestTerminalResizeTarget(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", t.TempDir()+"/state.json")
+	t.Cleanup(flushState)
+	a, tt := termApp(t)
+	r, ok := tt.Find("调整终端高度")
+	if !ok || r.H < 5 || r.Y != 820-a.termHeight {
+		t.Fatalf("resize target %+v, terminal height %v", r, a.termHeight)
+	}
+	// Grab below the visible hairline, near the end of the hit area.
+	p := ui.Point{X: r.Center().X, Y: r.Y + r.H - 1}
+	before := a.termHeight
+	tt.Press(p, 0)
+	tt.Frame()
+	p.Y -= 40
+	tt.MoveTo(p)
+	tt.Frame()
+	tt.Release(p)
+	tt.Frame()
+	if a.termDragging || a.termHeight != before+40 {
+		t.Fatalf("dragging=%v, height=%v, want %v", a.termDragging, a.termHeight, before+40)
+	}
+}

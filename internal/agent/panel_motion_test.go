@@ -64,3 +64,25 @@ func TestRightPanelMotion(t *testing.T) {
 		t.Fatal("ignored reduced motion")
 	}
 }
+
+func TestPanelToggleAlignedWithRail(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(flushState)
+	_, tt, _ := treeApp(t)
+	centerOf := func(label string) ui.Point {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		return r.Center()
+	}
+	want := ui.Point{X: centerOf(shortcutLabel("资源管理器  ⌘B")).X, Y: centerOf("收起侧栏").Y}
+	for _, label := range []string{"收起面板", "展开面板"} {
+		if got := centerOf(label); got != want {
+			t.Fatalf("%s at %v, want %v", label, got, want)
+		}
+		pick(t, tt, label)
+		tt.Advance(250 * time.Millisecond)
+	}
+}
