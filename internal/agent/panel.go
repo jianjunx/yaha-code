@@ -26,6 +26,7 @@ const (
 const railWidth float32 = 42
 
 const (
+	railIconSize        float32 = 18
 	panelActionIconSize float32 = 16
 	panelFileIconSize   float32 = 16
 	panelChevronSize    float32 = 12
@@ -96,7 +97,7 @@ func (a *App) sideToggle() {
 	if open {
 		tip = "收起面板"
 	}
-	b := kit.IconButtonSized(kit.PanelRight, 26, 14, design.Ink3, tip, a.action(a.toggleSidePanel))
+	b := kit.IconButtonSized(kit.PanelRight, tabButton, panelActionIconSize, design.Ink3, tip, a.action(a.toggleSidePanel))
 	if open {
 		b.Style(s.Background(design.Field))
 	}
@@ -151,7 +152,7 @@ func (a *App) railView(ic *ui.SVG, tip string, p Panel) {
 		if active {
 			color = design.AccentInk
 		}
-		ui.Icon(ic).Style(s.FontSize(15.5), s.TextColor(color))
+		ui.Icon(ic).Style(s.FontSize(railIconSize), s.TextColor(color))
 		if p == PanelGit {
 			if n := a.changeCount(); n > 0 {
 				label := fmt.Sprint(n)
@@ -188,7 +189,7 @@ func (a *App) railAction(ic *ui.SVG, tip string, on bool, fn func()) {
 		if on {
 			color = design.AccentInk
 		}
-		ui.Icon(ic).Style(s.FontSize(15.5), s.TextColor(color))
+		ui.Icon(ic).Style(s.FontSize(railIconSize), s.TextColor(color))
 	})
 	b.Label(tip)
 	b.Tooltip(tip)

@@ -459,7 +459,7 @@ func (a *App) hookChip() {
 
 	button := ui.ButtonBase().Key("project-hooks").Style(s.Height(24), s.Width(28), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).Label("项目钩子").Tooltip("项目钩子")
 	hoverSurface(button, s.Transparent, design.Hover, design.Hover2)
-	button.Children(func() { ui.Icon(kit.Hook).Style(s.FontSize(12), s.TextColor(design.Ink2)) })
+	button.Children(func() { ui.Icon(kit.Hook).Style(s.FontSize(14), s.TextColor(design.Ink2)) })
 	open := ui.NewSignal(a.hookPanelOpen)
 	ui.Watch(open.Get, func(v, _ bool) {
 		if v && !a.hookPanelOpen && !review.busy && a.win != nil {

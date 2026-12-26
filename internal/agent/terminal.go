@@ -241,9 +241,9 @@ func (a *App) termBar() {
 			for i := range a.terms {
 				a.termTabItem(i)
 			}
-			kit.IconButtonSized(kit.Plus, 22, 12, design.TermInk2, "新建终端", a.action(a.newTerm))
+			kit.IconButtonSized(kit.Plus, 22, 14, design.TermInk2, "新建终端", a.action(a.newTerm))
 			ui.Spacer().Style(s.Grow(1))
-			kit.IconButtonSized(kit.X, 22, 12, design.TermInk2, "收起终端  ⌃`", a.action(a.toggleTerminal))
+			kit.IconButtonSized(kit.X, 22, 14, design.TermInk2, "收起终端  ⌃`", a.action(a.toggleTerminal))
 		})
 }
 
@@ -270,7 +270,7 @@ func (a *App) termTabItem(i int) {
 		btn.OnHover(hover.Set)
 		slot.Children(func() {
 			ui.Show(func() bool { return active || hover.Get() }, func() {
-				kit.IconButtonSized(kit.X, 16, 8, design.TermInk2, "关闭终端", a.action(func() {
+				kit.IconButtonSized(kit.X, 16, 12, design.TermInk2, "关闭终端", a.action(func() {
 					a.closeTerm(i)
 				}))
 			})

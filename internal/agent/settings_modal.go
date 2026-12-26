@@ -196,7 +196,7 @@ func (a *App) settingsHeader() {
 	ui.Row().Style(s.Height(52), s.Padding(0, 16, 0, 16), s.Gap(10), s.Align(s.Center)).Children(func() {
 		ui.Icon(kit.Settings).Style(s.FontSize(14), s.TextColor(design.Ink3))
 		ui.Text("设置").Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink), s.Grow(1))
-		kit.IconButtonSized(kit.X, 26, 11, design.Ink3, "关闭", a.action(a.closeSettings))
+		kit.IconButtonSized(kit.X, 26, 16, design.Ink3, "关闭", a.action(a.closeSettings))
 	})
 }
 

@@ -72,7 +72,7 @@ func (a *App) sidebar(bar ui.TitleBar, width *ui.Signal[float32]) {
 		} else {
 			ui.Row().Style(style.Padding(6, 8, 6, 14), style.Align(style.Center)).Children(func() {
 				kit.SectionLabel("项目").Style(style.Grow(1))
-				kit.IconButtonSized(kit.Search, 24, 13, design.Ink3, shortcutLabel("搜索任务  ⌘K"), a.action(func() {
+				kit.IconButtonSized(kit.Search, 24, 16, design.Ink3, shortcutLabel("搜索任务  ⌘K"), a.action(func() {
 					a.searching = true
 				}))
 			})
@@ -97,7 +97,7 @@ func (a *App) searchField(search *ui.Signal[string], focus bool) {
 		if focus {
 			field.AutoFocus()
 		}
-		kit.IconButtonSized(kit.X, 22, 12, design.Muted, "关闭搜索", a.action(func() {
+		kit.IconButtonSized(kit.X, 22, 14, design.Muted, "关闭搜索", a.action(func() {
 			a.searching = false
 			a.search = ""
 		}))
@@ -175,7 +175,7 @@ func (a *App) sessionList() {
 					a.changeProject(group.path, a.resetThread)
 				}))
 				add.Label("新建对话")
-				more := kit.IconButtonSized(kit.More, 22, 15, design.Ink2, "项目操作", a.guardClick)
+				more := kit.IconButtonSized(kit.More, 22, 14, design.Ink2, "项目操作", a.guardClick)
 				more.Label("项目操作")
 				more.PopoverMenuButton(menu, ui.PopoverMenuButtonOptions{
 					Placement: ui.Placement{Align: style.End}, Open: menuOpen,
@@ -503,7 +503,7 @@ func (a *App) sessionRow(id string, indent float32) {
 			if pinned {
 				pinColor, pinTip = design.AccentInk, "取消置顶"
 			}
-			pin := kit.IconButtonSized(kit.Pin, 24, 15, pinColor, pinTip, a.action(func() {
+			pin := kit.IconButtonSized(kit.Pin, 24, 16, pinColor, pinTip, a.action(func() {
 				a.guardClick()
 				a.togglePin(id)
 			}))
@@ -517,7 +517,7 @@ func (a *App) sessionRow(id string, indent float32) {
 					Item: style.FontSize(12.5)})
 		}, func() {
 			if pinned {
-				ui.Icon(kit.Pin).Style(style.FontSize(15), style.TextColor(design.Ink2))
+				ui.Icon(kit.Pin).Style(style.FontSize(16), style.TextColor(design.Ink2))
 			}
 		})
 	})

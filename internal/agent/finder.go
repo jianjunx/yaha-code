@@ -152,10 +152,10 @@ func (a *App) findSearchField() {
 			}
 			return false
 		})
-		ui.Show(func() bool { return query.Get() != "" }, func() { kit.IconButtonSized(kit.X, 18, 10, design.Ink3, "清空", a.action(a.clearFind)) })
+		ui.Show(func() bool { return query.Get() != "" }, func() { kit.IconButtonSized(kit.X, 18, 14, design.Ink3, "清空", a.action(a.clearFind)) })
 		a.findToggle(kit.CaseSensitive, "区分大小写", &a.findOpts.CaseSensitive)
-		a.findWordToggle()
-		a.findRegexToggle()
+		a.findToggle(kit.WholeWord, "全字匹配", &a.findOpts.WholeWord)
+		a.findToggle(kit.Regex, "正则表达式", &a.findOpts.Regex)
 		a.findFilterToggle()
 	})
 }
@@ -184,59 +184,12 @@ func (a *App) findToggle(ic *ui.SVG, tip string, on *bool) {
 		if *on {
 			color = design.AccentInk
 		}
-		ui.Icon(ic).Style(s.FontSize(10.5), s.TextColor(color))
+		ui.Icon(ic).Style(s.FontSize(14), s.TextColor(color))
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
 	b.OnClick(a.action(func() {
 		*on = !*on
-		a.runFind()
-	}))
-}
-
-func (a *App) findWordToggle() {
-	b := ui.ButtonBase().Style(s.Width(18), s.Height(18), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).KeepFocus()
-	if a.findOpts.WholeWord {
-		b.Style(s.Background(design.AccentTint))
-	} else {
-		hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
-	}
-	b.Children(func() {
-		color := design.Ink3
-		if a.findOpts.WholeWord {
-			color = design.AccentInk
-		}
-		ui.Column().Style(s.Gap(1), s.Align(s.Center)).Children(func() {
-			ui.Text("ab").Style(s.Font(design.Mono), s.FontSize(9), s.FontWeight(500), s.TextColor(color))
-			ui.Box().Style(s.Height(1), s.Width(10), s.Background(color))
-		})
-	})
-	b.Label("全字匹配")
-	b.Tooltip("全字匹配")
-	b.OnClick(a.action(func() {
-		a.findOpts.WholeWord = !a.findOpts.WholeWord
-		a.runFind()
-	}))
-}
-
-func (a *App) findRegexToggle() {
-	b := ui.ButtonBase().Style(s.Width(18), s.Height(18), s.Radius(design.RadiusChip), s.Cursor(s.CursorPointer)).KeepFocus()
-	if a.findOpts.Regex {
-		b.Style(s.Background(design.AccentTint))
-	} else {
-		hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
-	}
-	b.Children(func() {
-		color := design.Ink3
-		if a.findOpts.Regex {
-			color = design.AccentInk
-		}
-		ui.Text(".*").Style(s.Font(design.Mono), s.FontSize(9.5), s.TextColor(color))
-	})
-	b.Label("正则表达式")
-	b.Tooltip("正则表达式")
-	b.OnClick(a.action(func() {
-		a.findOpts.Regex = !a.findOpts.Regex
 		a.runFind()
 	}))
 }
@@ -256,7 +209,7 @@ func (a *App) findFilterToggle() {
 		if active {
 			color = design.AccentInk
 		}
-		ui.Icon(kit.Filter).Style(s.FontSize(10.5), s.TextColor(color))
+		ui.Icon(kit.Filter).Style(s.FontSize(14), s.TextColor(color))
 	})
 	b.Label("包含与排除")
 	b.Tooltip("包含与排除")

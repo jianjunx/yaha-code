@@ -46,16 +46,17 @@ func (a *App) usageButton() {
 	b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer)).Label("Codex 用量").Tooltip(tip)
 	hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
-		ui.Icon(kit.Usage).Style(s.FontSize(21), s.TextColor(design.Ink3)).Draw(func(p *ui.Painter, r ui.Rect) {
-			x, y := r.X+r.W/2, r.Y+r.H/2
-			ring := (&ui.Path{}).Circle(x, y, 7.875)
-			p.StrokePath(ring, 1.6, design.LineStrong)
-			if remaining > 0 {
-				p.Transform(ui.Rotation(-90).Around(x, y), func() {
-					p.StrokePath(ring.Trim(0, float32(remaining/100)), 1.6, design.Ink3)
-				})
-			}
-		})
+		ui.Icon(kit.Usage).Style(s.FontSize(8), s.TextColor(design.Ink3))
+	})
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		ring := (&ui.Path{}).Circle(x, y, railIconSize/2-1)
+		p.StrokePath(ring, 1.6, design.LineStrong)
+		if remaining > 0 {
+			p.Transform(ui.Rotation(-90).Around(x, y), func() {
+				p.StrokePath(ring.Trim(0, float32(remaining/100)), 1.6, design.Ink3)
+			})
+		}
 	})
 	b.OnClick(a.action(func() {
 		a.usageOpen = !a.usageOpen
@@ -73,7 +74,7 @@ func (a *App) usageButton() {
 				if a.plan() != "" {
 					kit.Tag(a.plan(), design.Ink3, design.Inset)
 				}
-				kit.IconButtonSized(kit.Refresh, 24, 12, design.Ink3, "刷新用量", a.action(a.refreshUsage)).Disabled(a.usageBusy)
+				kit.IconButtonSized(kit.Refresh, 24, 16, design.Ink3, "刷新用量", a.action(a.refreshUsage)).Disabled(a.usageBusy)
 			})
 			if a.usage.Primary != nil {
 				usageWindow("短期额度", a.usage.Primary)

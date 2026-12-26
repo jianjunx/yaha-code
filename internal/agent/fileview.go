@@ -416,35 +416,35 @@ func (a *App) fileBar(t *Tab) {
 		}
 		ui.Spacer().Style(style.Grow(1))
 		ui.Show(t.unsaved, func() {
-			kit.IconButtonSized(kit.Save, 24, 12, design.Ink3, shortcutLabel("保存  ⌘S"), a.action(func() {
+			kit.IconButtonSized(kit.Save, 24, 14, design.Ink3, shortcutLabel("保存  ⌘S"), a.action(func() {
 				a.saveFile(t.key(), nil)
 			}))
 		})
-		b := kit.IconButtonSized(kit.PlainText, 24, 12.5, design.Ink3, "自动折行", a.action(func() {
+		b := kit.IconButtonSized(kit.WrapText, 24, 14, design.Ink3, "自动折行", a.action(func() {
 			t.Wrap = !t.Wrap
 		}))
 		if t.Wrap {
 			b.Style(style.Background(design.Field))
 		}
 		if isMarkdownPath(t.Path) {
-			b := kit.IconButtonSized(kit.Book, 24, 12.5, design.Ink3, "预览 Markdown", a.action(func() {
+			b := kit.IconButtonSized(kit.Book, 24, 14, design.Ink3, "预览 Markdown", a.action(func() {
 				t.Preview = !t.Preview
 			}))
 			if t.Preview {
 				b.Style(style.Background(design.Field))
 			}
 		}
-		kit.IconButtonSized(kit.Copy, 24, 12, design.Ink3, "复制路径", a.action(func() {
+		kit.IconButtonSized(kit.Copy, 24, 14, design.Ink3, "复制路径", a.action(func() {
 			if err := a.clipboard(t.Path); err != nil {
 				a.setNotice("复制失败：" + err.Error())
 			} else {
 				a.setNotice("已复制路径")
 			}
 		}))
-		kit.IconButtonSized(kit.FolderOpen, 24, 12, design.Ink3, revealFileLabel(), a.action(func() {
+		kit.IconButtonSized(kit.FolderOpen, 24, 14, design.Ink3, revealFileLabel(), a.action(func() {
 			a.revealFile(t.Path)
 		}))
-		kit.IconButtonSized(kit.ArrowUpRight, 24, 12, design.Ink3, "在默认程序中打开", a.action(func() {
+		kit.IconButtonSized(kit.ArrowUpRight, 24, 14, design.Ink3, "在默认程序中打开", a.action(func() {
 			a.openPath(t.Path)
 		}))
 	})
@@ -506,13 +506,13 @@ func (a *App) diffBar(t *Tab) {
 			kit.StatusTag("未暂存", "")
 		}
 		ui.Spacer().Style(style.Grow(1))
-		b := kit.IconButtonSized(kit.PlainText, 24, 12.5, design.Ink3, "自动折行", a.action(func() {
+		b := kit.IconButtonSized(kit.WrapText, 24, 14, design.Ink3, "自动折行", a.action(func() {
 			t.Wrap = !t.Wrap
 		}))
 		if t.Wrap {
 			b.Style(style.Background(design.Field))
 		}
-		s := kit.IconButtonSized(kit.Columns, 24, 12.5, design.Ink3, "并排对比", a.action(func() {
+		s := kit.IconButtonSized(kit.Columns, 24, 14, design.Ink3, "并排对比", a.action(func() {
 			t.Split = !t.Split
 		}))
 		if t.Split {
@@ -533,7 +533,7 @@ func (a *App) diffBar(t *Tab) {
 		btn.Label(label)
 		btn.Disabled(t.Loading)
 		btn.OnClick(a.action(func() { a.toggleTabStage(t.key()) }))
-		kit.IconButtonSized(kit.FileCode, 24, 12, design.Ink3, "打开文件", a.action(func() {
+		kit.IconButtonSized(kit.FileCode, 24, 14, design.Ink3, "打开文件", a.action(func() {
 			a.openFileTab(a.tabPath(t), 0)
 		}))
 	})

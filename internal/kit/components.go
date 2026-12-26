@@ -67,12 +67,12 @@ func Showcase() ui.Element {
 
 // IconButton is a 28 DIP square control holding one icon.
 func IconButton(ic *ui.SVG, tip string, onClick func()) ui.Element {
-	return IconButtonSized(ic, 28, 14, design.Ink3, tip, onClick)
+	return IconButtonSized(ic, 28, 16, design.Ink3, tip, onClick)
 }
 
 // IconButtonSized is IconButton with explicit metrics, for toolbars.
 func IconButtonSized(ic *ui.SVG, box, glyph float32, color s.Color, tip string, onClick func()) ui.Element {
-	b := ui.ButtonBase().Style(s.Width(box), s.Height(box), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer))
+	b := ui.ButtonBase().Style(s.Width(box), s.Height(box), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer))
 	Hover(b, s.Transparent, design.Hover, design.Hover2)
 	b.Children(func() {
 		hover := ui.NewSignal(false)
@@ -83,7 +83,7 @@ func IconButtonSized(ic *ui.SVG, box, glyph float32, color s.Color, tip string, 
 			}
 			return color
 		}
-		ui.Icon(ic).Style(s.FontSize(glyph), s.TextColor(glyphColor), ui.Animate(&ui.Transition{Animation: design.EaseOut, Colors: true}))
+		ui.Icon(ic).Style(s.FontSize(glyph), s.NoShrink(true), s.TextColor(glyphColor), ui.Animate(&ui.Transition{Animation: design.EaseOut, Colors: true}))
 	})
 	if tip != "" {
 		b.Tooltip(tip)

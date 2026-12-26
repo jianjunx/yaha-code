@@ -748,7 +748,7 @@ func (a *App) tabItem(i int) {
 			hover := ui.NewSignal(false)
 			btn.OnHover(hover.Set)
 			ui.Show(hover, func() {
-				kit.IconButtonSized(kit.X, tabMark, 9, design.Ink3, shortcutLabel("关闭  ⌘W"), a.action(func() {
+				kit.IconButtonSized(kit.X, tabMark, 12, design.Ink3, shortcutLabel("关闭  ⌘W"), a.action(func() {
 					a.closeTab(i)
 				}))
 			}, func() {

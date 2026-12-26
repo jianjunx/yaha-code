@@ -183,7 +183,7 @@ func (a *App) agentSettings(kind agentapi.Kind) {
 }
 
 func (a *App) agentPermissionSettings(kind agentapi.Kind) {
-	settingsCard(kit.Corner, "权限", nil, func() {
+	settingsCard(kit.ShieldCheck, "权限", nil, func() {
 		if kind == agentapi.KindDeepSeek {
 			settingsHint("当前项目的默认权限")
 			ui.Column().Style(s.Gap(2)).Children(func() {
