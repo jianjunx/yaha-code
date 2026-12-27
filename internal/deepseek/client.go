@@ -21,6 +21,7 @@ import (
 
 type params = map[string]any
 type session struct {
+	sequence      uint64
 	SessionID     string
 	ConfigOptions []option
 }
@@ -33,15 +34,16 @@ type Client struct {
 	request   func(codex.ServerRequest)
 
 	// Serialize setup and configuration, never the prompt lifetime. The
-	// reader uses only mu so that it can always deliver pending RPC replies.
+	// reader never takes op so it can always deliver pending RPC replies.
 	op                        sync.Mutex
 	conn                      *acp.Conn
 	config                    [5]stamp
 	mode, team, permissionDir string
-	sessions                  map[string][]option
 	images                    bool
 
+	publishMu sync.Mutex // preserve model notification order without holding mu across callbacks
 	mu        sync.Mutex
+	sessions  map[string]session // immutable snapshots shared with the ACP reader
 	active    map[string]*run
 	next      int64
 	approvals map[int64]permission
@@ -222,7 +224,6 @@ func (c *Client) connect(ctx context.Context, mode, team string) error {
 		return errors.New("需要支持 session/resume 的 DeepSeek Harness ACP v1")
 	}
 	c.images = hello.AgentCapabilities.PromptCapabilities.Image
-	c.sessions = map[string][]option{}
 	c.mode, c.team, c.permissionDir = mode, team, dir
 	// On first launch Harness creates its ACP patch and package manifest
 	// during initialization. Those files already belong to this connection.
@@ -231,7 +232,11 @@ func (c *Client) connect(ctx context.Context, mode, team string) error {
 		current[1], current[4] = initialized[1], initialized[4]
 	}
 	c.config = current
+	// The reader must never wait for op while op is waiting for a reply.
+	c.mu.Lock()
+	c.sessions = map[string]session{}
 	c.conn = conn
+	c.mu.Unlock()
 	return nil
 }
 

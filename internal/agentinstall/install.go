@@ -72,6 +72,25 @@ func Private(k agentapi.Kind, path string) bool {
 	return err == nil && filepath.Dir(filepath.Dir(path)) == dir
 }
 
+// NPMPaths locates the package entry and Node runtime behind a CLI.
+// A private release launches via a shell script instead of an npm symlink.
+func NPMPaths(k agentapi.Kind, path string) (entry, node string, err error) {
+	dir := filepath.Dir(path)
+	if Private(k, path) {
+		path = filepath.Join(dir, "node_modules", ".bin", packages[k].bin)
+		dir = filepath.Join(dir, "runtime")
+	}
+	entry, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", "", err
+	}
+	node, err = exec.LookPath(filepath.Join(dir, "node"))
+	if err != nil {
+		node, err = exec.LookPath("node")
+	}
+	return entry, node, err
+}
+
 func version(output string) string {
 	for _, field := range strings.Fields(output) {
 		v := strings.TrimPrefix(field, "v")

@@ -36,7 +36,14 @@ func (c *Client) handle(conn *acp.Conn, m acp.Message) {
 	id := "dsh:" + p.SessionID
 	u := p.Update
 	if u.SessionUpdate == "config_option_update" {
-		c.publishModels(id, u.ConfigOptions)
+		c.mu.Lock()
+		if current, ok := c.sessions[id]; !ok || c.conn != conn || current.sequence > m.Sequence {
+			c.mu.Unlock()
+			return
+		}
+		c.sessions[id] = session{ConfigOptions: u.ConfigOptions, sequence: m.Sequence}
+		c.mu.Unlock()
+		c.publishModels(id)
 		return
 	}
 	c.mu.Lock()

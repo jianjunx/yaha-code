@@ -41,7 +41,36 @@ func find(options []option, id string) option {
 	}
 	return option{}
 }
-func (c *Client) publishModels(id string, options []option) {
+
+func (c *Client) sessionOptions(id string) ([]option, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	options, ok := c.sessions[id]
+	return options.ConfigOptions, ok
+}
+
+func (c *Client) sessionOption(id, name string) option {
+	opts, _ := c.sessionOptions(id)
+	return find(opts, name)
+}
+
+func (c *Client) setSessionOptions(id string, next session) {
+	c.mu.Lock()
+	if c.sessions[id].sequence <= next.sequence {
+		c.sessions[id] = next
+	}
+	c.mu.Unlock()
+}
+
+// Publish the latest snapshot, including any unsolicited change received
+// while a configuration request was in flight.
+func (c *Client) publishModels(id string) {
+	c.publishMu.Lock()
+	defer c.publishMu.Unlock()
+	options, ok := c.sessionOptions(id)
+	if !ok {
+		return
+	}
 	model, effort := find(options, "model"), find(options, "reasoning_effort")
 	var models []codex.Model
 	for _, v := range model.choices() {
@@ -62,7 +91,7 @@ func (c *Client) publishModels(id string, options []option) {
 
 func (c *Client) configure(ctx context.Context, id, sid string, opts codex.TurnOptions) error {
 	for _, setting := range []struct{ name, value string }{{"model", opts.Model}, {"reasoning_effort", opts.Effort}} {
-		o := find(c.sessions[id], setting.name)
+		o := c.sessionOption(id, setting.name)
 		// Empty is a real ACP value only for models offering provider default.
 		if setting.value == "" && (setting.name == "model" || opts.Model == "") {
 			continue
@@ -74,15 +103,17 @@ func (c *Client) configure(ctx context.Context, id, sid string, opts codex.TurnO
 			if setting.value == "" {
 				continue
 			}
-			c.publishModels(id, c.sessions[id])
+			c.publishModels(id)
 			return fmt.Errorf("DeepSeek 不支持该选项 %s，请重新选择", setting.name)
 		}
 		var res session
-		if err := c.conn.Call(ctx, "session/set_config_option", params{"sessionId": sid, "configId": setting.name, "value": setting.value}, &res); err != nil {
+		seq, err := c.conn.CallSequenced(ctx, "session/set_config_option", params{"sessionId": sid, "configId": setting.name, "value": setting.value}, &res)
+		if err != nil {
 			return err
 		}
-		c.sessions[id] = res.ConfigOptions
+		res.sequence = seq
+		c.setSessionOptions(id, res)
 	}
-	c.publishModels(id, c.sessions[id])
+	c.publishModels(id)
 	return nil
 }

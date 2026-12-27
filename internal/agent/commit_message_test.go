@@ -103,7 +103,7 @@ func TestCommitMessageButton(t *testing.T) {
 func TestCommitMessageFallbackAndStale(t *testing.T) {
 	dir := gitRepoWithBranch(t)
 	file := filepath.Join(dir, "example.go")
-	if err := os.WriteFile(file, []byte("package hello"), 0600); err != nil {
+	if err := os.WriteFile(file, []byte("package hello\n"+strings.Repeat(" ", 2000)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	job := &commitGeneration{dir: dir, branch: "feature/jj1127"}
@@ -124,7 +124,7 @@ func TestCommitMessageFallbackAndStale(t *testing.T) {
 		t.Fatal("overwrote draft", msg)
 	}
 	t.Setenv("TEST_CHANGE", file)
-	if msg := generate(fakeCommitCLI(t, "echo changed > \"$TEST_CHANGE\"\necho '旧标题'")); msg != "" {
+	if msg := generate(fakeCommitCLI(t, "echo changed >> \"$TEST_CHANGE\"\necho '旧标题'")); msg != "" {
 		t.Fatal("stale", msg)
 	}
 }

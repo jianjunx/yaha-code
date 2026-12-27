@@ -170,7 +170,7 @@ func (c *Client) DeleteThread(ctx context.Context, id string) error {
 	if c.busy(id) {
 		return errBusy
 	}
-	if _, ok := c.sessions[id]; ok {
+	if _, ok := c.sessionOptions(id); ok {
 		select {
 		case <-c.conn.Done():
 		default:
@@ -178,7 +178,9 @@ func (c *Client) DeleteThread(ctx context.Context, id string) error {
 				return err
 			}
 		}
+		c.mu.Lock()
 		delete(c.sessions, id)
+		c.mu.Unlock()
 	}
 	c.history.mu.Lock()
 	defer c.history.mu.Unlock()
@@ -238,7 +240,7 @@ func (c *Client) StartThread(ctx context.Context, opts codex.ThreadOptions) (cod
 	if err = c.history.save(info, nil, nil); err != nil {
 		return info, err
 	}
-	c.sessions[info.ID] = res.ConfigOptions
+	c.setSessionOptions(info.ID, res)
 	return info, nil
 }
 func (c *Client) resume(ctx context.Context, i codex.SessionInfo, requested, team string) error {
@@ -249,7 +251,7 @@ func (c *Client) resume(ctx context.Context, i codex.SessionInfo, requested, tea
 	if err := c.connect(ctx, mode, team); err != nil {
 		return err
 	}
-	if _, ok := c.sessions[i.ID]; ok {
+	if _, ok := c.sessionOptions(i.ID); ok {
 		return nil
 	}
 	servers, err := c.mcpServers()
@@ -263,6 +265,6 @@ func (c *Client) resume(ctx context.Context, i codex.SessionInfo, requested, tea
 	if err := c.verifyPermission(i.SessionID); err != nil {
 		return err
 	}
-	c.sessions[i.ID] = res.ConfigOptions
+	c.setSessionOptions(i.ID, res)
 	return nil
 }

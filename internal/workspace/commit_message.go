@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 type CommitInput struct {
 	Branch, Changes, Fallback string
 	Staged                    bool
+	fingerprint               [sha256.Size]byte
 }
 
 func ReadCommitInput(ctx context.Context, dir string) (CommitInput, error) {
@@ -37,6 +39,9 @@ func ReadCommitInput(ctx context.Context, dir string) (CommitInput, error) {
 		files = append(st.Changed, st.Untracked...)
 	}
 	result := CommitInput{Branch: st.Branch, Staged: staged}
+	if err := result.fingerprintChanges(ctx, st); err != nil {
+		return CommitInput{}, fmt.Errorf("无法核对 Git 改动: %w", err)
+	}
 	verb := "更新"
 	switch files[0].Letter() {
 	case "A", "U":
@@ -107,6 +112,86 @@ func ReadCommitInput(ctx context.Context, dir string) (CommitInput, error) {
 	}
 	result.Changes = strings.ToValidUTF8(summary.String(), "")
 	return result, ctx.Err()
+}
+
+// Only Changes goes to the model. The local fingerprint covers the entire
+// commit scope, including omitted files and bytes beyond the preview limits.
+func (input *CommitInput) fingerprintChanges(ctx context.Context, st Status) error {
+	h := sha256.New()
+	args := []string{"-C", st.Root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"}
+	if input.Staged {
+		// The index already has full object IDs, even for binary files.
+		args = append(args, "--cached", "--raw", "--no-abbrev", "-z")
+	} else {
+		// Raw working-tree diffs use zero object IDs for modified files.
+		args = append(args, "--binary", "--full-index", "-U0")
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Stdout = h
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	if !input.Staged && len(st.Untracked) != 0 {
+		root, err := os.OpenRoot(st.Root)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		buf := make([]byte, 64<<10)
+		for _, file := range st.Untracked {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			info, err := root.Lstat(file.Path)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "\x00%q %o ", file.Path, info.Mode())
+			switch {
+			case info.Mode().IsRegular():
+				sum, err := hashCommitFile(ctx, root, file.Path, buf)
+				if err != nil {
+					return err
+				}
+				h.Write(sum)
+			case info.Mode()&os.ModeSymlink != 0:
+				target, err := root.Readlink(file.Path)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(h, "%q", target)
+			case info.IsDir():
+				// With --untracked-files=all Git reports embedded repos as directories.
+				head, err := gitOutput(ctx, filepath.Join(st.Root, file.Path), "rev-parse", "--verify", "HEAD")
+				if err != nil {
+					return err
+				}
+				io.WriteString(h, head)
+			}
+		}
+	}
+	h.Sum(input.fingerprint[:0])
+	return ctx.Err()
+}
+
+func hashCommitFile(ctx context.Context, root *os.Root, name string, buf []byte) ([]byte, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	for ctx.Err() == nil {
+		n, err := f.Read(buf)
+		h.Write(buf[:n])
+		if err == io.EOF {
+			return h.Sum(nil), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, ctx.Err()
 }
 
 // Report filenames only for common credential files and dependency locks.

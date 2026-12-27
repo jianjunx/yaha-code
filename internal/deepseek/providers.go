@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"my-codex/internal/agentapi"
+	"my-codex/internal/agentinstall"
 )
 
 // Run against the installed Harness's own YAML, locking, credential schema and
@@ -40,7 +43,7 @@ func (c *Client) Predict(ctx context.Context, thread string, input PredictionInp
 	if !c.op.TryLock() {
 		return ""
 	}
-	model := find(c.sessions[thread], "model").CurrentValue
+	model := c.sessionOption(thread, "model").CurrentValue
 	stamp := c.config
 	c.op.Unlock()
 	if model == "" || model != input.Model || stamp != configStamp() {
@@ -74,7 +77,7 @@ type ProviderResult struct {
 
 func Providers(ctx context.Context, path string, request ProviderRequest) (ProviderResult, error) {
 	var res ProviderResult
-	real, err := filepath.EvalSymlinks(path)
+	real, node, err := agentinstall.NPMPaths(agentapi.KindDeepSeek, path)
 	if err != nil {
 		return res, err
 	}
@@ -83,10 +86,6 @@ func Providers(ctx context.Context, path string, request ProviderRequest) (Provi
 	var pkg struct{ Name string }
 	if err != nil || json.Unmarshal(meta, &pkg) != nil || pkg.Name != "@deepseek-ai/dsh" {
 		return res, errors.New("需要 npm 安装的 DeepSeek Harness 才能管理提供商")
-	}
-	node := filepath.Join(filepath.Dir(path), "node")
-	if _, err := os.Stat(node); err != nil {
-		node = "node"
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

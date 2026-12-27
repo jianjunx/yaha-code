@@ -80,6 +80,14 @@ func TestInstallAndRollback(t *testing.T) {
 	if err != nil || path == shared || path == "" || v != "1.2.3" || Path(k) != path {
 		t.Fatal(path, v, err)
 	}
+	t.Run("private npm paths without shell PATH", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		entry, node, err := NPMPaths(k, path)
+		want, e := filepath.EvalSymlinks(filepath.Join(filepath.Dir(path), "node_modules", ".bin", "dsh"))
+		if err != nil || e != nil || entry != want || node != filepath.Join(filepath.Dir(path), "runtime", "node") {
+			t.Fatalf("private launcher resolved to %q, %q: %v, %v", entry, node, err, e)
+		}
+	})
 	current, available, err := Check(ctx, k, path)
 	if err != nil || current != v || available != v {
 		t.Fatal(current, available, err)

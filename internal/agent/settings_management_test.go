@@ -152,3 +152,27 @@ func TestSettingsSkillFiles(t *testing.T) {
 		t.Fatal("followed symlink")
 	}
 }
+
+func TestMCPServerEditKeepsCredentialsOnOriginalOrigin(t *testing.T) {
+	original := map[string]any{
+		"url":                  "https://gateway.example/mcp",
+		"bearer_token_env_var": "GATEWAY_TOKEN",
+		"http_headers":         map[string]string{"X-Service": "sample"},
+		"env_http_headers":     map[string]string{"X-Key": "SERVICE_KEY"},
+	}
+	for _, target := range []string{"http://gateway.example/mcp", "https://other.example/mcp", "https://gateway.example:8443/mcp"} {
+		if next, err := replaceServerFields(original, map[string]any{"url": target}); err == nil || next != nil {
+			t.Errorf("unexpected cross-origin edit to %q", target)
+		}
+	}
+	target := "https://GATEWAY.example:443/new"
+	next, err := replaceServerFields(original, map[string]any{"url": target})
+	if err != nil || next["url"] != target || original["url"] != "https://gateway.example/mcp" {
+		t.Fatal("same-origin edit failed", err)
+	}
+	for _, key := range []string{"bearer_token_env_var", "http_headers", "env_http_headers"} {
+		if !reflect.DeepEqual(next[key], original[key]) {
+			t.Errorf("lost %s", key)
+		}
+	}
+}

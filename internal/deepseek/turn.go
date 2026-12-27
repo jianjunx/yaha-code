@@ -67,7 +67,7 @@ func (c *Client) StartTurn(ctx context.Context, id, text string, opts codex.Turn
 		blocks = append(blocks, params{"type": "image", "mimeType": mime, "data": base64.StdEncoding.EncodeToString(b)})
 		user.Inputs = append(user.Inputs, codex.UserPart{Type: "localImage", Path: path})
 	}
-	info.Model = find(c.sessions[id], "model").CurrentValue
+	info.Model = c.sessionOption(id, "model").CurrentValue
 	r := &run{conn: c.conn, info: info, items: map[string]*codex.Item{}, turn: codex.Turn{ID: tid, StartedAt: now, Items: []*codex.Item{user}}}
 	c.mu.Lock()
 	c.active[id] = r
@@ -80,7 +80,7 @@ func (c *Client) StartTurn(ctx context.Context, id, text string, opts codex.Turn
 	}
 	go func() {
 		var res struct{ StopReason string }
-		err := wait(context.Background(), &res)
+		_, err := wait(context.Background(), &res)
 		c.finish(r, res.StopReason, err)
 	}()
 	return tid, nil

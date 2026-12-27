@@ -155,14 +155,14 @@ func testHarnessProvider(t *testing.T, path, source string) {
 		t.Fatal(ctx.Err(), c.Stderr())
 	}
 	if source == "home" {
-		if got := find(c.sessions[info.ID], "reasoning_effort").CurrentValue; got != "high" {
+		if got := c.sessionOption(info.ID, "reasoning_effort").CurrentValue; got != "high" {
 			t.Fatalf("effort=%q", got)
 		}
 		opts.Effort = ""
 		if err := c.configure(ctx, info.ID, info.SessionID, opts); err != nil {
 			t.Fatal(err)
 		}
-		if got := find(c.sessions[info.ID], "reasoning_effort").CurrentValue; got != "" {
+		if got := c.sessionOption(info.ID, "reasoning_effort").CurrentValue; got != "" {
 			t.Fatalf("default effort=%q", got)
 		}
 	}
@@ -176,6 +176,40 @@ func testHarnessProvider(t *testing.T, path, source string) {
 	}
 	if len(turns) != 1 || turns[0].Status != "completed" || len(turns[0].Items) < 2 || turns[0].Items[1].Text != "local reply" {
 		t.Fatal(turns)
+	}
+}
+
+func TestHarnessLocalPrivateProviders(t *testing.T) {
+	path := os.Getenv("YAHA_TEST_DSH")
+	if path == "" {
+		t.Skip("set YAHA_TEST_DSH")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("DSH_HOME", home)
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(config, "yaha-code", "engines", "deepseek", "release-test")
+	bin := filepath.Join(stage, "node_modules", ".bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, filepath.Join(bin, "dsh")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(path), filepath.Join(stage, "runtime")); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(stage, "dsh")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Providers(t.Context(), wrapper, ProviderRequest{Action: "list"})
+	if err != nil || len(result.Providers) == 0 {
+		t.Fatal("cannot load providers from private release", err)
 	}
 }
 
@@ -485,7 +519,7 @@ func TestHarnessLocalPrediction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := find(c.sessions[info.ID], "model").CurrentValue
+	model := c.sessionOption(info.ID, "model").CurrentValue
 	input := PredictionInput{Model: model, User: "修复", Reply: "已修复"}
 	if got := c.Predict(ctx, info.ID, input); got != "运行测试" {
 		t.Fatalf("model=%q, before=%v after=%v suggestion=%q", model, c.config, configStamp(), got)

@@ -136,10 +136,11 @@ type Item struct {
 	Summary []string
 	Detail  []string
 
-	Command  string
-	CWD      string
-	Output   string
-	ExitCode *int
+	Command        string
+	CommandActions []CommandAction `json:",omitempty"`
+	CWD            string
+	Output         string
+	ExitCode       *int
 
 	Changes []Change
 
@@ -158,6 +159,11 @@ type Item struct {
 	// stream is the growing text of a turn still streaming, kept beside the
 	// fields it fills: nil once the turn's last snapshot replaced them.
 	stream *streams
+}
+
+// CommandAction is the app-server's best-effort description of one shell action.
+type CommandAction struct {
+	Type, Name, Path, Query string
 }
 
 // ParseItem decodes one ThreadItem.
@@ -206,15 +212,17 @@ func ParseItem(raw json.RawMessage) *Item {
 		it.Summary, it.Detail = v.Summary, v.Content
 	case KindCommand:
 		var v struct {
-			Command    string  `json:"command"`
-			CWD        string  `json:"cwd"`
-			Status     string  `json:"status"`
-			Output     *string `json:"aggregatedOutput"`
-			ExitCode   *int    `json:"exitCode"`
-			DurationMs int64   `json:"durationMs"`
+			Command    string          `json:"command"`
+			Actions    []CommandAction `json:"commandActions"`
+			CWD        string          `json:"cwd"`
+			Status     string          `json:"status"`
+			Output     *string         `json:"aggregatedOutput"`
+			ExitCode   *int            `json:"exitCode"`
+			DurationMs int64           `json:"durationMs"`
 		}
 		_ = json.Unmarshal(raw, &v)
 		it.Command, it.CWD, it.Status = v.Command, v.CWD, v.Status
+		it.CommandActions = v.Actions
 		it.ExitCode = v.ExitCode
 		if v.Output != nil {
 			it.Output = *v.Output

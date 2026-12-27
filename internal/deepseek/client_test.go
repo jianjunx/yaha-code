@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"my-codex/internal/acp"
 	"my-codex/internal/codex"
 )
 
@@ -262,4 +263,43 @@ func TestSessions(t *testing.T) {
 	if len(archived) != 0 {
 		t.Fatal(archived)
 	}
+}
+
+func TestConfigUpdateKeepsSessionAndCatalogInSync(t *testing.T) {
+	c := newClient("", t.TempDir(), t.TempDir())
+	c.conn = &acp.Conn{}
+	old := session{sequence: 1, ConfigOptions: []option{{ID: "model", CurrentValue: "old"}}}
+	c.sessions = map[string]session{"dsh:1": old}
+	ev := acp.Message{Sequence: 3, Method: "session/update", Params: json.RawMessage(`{"sessionId":"1","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","currentValue":"new","options":[{"name":"New","value":"new"}]},{"id":"reasoning_effort","currentValue":"high","options":[{"value":"high"}]}]}}`)}
+	c.handle(&acp.Conn{}, ev)
+	if got := c.sessionOption("dsh:1", "model").CurrentValue; got != "old" {
+		t.Fatal("accepted stale connection", got)
+	}
+	c.op.Lock() // the reader must process notifications even while an RPC waits
+	c.handle(c.conn, ev)
+	c.op.Unlock()
+	old.sequence = 2 // an earlier RPC response handled after the notification
+	c.setSessionOptions("dsh:1", old)
+	if got := c.sessionOption("dsh:1", "model").CurrentValue; got != "new" {
+		t.Fatal("stale model", got)
+	}
+	models, _ := c.ListModels(t.Context())
+	if len(models) != 1 || models[0].Model != "new" || models[0].DefaultEffort != "high" {
+		t.Fatal(models)
+	}
+	if err := c.configure(t.Context(), "dsh:1", "1", codex.TurnOptions{Model: "new", Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			c.handle(c.conn, ev)
+		}
+	}()
+	for range 100 {
+		c.sessionOption("dsh:1", "model")
+		c.ListModels(t.Context())
+	}
+	<-done
 }

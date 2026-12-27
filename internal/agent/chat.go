@@ -257,6 +257,7 @@ type chatGroup struct {
 	items    []*codex.Item
 	fold     bool
 	finished bool
+	latest   bool
 	duration time.Duration
 	loading  string
 }
@@ -302,7 +303,7 @@ func chatGroups(s *Session) []chatGroup {
 			for end < len(visible) && visible[end].TurnID == first.TurnID {
 				end++
 			}
-			rows = appendFinishedChatTurn(rows, visible[i:end], turn)
+			rows = appendFinishedChatTurn(rows, visible[i:end], turn, end == len(visible))
 		} else if activityItem(first.Kind) && (!s.Active || first.TurnID != s.TurnID || activityDone(first)) {
 			for end < len(visible) && visible[end].TurnID == first.TurnID && activityItem(visible[end].Kind) && (!s.Active || first.TurnID != s.TurnID || activityDone(visible[end])) {
 				end++
@@ -317,7 +318,7 @@ func chatGroups(s *Session) []chatGroup {
 	return rows
 }
 
-func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finishedTurn) []chatGroup {
+func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finishedTurn, latest bool) []chatGroup {
 	var result []*codex.Item
 	process := make([]*codex.Item, 0, len(items))
 	for _, it := range items {
@@ -345,7 +346,7 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 	}
 	if len(process) > 0 {
 		rows = append(rows, chatGroup{
-			key: "turn:" + items[0].TurnID, items: process, fold: true, finished: true, duration: turn.duration,
+			key: "turn:" + items[0].TurnID, items: process, fold: true, finished: true, latest: latest, duration: turn.duration,
 		})
 	}
 	for _, it := range result {
@@ -366,31 +367,43 @@ func (a *App) activityGroup(s *Session, group chatGroup) {
 		}
 	}
 	ui.Column().Style(style.Gap(4), style.Width(style.Fill)).Children(func() {
-		head := ui.ButtonBase().Style(style.Height(28), style.Padding(0, 8, 0, 8), style.Gap(7), style.AlignSelf(style.Start), style.MaxWidth(style.Percent(100)), style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer), style.Align(style.Center))
-		background := design.Inset
-		label := fmt.Sprintf("思考与工具 · %d 项", len(group.items))
-		if group.finished {
-			head.Style(style.Padding(0, 9, 0, 0))
-			background = style.Transparent
-			label = "本轮过程"
-			if group.duration > 0 {
-				label = "用时 " + spanText(group.duration)
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			head := ui.ButtonBase().Style(style.Height(28), style.Padding(0, 8, 0, 8), style.Gap(7), style.Shrink(1), style.MaxWidth(style.Percent(100)), style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer), style.Align(style.Center))
+			background := design.Inset
+			label := fmt.Sprintf("思考与工具 · %d 项", len(group.items))
+			if group.finished {
+				head.Style(style.Padding(0, 9, 0, 0))
+				background = style.Transparent
+				label = "本轮过程"
+				if group.duration > 0 {
+					label = "用时 " + spanText(group.duration)
+				}
 			}
-		}
-		hoverSurface(head, background, design.Hover, design.Hover2)
-		head.Label(label).AccessSelected(open).OnClick(a.action(func() { s.thinking[group.key] = !open }))
-		head.Children(func() {
-			if !group.finished {
-				ui.Icon(kit.Sparkle).Style(style.FontSize(13), style.TextColor(design.AccentInk))
-			}
-			ui.Text(label).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(design.Ink2), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
-			if failed > 0 {
-				ui.Textf("%d 条命令失败", failed).Style(style.FontSize(11.5), style.TextColor(design.RedInk), style.SingleLine(true))
-			}
+			hoverSurface(head, background, design.Hover, design.Hover2)
+			head.Label(label).AccessSelected(open).OnClick(a.action(func() { s.thinking[group.key] = !open }))
+			head.Children(func() {
+				if !group.finished {
+					ui.Icon(kit.Sparkle).Style(style.FontSize(13), style.TextColor(design.AccentInk))
+				}
+				ui.Text(label).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(design.Ink2), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
+				if failed > 0 {
+					ui.Textf("%d 条命令失败", failed).Style(style.FontSize(11.5), style.TextColor(design.RedInk), style.SingleLine(true))
+				}
 
-			chevron := ui.Icon(kit.ChevronRight).Style(style.FontSize(10), style.TextColor(design.Faint))
-			if open {
-				chevron.Style(style.Rotate(90))
+				chevron := ui.Icon(kit.ChevronRight).Style(style.FontSize(10), style.TextColor(design.Faint), style.NoShrink(true))
+				if open {
+					chevron.Style(style.Rotate(90))
+				}
+			})
+			// Only the newest turn can offer actions on the current working tree.
+			if group.finished && group.latest {
+				ui.Dynamic(func() {
+					a.live.turn.read()
+					a.live.git.read()
+					if a.canRequestCommit(s) {
+						a.chatCommitActions(s)
+					}
+				})
 			}
 		})
 
@@ -471,6 +484,51 @@ func (a *App) dockComposer(s *Session) {
 		a.composer()
 		a.live.turn.show(func() { a.turnControls(s) })
 	})
+}
+
+func (a *App) canRequestCommit(s *Session) bool {
+	if s == nil || s != a.current || s.Info.ID == "" || s.Active || s.Loading || s.WriterBusy || s.Err != "" ||
+		a.conn != ConnReady || a.backendForSession(s) == nil || a.approvalFor(s.Info.ID) != nil {
+		return false
+	}
+	root := a.workdir()
+	if root == "" || a.gitWorkdir != root || !a.git.Repo || !a.git.Dirty() || a.gitCheckoutBusy || a.gitRemoteBusy {
+		return false
+	}
+	if s.Info.CWD != "" && s.Info.CWD != root && !inside(a.git.Root, s.Info.CWD) {
+		return false
+	}
+	jobs := a.projectGitJobs[projectKey(root)]
+	return jobs == nil || !jobs.commit
+}
+
+func (a *App) chatCommitActions(s *Session) {
+	button := func(label, prompt string) {
+		b := ui.ButtonBase().Label(label).Tooltip("发送给当前 Agent："+prompt).Style(
+			style.Height(28), style.Padding(0, 6), style.NoShrink(true), style.Align(style.Center),
+			style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer))
+		hoverSurface(b, style.Transparent, design.Hover, design.Hover2)
+		b.Children(func() {
+			ui.Text(label).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(design.Ink2), style.SingleLine(true))
+		})
+		b.OnClick(func() { a.requestCommit(s, prompt) })
+	}
+	button("提交", "提交本次对话相关的改动，不要推送。")
+	ui.Text("·").Style(style.FontSize(12), style.TextColor(design.Ink3), style.NoShrink(true))
+	button("提交&推送", "提交本次对话相关的改动，并推送当前分支。")
+}
+
+// A shortcut sends its own chat message. Leave the composer's draft, inline
+// references and attachments out of this turn and available for the next one.
+func (a *App) requestCommit(s *Session, prompt string) {
+	if !a.canRequestCommit(s) {
+		return
+	}
+	a.dismissPrediction()
+	a.appendLocalUser(s, prompt, prompt, nil)
+	a.startTurn(a.backendForSession(s), s, prompt, a.turnOptions(nil), nil)
+	a.live.refreshThreads()
+	a.live.refreshTurn()
 }
 
 func (a *App) turnControls(s *Session) {

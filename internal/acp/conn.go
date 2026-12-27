@@ -16,11 +16,12 @@ import (
 )
 
 type Message struct {
-	ID     json.RawMessage `json:"id"`
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params"`
-	Result json.RawMessage `json:"result"`
-	Error  *struct {
+	Sequence uint64          `json:"-"` // receive order on this connection
+	ID       json.RawMessage `json:"id"`
+	Method   string          `json:"method"`
+	Params   json.RawMessage `json:"params"`
+	Result   json.RawMessage `json:"result"`
+	Error    *struct {
 		Code    int
 		Message string
 	} `json:"error"`
@@ -59,8 +60,8 @@ func Start(cmd *exec.Cmd, handle func(*Conn, Message)) (*Conn, error) {
 		s := bufio.NewScanner(out)
 		s.Buffer(nil, 32<<20)
 		var failure error
-		for s.Scan() {
-			var m Message
+		for seq := uint64(1); s.Scan(); seq++ {
+			m := Message{Sequence: seq}
 			if err := json.Unmarshal(s.Bytes(), &m); err != nil {
 				failure = fmt.Errorf("ACP: %w", err)
 				break
@@ -112,16 +113,23 @@ func (c *Conn) Reject(id json.RawMessage, code int, message string) error {
 }
 
 func (c *Conn) Call(ctx context.Context, method string, params, result any) error {
+	_, err := c.CallSequenced(ctx, method, params, result)
+	return err
+}
+
+// CallSequenced also reports the reply's position relative to notifications.
+// A newer notification may have run before the waiting goroutine wakes up.
+func (c *Conn) CallSequenced(ctx context.Context, method string, params, result any) (uint64, error) {
 	wait, err := c.Begin(ctx, method, params)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	return wait(ctx, result)
 }
 
 // Begin writes before returning, so a later session/cancel cannot overtake
 // session/prompt. The caller owns the response's lifetime independently.
-func (c *Conn) Begin(ctx context.Context, method string, params any) (func(context.Context, any) error, error) {
+func (c *Conn) Begin(ctx context.Context, method string, params any) (func(context.Context, any) (uint64, error), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -137,26 +145,26 @@ func (c *Conn) Begin(ctx context.Context, method string, params any) (func(conte
 		forget()
 		return nil, err
 	}
-	return func(ctx context.Context, result any) error {
+	return func(ctx context.Context, result any) (uint64, error) {
 		var m Message
 		select {
 		case m = <-ch:
 		case <-ctx.Done():
 			forget()
-			return ctx.Err()
+			return 0, ctx.Err()
 		case <-c.done:
 			select {
 			case m = <-ch:
 			default:
-				return c.err
+				return 0, c.err
 			}
 		}
 		if m.Error != nil {
-			return fmt.Errorf("%s (%d): %s", method, m.Error.Code, m.Error.Message)
+			return 0, fmt.Errorf("%s (%d): %s", method, m.Error.Code, m.Error.Message)
 		}
 		if result == nil {
-			return nil
+			return m.Sequence, nil
 		}
-		return json.Unmarshal(m.Result, result)
+		return m.Sequence, json.Unmarshal(m.Result, result)
 	}, nil
 }

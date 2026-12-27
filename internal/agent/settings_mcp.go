@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -40,6 +41,27 @@ func (f *settingsForm) server() (agentapi.MCPServer, error) {
 	return s, nil
 }
 
+// Editing a server preserves its hidden authentication settings. Keep those
+// settings bound to the original HTTP origin, including its effective port.
+func sameMCPOrigin(before, after string) bool {
+	origin := func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return ""
+		}
+		port := u.Port()
+		if port == "" {
+			port = "80"
+			if u.Scheme == "https" {
+				port = "443"
+			}
+		}
+		return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+	}
+	old := origin(before)
+	return old != "" && old == origin(after)
+}
+
 func replaceServerFields(current, fields map[string]any) (map[string]any, error) {
 	if current == nil {
 		return nil, errors.New("未找到服务器")
@@ -47,6 +69,13 @@ func replaceServerFields(current, fields map[string]any) (map[string]any, error)
 	// Do not migrate credentials, headers or process environment to another transport.
 	if (current["url"] != nil) != (fields["url"] != nil) {
 		return nil, errors.New("切换传输方式请新建服务器")
+	}
+	if current["url"] != nil {
+		oldURL, _ := current["url"].(string)
+		nextURL, _ := fields["url"].(string)
+		if !sameMCPOrigin(oldURL, nextURL) {
+			return nil, errors.New("更换协议、主机或端口请新建 MCP 服务器并重新配置认证信息")
+		}
 	}
 	next := maps.Clone(current)
 	delete(next, "args")

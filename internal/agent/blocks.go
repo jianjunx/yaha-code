@@ -229,10 +229,10 @@ func (a *App) thinkingRow(s *Session, it *codex.Item) {
 }
 
 // compactChip is the Tool Chips primitive: a hairline chip sized to
-// its content, with a monospaced label, an optional muted meta pill, and a
+// its content, with a monospaced label, an optional action, and a
 // trailing status slot. Chips hug their text so a run of tool calls reads as
 // a paragraph of actions rather than a column of bars.
-func compactChip(ic *ui.SVG, label, detail string, trailing func()) ui.Element {
+func compactChip(ic *ui.SVG, label, action string, trailing func()) ui.Element {
 	b := ui.Row().Style(style.Height(26), style.Padding(0, 8, 0, 8), style.Gap(6), style.Radius(design.RadiusChip), style.Background(design.Surface), style.Align(style.Center), style.AlignSelf(style.Start), style.MaxWidth(style.Percent(100)))
 
 	b.Style(style.BorderWidth(1), style.BorderColor(design.Line))
@@ -241,10 +241,10 @@ func compactChip(ic *ui.SVG, label, detail string, trailing func()) ui.Element {
 		if ic != nil {
 			ui.Icon(ic).Style(style.FontSize(11.5), style.TextColor(design.Ink3))
 		}
-		ui.Text(label).Style(style.Font(design.Mono), style.FontSize(11.8), style.TextColor(design.Ink), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
-		if detail != "" {
-			kit.Meta(detail)
+		if action != "" {
+			ui.Text(action).Style(style.FontSize(12), style.NoShrink(true), style.TextColor(design.Ink2))
 		}
+		ui.Text(label).Style(style.Font(design.Mono), style.FontSize(11.8), style.TextColor(design.Ink), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
 		if trailing != nil {
 			trailing()
 		}
@@ -252,7 +252,7 @@ func compactChip(ic *ui.SVG, label, detail string, trailing func()) ui.Element {
 	return b
 }
 
-// commandRow is a Tool Chip for one shell command, expandable to its output.
+// commandRow keeps the original invocation available even without output.
 func (a *App) commandRow(s *Session, it *codex.Item) {
 	open := s.output[it.ID]
 	running := runningActivity(s, it)
@@ -260,7 +260,12 @@ func (a *App) commandRow(s *Session, it *codex.Item) {
 
 	col.Style(ui.Animate(&ui.Transition{Animation: design.EaseOutStrong, Height: true}), style.Enter(style.Y(6), style.Opacity(0)))
 	col.Children(func() {
-		head := compactChip(kit.Terminal, it.Title(), "", func() {
+		heading := describeCommand(it)
+		hasDetails := it.Command != "" || it.Output != ""
+		head := compactChip(heading.icon, heading.target, heading.action, func() {
+			if heading.more > 0 {
+				kit.Meta(fmt.Sprintf("+%d", heading.more)).Style(style.NoShrink(true)).Tooltip(fmt.Sprintf("另有 %d 条命令", heading.more))
+			}
 			if !running {
 				switch it.Status {
 				case "failed":
@@ -276,7 +281,7 @@ func (a *App) commandRow(s *Session, it *codex.Item) {
 				}
 			}
 
-			if it.Output != "" {
+			if hasDetails {
 				chev := ui.Icon(kit.ChevronRight).Style(style.FontSize(10.5), style.TextColor(design.Faint))
 				if open {
 					chev.Style(style.Rotate(90))
@@ -286,20 +291,60 @@ func (a *App) commandRow(s *Session, it *codex.Item) {
 		if running {
 			kit.Flow(head)
 		}
-		head = kit.Pressable(head, it.Title(), a.action(func() {
-			if it.Output != "" {
-				s.output[it.ID] = !open
-			}
-		}))
-
-		if open && it.Output != "" {
+		if !hasDetails {
+			return
+		}
+		label := strings.TrimSpace(heading.action + " " + heading.target)
+		kit.Pressable(head, label, func() {
+			s.output[it.ID] = !open
+			a.live.transcript.refresh()
+		}).AccessSelected(open)
+		if open {
 			ui.Box().Style(style.Height(6))
-			out := ui.Column().Style(style.Radius(design.RadiusCard), style.Background(design.Inset), style.BorderWidth(1), style.BorderColor(design.Line), style.Overflow(style.Clip), style.Padding(10, 12))
-			out.Children(func() {
-				ui.ScrollView().Style(style.MaxHeight(260)).Children(func() {
-					ui.Text(strings.TrimRight(it.Output, "\n")).Style(style.Font(design.Mono), style.FontSize(12), style.TextColor(design.Ink), style.LineHeight(1.6), style.NoWrap(true)).Selectable()
-				})
+			a.commandDetails(it)
+		}
+	})
+}
+
+// Give long scripts and output independent height limits so that the result
+// stays in view even when the command contains a here-document.
+func (a *App) commandDetails(it *codex.Item) {
+	ui.Column().Style(style.Radius(design.RadiusCard), style.Background(design.Inset), style.BorderWidth(1), style.BorderColor(design.Line), style.Overflow(style.Clip), style.Padding(5, 12, 10, 12), style.Gap(5)).Children(func() {
+		clipboard := ui.Current().Clipboard()
+		ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Height(24)).Children(func() {
+			if it.Command != "" {
+				ui.Text("命令").Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(design.Ink2))
+			}
+			if it.ExitCode != nil {
+				ink := design.Ink3
+				if *it.ExitCode != 0 {
+					ink = design.RedInk
+				}
+				ui.Textf("退出码 %d", *it.ExitCode).Style(style.FontSize(11.5), style.TextColor(ink))
+			}
+			if it.Duration > 0 {
+				ui.Text(humanDuration(it.Duration)).Style(style.FontSize(11.5), style.TextColor(design.Ink3))
+			}
+			ui.Spacer().Style(style.Grow(1))
+			if it.Command != "" {
+				kit.IconButtonSized(kit.Copy, 24, 13, design.Ink3, "复制命令", func() {
+					clipboard.SetText(it.Command)
+					a.setNotice("已复制命令")
+				}).Label("复制命令")
+			}
+		})
+		block := func(text string, height float32) {
+			ui.ScrollView().Style(style.MaxHeight(height)).Children(func() {
+				ui.Text(text).Style(style.Font(design.Mono), style.FontSize(12), style.TextColor(design.Ink), style.LineHeight(1.6), style.Width(style.Fill)).Selectable()
 			})
+		}
+		if it.Command != "" {
+			block(it.Command, 148)
+		}
+		if it.Output != "" {
+			ui.Box().Style(style.Height(1), style.Background(design.LineStrong), style.Margin(4, 0))
+			ui.Text("输出").Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(design.Ink2))
+			block(strings.TrimRight(it.Output, "\n"), 260)
 		}
 	})
 }
