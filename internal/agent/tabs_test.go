@@ -234,6 +234,11 @@ func TestStripWheelScrolls(t *testing.T) {
 		t.Fatalf("the fixture must overflow: MaxX=%v", a.tabScroll.MaxX())
 	}
 	start := a.tabScroll.X()
+	tt.SendScroll(ui.Point{X: a.sideW / 2, Y: 230}, ui.ScrollEvent{Precise: true, Phase: ui.ScrollBegan, DY: 60})
+	tt.SendScroll(ui.Point{X: x, Y: y}, ui.ScrollEvent{Precise: true, Momentum: true, DY: 40})
+	if a.tabScroll.X() != start {
+		t.Fatal("sidebar momentum moved the tab strip")
+	}
 	tt.Scroll(ui.Point{X: x, Y: y}, 0, 120)
 	tt.Frame()
 	if a.tabScroll.X() <= start {

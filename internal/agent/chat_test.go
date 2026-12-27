@@ -212,7 +212,8 @@ func TestComposerPicker(t *testing.T) {
 	}
 }
 
-func TestPaneScrollbarsReachDividers(t *testing.T) {
+func scrollablePanes(t *testing.T, width, height float32) (*App, *ui.Tester) {
+	t.Helper()
 	a := New()
 	a.cwd = t.TempDir()
 	a.panel, a.treeOpen, a.themeMode, a.collapsed = PanelExplorer, true, "light", false
@@ -227,9 +228,65 @@ func TestPaneScrollbarsReachDividers(t *testing.T) {
 		a.order = append(a.order, info.ID)
 		s.Items = append(s.Items, &codex.Item{ID: name, Kind: codex.KindAgentMessage, Text: "Conversation response", Complete: true})
 	}
+	return a, ui.NewTester(a.view, width, height)
+}
+
+func TestScrollGestureStaysInItsPane(t *testing.T) {
+	const width = 1620
+	a, tt := scrollablePanes(t, width, 490)
+	left := ui.Point{X: a.sideW / 2, Y: 230}
+	chat := ui.Point{X: width / 2, Y: 200}
+	right := ui.Point{X: width - railWidth - 70, Y: 230}
+	list := &a.current.list
+	tt.Advance(time.Second)
+	a.sidebarScroll.ScrollTo(0, 200)
+	tt.Frame()
+	send := func(p ui.Point, phase ui.ScrollPhase, dy float32) {
+		tt.SendScroll(p, ui.ScrollEvent{Precise: true, Phase: phase, DY: dy})
+	}
+	momentum := func(p ui.Point, dy float32) {
+		tt.SendScroll(p, ui.ScrollEvent{Precise: true, DY: dy, Momentum: true})
+	}
+	start := list.scroll.Y()
+	send(left, ui.ScrollBegan, 0)
+	send(left, ui.ScrollMoved, -40)
+	send(left, ui.ScrollEnded, 0)
+	momentum(left, -15)
+	if y := a.sidebarScroll.Y(); y != 145 {
+		t.Fatalf("sidebar lost its own momentum: y=%v", y)
+	}
+	momentum(chat, -12)
+	if y := list.scroll.Y(); y != start || !list.AtEnd() {
+		t.Fatalf("sidebar momentum moved the transcript from %v to %v, atEnd=%v", start, y, list.AtEnd())
+	}
+	// A new gesture takes effect immediately, even at the same timestamp.
+	send(chat, ui.ScrollBegan, -90)
+	if list.scroll.Y() >= start {
+		t.Fatal("new gesture did not scroll the transcript")
+	}
+	send(right, ui.ScrollMoved, 30)
+	send(right, ui.ScrollEnded, 0)
+	momentum(right, 12)
+	if y := a.treeScroll.Y(); y != 0 {
+		t.Fatalf("transcript gesture moved the explorer to %v", y)
+	}
+	tt.Wheel(right, 0, 40, false, 0)
+	tt.Advance(200 * time.Millisecond)
+	if a.treeScroll.Y() == 0 {
+		t.Fatal("independent wheel notch was blocked")
+	}
+	send(right, ui.ScrollBegan, 20)
+	send(right, ui.ScrollEnded, 0)
+	momentum(left, 10)
+	if y := a.sidebarScroll.Y(); y != 145 {
+		t.Fatalf("explorer momentum moved the sidebar to %v", y)
+	}
+}
+
+func TestPaneScrollbarsReachDividers(t *testing.T) {
 	const windowWidth = 1620
 	const height = 490
-	tt := ui.NewTester(a.view, windowWidth, height)
+	a, tt := scrollablePanes(t, windowWidth, height)
 	response, hasResponse := tt.Find("Conversation response")
 	input, hasInput := tt.Find("描述你要做的事")
 	if gap := input.X - response.X; !hasResponse || !hasInput || gap < 12 || gap > 18 {

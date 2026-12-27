@@ -516,7 +516,7 @@ func (a *App) chatCommitActions(s *Session) {
 	}
 	button("提交", "提交本次对话相关的改动，不要推送。")
 	ui.Text("·").Style(style.FontSize(12), style.TextColor(design.Ink3), style.NoShrink(true))
-	button("提交&推送", "提交本次对话相关的改动，并推送当前分支。")
+	button("推送", "提交本次对话相关的改动，并推送当前分支。")
 }
 
 // A shortcut sends its own chat message. Leave the composer's draft, inline

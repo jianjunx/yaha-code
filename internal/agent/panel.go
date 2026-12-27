@@ -209,6 +209,7 @@ func (a *App) railAction(ic *ui.SVG, tip string, on bool, fn func()) {
 // The main surface already draws the border alongside the rail.
 func (a *App) panelCard(tool Panel, width func() float32, swap *ui.Animated) {
 	card := ui.Column().Style(s.Width(width), s.MinWidth(width), s.MaxWidth(width), s.NoShrink(true), s.Height(s.Fill), s.Background(design.Surface), s.BorderColor(design.Line), s.BorderWidth(0, 0, 0, 1))
+	card.OnScroll(func(ev ui.ScrollEvent) bool { return a.blockCrossPaneScroll(scrollTools, ev) })
 	card.Style(s.Opacity(func() float32 { return .35 + .65*swap.Get() }), s.X(func() float32 { return 10 * (1 - swap.Get()) }))
 	card.Children(func() {
 		a.panelHeader(tool)

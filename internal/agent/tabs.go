@@ -636,6 +636,9 @@ func (a *App) tabThumb(w float32) float32 {
 // tabs has nothing to scroll up and down, and the wheel is what a pointer
 // over it has.
 func (a *App) tabWheel(ev ui.ScrollEvent) bool {
+	if a.blockCrossPaneScroll(scrollTabs, ev) {
+		return true
+	}
 	d := ev.DX
 	if d == 0 {
 		d = ev.DY

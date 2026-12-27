@@ -115,6 +115,7 @@ type App struct {
 	sidebarAnimation     *ui.Animated
 	panelOpen, panelSwap *ui.Animated
 	sidebarScroll        *ui.ScrollState
+	scrollOwner          scrollPane
 	win                  *mygo.Window
 	// cli is the engine the composer talks to: the one the new-task picker
 	// selected, or the one the open conversation belongs to. backends holds
@@ -2365,6 +2366,7 @@ func (a *App) windowContent() {
 			a.live.tabs.show(func() { a.tabBar(bar) })
 			ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 				content := ui.Column().Style(style.Width(0), style.Grow(1), style.Background(design.Surface))
+				content.OnScroll(func(ev ui.ScrollEvent) bool { return a.blockCrossPaneScroll(scrollContent, ev) })
 				content.Children(func() {
 					ui.Column().Style(style.Grow(1)).Children(func() {
 						if a.tabIndex >= 0 {

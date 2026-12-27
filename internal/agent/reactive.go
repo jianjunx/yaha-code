@@ -147,6 +147,31 @@ func (a *App) mount(component func()) func() {
 	}
 }
 
+type scrollPane uint8
+
+const (
+	scrollSidebar scrollPane = iota + 1
+	scrollContent
+	scrollTools
+	scrollTabs
+)
+
+// MyGo hit-tests each scroll event at the current pointer. Consume a
+// gesture's tail if it crosses a pane boundary, before a List or ScrollView
+// can move. ScrollEnded only ends finger contact, not the ensuing momentum.
+func (a *App) blockCrossPaneScroll(pane scrollPane, ev ui.ScrollEvent) bool {
+	switch {
+	case ev.Momentum, ev.Phase == ui.ScrollMoved, ev.Phase == ui.ScrollEnded:
+		return a.scrollOwner != pane
+	case ev.Phase == ui.ScrollCanceled:
+		a.scrollOwner = 0
+	default:
+		// A fresh gesture or an independent wheel notch takes over immediately.
+		a.scrollOwner = pane
+	}
+	return false
+}
+
 func scrollState(slot **ui.ScrollState) *ui.ScrollState {
 	if *slot == nil {
 		*slot = ui.NewScrollState()

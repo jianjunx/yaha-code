@@ -54,7 +54,7 @@ func TestChatCommitShortcuts(t *testing.T) {
 	for _, kind := range engineKinds {
 		for _, tc := range []struct{ label, prompt string }{
 			{"提交", "提交本次对话相关的改动，不要推送。"},
-			{"提交&推送", "提交本次对话相关的改动，并推送当前分支。"},
+			{"推送", "提交本次对话相关的改动，并推送当前分支。"},
 		} {
 			t.Run(string(kind)+tc.label, func(t *testing.T) {
 				a, tt, sent := newCommitChat(t, kind)
@@ -100,7 +100,7 @@ func TestChatCommitActionsVisibility(t *testing.T) {
 		head, hasHead := tt.Find("用时 3分25秒")
 		commit, ok := tt.Find("提交")
 		dot, hasDot := tt.Find("·")
-		push, ok2 := tt.Find("提交&推送")
+		push, ok2 := tt.Find("推送")
 		if !hasHead || !ok || !hasDot || !ok2 || head.X+head.W > commit.X || commit.X+commit.W > dot.X || dot.X+dot.W > push.X || push.X+push.W > float32(width) || commit.Y != head.Y || push.Y != head.Y {
 			t.Fatalf("head=%+v commit=%+v dot=%+v push=%+v", head, commit, dot, push)
 		}
@@ -117,7 +117,7 @@ func TestChatCommitActionsVisibility(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if a.current.thinking["turn:turn"] != open || !tt.HasText("提交&推送") || a.current.Active {
+		if a.current.thinking["turn:turn"] != open || !tt.HasText("推送") || a.current.Active {
 			t.Fatal(tt.Texts())
 		}
 	}
@@ -130,7 +130,7 @@ func TestChatCommitActionsVisibility(t *testing.T) {
 		a.live.turn.refresh()
 		a.live.git.refresh()
 		tt.Frame()
-		if tt.HasText("提交&推送") != want || tt.HasText("提交") != want || tt.HasText("·") != want {
+		if tt.HasText("推送") != want || tt.HasText("提交") != want || tt.HasText("·") != want {
 			t.Fatal(tt.Texts())
 		}
 		if _, _, ok := a.composition.editor.MarkedRange(); !ok {
@@ -176,7 +176,7 @@ func TestChatCommitActionsFollowLatestTurn(t *testing.T) {
 	tt.Frame()
 	prev, ok := tt.Find("用时 3分25秒")
 	last, ok2 := tt.Find("用时 9秒")
-	btn, ok3 := tt.Find("提交&推送")
+	btn, ok3 := tt.Find("推送")
 	if !ok || !ok2 || !ok3 || prev.Y >= last.Y || last.Y != btn.Y {
 		t.Fatalf("previous=%v, latest=%v, action=%v, %v", prev, last, btn, tt.Texts())
 	}
@@ -192,7 +192,7 @@ func TestChatCommitActionsFollowLatestTurn(t *testing.T) {
 	a.git = workspace.Status{Repo: true}
 	a.live.git.refresh()
 	tt.Frame()
-	if tt.HasText("提交&推送") || !tt.HasText("用时 9秒") {
+	if tt.HasText("推送") || !tt.HasText("用时 9秒") {
 		t.Fatal(tt.Texts())
 	}
 }
