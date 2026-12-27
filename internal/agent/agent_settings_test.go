@@ -230,3 +230,35 @@ func TestSettingsDraftSurvivesBackgroundRefresh(t *testing.T) {
 		t.Fatal("discarded form still owns an input binding")
 	}
 }
+
+// Check the smallest supported window, where the Agent tabs have the least room.
+func TestSettingsHeaderStaysAligned(t *testing.T) {
+	a, tt := newSettingsWindow(t, engineKinds...)
+	bounds := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %s", label)
+		}
+		return r
+	}
+	closeButton := bounds("关闭设置")
+	if bounds("设置").Center().Y != closeButton.Center().Y {
+		t.Fatal("navigation title and close button are not on the same row")
+	}
+	for _, label := range []string{"编辑器", "工作区", "关于", "Codex", "Claude Code", "DeepSeek Harness", "外观"} {
+		clickSetting(t, tt, label)
+		if got := bounds("关闭设置"); got != closeButton {
+			t.Fatalf("close button moved on %s: %v, want %v", label, got, closeButton)
+		}
+		if a.settingsEngine(a.settingsTab) != agentapi.KindNone {
+			if r := bounds("连接"); r.X+r.W > closeButton.X {
+				t.Fatalf("section tabs exceed the available width on %s: %v", label, r)
+			}
+		}
+	}
+	clickSetting(t, tt, "关闭设置")
+	if a.settingsOpen {
+		t.Fatal("header close button did not dismiss settings")
+	}
+}

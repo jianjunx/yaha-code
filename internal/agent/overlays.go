@@ -13,6 +13,15 @@ import (
 
 // overlays draws the toast and the settings sheet above the workspace.
 func (a *App) overlays() {
+	a.live.notice.show(a.noticeToast)
+	if a.settingsOpen {
+		a.settingsModal()
+	}
+	a.gitQuickCard()
+	a.imagePreviewDialog()
+}
+
+func (a *App) noticeToast() {
 	if a.notice != "" {
 		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(26), s.Align(s.Center), s.Justify(s.Center)).
 			PassThrough(true).Children(func() {
@@ -25,11 +34,6 @@ func (a *App) overlays() {
 			})
 		})
 	}
-	if a.settingsOpen {
-		a.settingsModal()
-	}
-	a.gitQuickCard()
-	a.imagePreviewDialog()
 }
 
 // approvalCard groups the requested action with its available decisions.

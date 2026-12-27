@@ -6,6 +6,49 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// Background updates publish only to the parts of the window that display
+// them. Replacing the window also disposes native text input (including
+// marked text), pointer capture and any open menus.
+type liveViews struct {
+	transcript, reply, turn, threads, usage, notice   region
+	tree, git, file, tabs, suggestions, hooks, search region
+}
+
+func (v *liveViews) refreshThreads() {
+	v.threads.refresh()
+	v.tabs.refresh()
+}
+
+// A turn change can alter both the transcript's waiting row and the
+// controls around the editor. Neither region owns the editor itself.
+func (v *liveViews) refreshTurn() {
+	v.turn.refresh()
+	v.transcript.refresh()
+}
+
+// A region shares a signal across its consumers in the current window.
+// When it is off screen its next mount will read the latest model directly.
+type region struct {
+	revision *ui.Signal[uint64]
+}
+
+func (r *region) refresh() {
+	if v := r.revision; v != nil {
+		v.Set(v.Peek() + 1)
+	}
+}
+
+func (r *region) read() uint64 {
+	if r.revision == nil {
+		r.revision = ui.NewSignal(uint64(0))
+	}
+	return r.revision.Get()
+}
+
+func (r *region) show(draw func()) {
+	ui.DynamicOn(r.read, func(uint64) { draw() })
+}
+
 // The existing session and workspace models are also used outside the UI.
 // Publish changes after a command or a window update finishes mutating them.
 func (a *App) refresh() {
@@ -41,6 +84,7 @@ func (a *App) mount(component func()) func() {
 	return func() {
 		revision := ui.NewSignal(uint64(0))
 		a.revision = revision
+		a.live = liveViews{}
 		fold := ui.AnimateTo(func() float32 {
 			revision.Get()
 			if a.collapsed {

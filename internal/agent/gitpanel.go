@@ -47,7 +47,7 @@ func (a *App) readGit(full bool) {
 			log, _ = workspace.Log(ctx, st.Root, 15)
 			refs, _ = workspace.ReadBranches(ctx, st.Root)
 		}
-		a.update(func() {
+		a.post(func() {
 			if epoch != a.gitEpoch {
 				return
 			}
@@ -66,6 +66,7 @@ func (a *App) readGit(full bool) {
 				a.branches, a.remotes, a.branchTips = refs.Local, refs.Remote, refs.Tips
 			}
 			a.markChanges()
+			a.live.git.refresh()
 			if a.gitPending {
 				a.readGit(a.gitPendingFull)
 			}
@@ -129,23 +130,32 @@ func (a *App) gitBody() {
 		return
 	}
 	ui.Column().Style(s.Height(0), s.Grow(1)).Children(func() {
-		a.gitBranchRow()
+		// Keep an open branch picker's anchor alive as the results change.
+		if a.gitQuick != nil {
+			a.gitBranchRow()
+		} else {
+			a.live.git.show(a.gitBranchRow)
+		}
 		kit.Hairline()
 		a.commitBox()
 		kit.Hairline()
-		if !a.git.Dirty() {
-			ui.Column().Style(s.Padding(14, 8), s.Gap(4)).Children(func() {
-				ui.Text("没有未提交的改动").Style(s.FontSize(11.5), s.TextColor(design.Muted))
-			})
-			ui.Box().Style(s.Grow(1))
-		} else {
-			a.gitChangeList()
-		}
-		if len(a.gitLog) > 0 {
-			kit.Hairline()
-			a.gitHistory()
-		}
+		a.live.git.show(a.gitResults)
 	})
+}
+
+func (a *App) gitResults() {
+	if !a.git.Dirty() {
+		ui.Column().Style(s.Padding(14, 8), s.Gap(4)).Children(func() {
+			ui.Text("没有未提交的改动").Style(s.FontSize(11.5), s.TextColor(design.Muted))
+		})
+		ui.Box().Style(s.Grow(1))
+	} else {
+		a.gitChangeList()
+	}
+	if len(a.gitLog) > 0 {
+		kit.Hairline()
+		a.gitHistory()
+	}
 }
 
 // gitBranchRow shows the current branch, its divergence, and the applicable remote actions.
@@ -672,9 +682,12 @@ func (a *App) initRepo() {
 // box that grows would push the files it is about off the panel.
 func (a *App) commitBox() {
 	ui.Column().Style(s.Padding(9, 9), s.Gap(6)).Children(func() {
-		placeholder := "提交信息（↵ 提交）"
-		if a.git.Branch != "" {
-			placeholder = fmt.Sprintf("提交信息（↵ 在 “%s” 提交）", a.git.Branch)
+		placeholder := func() string {
+			a.live.git.read()
+			if a.git.Branch != "" {
+				return fmt.Sprintf("提交信息（↵ 在 “%s” 提交）", a.git.Branch)
+			}
+			return "提交信息（↵ 提交）"
 		}
 		draft := a.inputSignal(&a.commitDraft)
 		f := ui.TextInputBase(draft).
@@ -694,7 +707,7 @@ func (a *App) commitBox() {
 			}
 			return false
 		})
-		ui.Dynamic(func() { draft.Get(); a.commitButton() })
+		ui.Dynamic(func() { draft.Get(); a.live.git.read(); a.commitButton() })
 	})
 }
 

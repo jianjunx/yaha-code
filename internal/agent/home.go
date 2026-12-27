@@ -170,21 +170,21 @@ func (a *App) composerWithHeader(header func()) {
 
 				ta.Focus()
 			}
-			ui.Dynamic(func() { a.trackComposer(); a.composerPicker(ta) })
+			ui.Dynamic(func() { a.trackComposer(); a.live.suggestions.read(); a.composerPicker(ta) })
 		})
 
 		ui.Row().Style(style.Padding(4, 12, 12, 12), style.Gap(4), style.Align(style.Center)).Children(func() {
 			a.attachButton()
-			a.composerBranchChip()
+			a.live.git.show(a.composerBranchChip)
 			a.permissionChip()
 			if a.agent == dshKind {
 				a.teamChip()
 			}
-			a.hookChip()
+			a.live.hooks.show(a.hookChip)
 			ui.Spacer().Style(style.Grow(1))
-			a.modelChip()
+			a.live.turn.show(a.modelChip)
 			ui.Box().Style(style.Width(4))
-			ui.Dynamic(func() { a.trackComposer(); a.sendButton() })
+			ui.Dynamic(func() { a.trackComposer(); a.live.turn.read(); a.sendButton() })
 		})
 	})
 }

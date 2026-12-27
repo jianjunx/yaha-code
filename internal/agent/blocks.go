@@ -157,7 +157,10 @@ func (a *App) agentRow(s *Session, it *codex.Item) {
 		if it.Complete {
 			markdown.View(it.Text, &options)
 		} else {
-			markdown.Stream(it.Text, false, &options)
+			markdown.Stream(func() string {
+				a.live.reply.read()
+				return it.Text
+			}, false, &options)
 		}
 	})
 }

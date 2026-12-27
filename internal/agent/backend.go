@@ -114,8 +114,8 @@ func (a *App) startEngine(kind agentapi.Kind, dir, path string) (agentapi.Backen
 		return nil, err
 	}
 	cli.SetHooks(func(method string, params json.RawMessage) {
-		a.update(func() { a.onNotify(method, params) })
-	}, func(req codex.ServerRequest) { a.update(func() { a.onRequestFrom(kind, req) }) }, func(line string) { fmt.Fprintln(os.Stderr, line) })
+		a.post(func() { a.onNotify(method, params) })
+	}, func(req codex.ServerRequest) { a.post(func() { a.onRequestFrom(kind, req) }) }, func(line string) { fmt.Fprintln(os.Stderr, line) })
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	if err = cli.Initialize(ctx, codex.ClientInfo{Name: "yaha_code", Title: "Yaha Code"}); err != nil {

@@ -5,9 +5,11 @@ import (
 	"runtime"
 
 	"my-codex/internal/agentapi"
+	"my-codex/internal/brand"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
 
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -142,10 +144,11 @@ type settingsViewState struct {
 	scroll       *ui.ScrollState
 }
 
-// settingsModal is the settings sheet: a scrim over the window, a card
-// with the pages beside it. Clicking the scrim — or pressing Escape —
-// leaves without touching anything, so a sheet opened by mistake costs
-// nothing.
+const (
+	settingsNavWidth     = 208
+	settingsHeaderHeight = 52
+)
+
 func (a *App) settingsModal() {
 	kind := a.settingsEngine(a.settingsTab)
 	if a.settingsTab >= settingsFirstAgent && kind == agentapi.KindNone {
@@ -154,7 +157,7 @@ func (a *App) settingsModal() {
 	overlay := ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center))
 	overlay.Children(func() {
 		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Background(scrimColor())).OnClick(a.action(a.closeSettings))
-		card := ui.Column().Style(s.Width(1040), s.Height(760), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)), s.ZIndex(1), s.Radius(design.RadiusWindow), s.Background(design.Elevated), s.BorderWidth(1), s.BorderColor(design.LineStrong), s.Overflow(s.Clip))
+		card := ui.Column().Style(s.Width(976), s.Height(660), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)), s.ZIndex(1), s.Radius(design.RadiusWindow), s.BorderWidth(1), s.BorderColor(design.LineStrong), s.Overflow(s.Clip))
 		card = design.Shadow(card, 4)
 		// Block clicks on unused space from reaching the backdrop. Take
 		// focus only on entry so DynamicOn can restore a field and its caret.
@@ -167,19 +170,25 @@ func (a *App) settingsModal() {
 			*view = settingsViewState{tab: a.settingsTab, section: a.settingsSection, form: a.settingsForm, scroll: ui.NewScrollState()}
 		}
 		card.Children(func() {
-			a.settingsHeader()
-			kit.Hairline()
-			ui.Row().Style(s.Grow(1), s.Align(s.Stretch)).Children(func() {
-				a.settingsNav()
-				ui.Column().Key(a.settingsTab).Style(s.Grow(1), s.Background(design.Inset)).Children(func() {
+			// The sheet sits over the painted workspace. Sample that layer
+			// only under the navigation and the rounded corners beside it.
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0),
+				s.Width(settingsNavWidth+design.RadiusWindow)).Material(glass.Glass{})
+			ui.Row().Style(s.Grow(1), s.Align(s.Stretch), s.Background(design.Page.Alpha(sidebarOpacity))).Children(func() {
+				ui.Column().Style(s.Width(settingsNavWidth), s.NoShrink(true)).Children(a.settingsNav)
+				ui.Column().Key(a.settingsTab).Style(s.Width(0), s.Grow(1), s.Background(design.Surface),
+					s.Radius(design.RadiusWindow, 0, 0, design.RadiusWindow), s.BorderColor(design.Line),
+					s.BorderWidth(0, 0, 0, 1), s.Overflow(s.Clip)).Children(func() {
+					a.settingsHeader(kind)
 					if kind != agentapi.KindNone {
-						a.agentSettingsHeader(kind)
+						a.agentSettingsTabs(kind)
 					}
+					kit.Hairline()
 					ui.ScrollView().TrackScroll(view.scroll).Key(struct {
 						Section int
 						Form    *settingsForm
-					}{a.settingsSection, a.settingsForm}).Style(s.Grow(1)).Children(func() {
-						ui.Column().Style(s.Gap(16), s.Padding(20)).
+					}{a.settingsSection, a.settingsForm}).Style(s.Grow(1)).ScrollbarStyle(design.PaneScrollbar).Children(func() {
+						ui.Column().Style(s.Gap(16), s.Padding(20, 24, 24, 24)).
 							Children(func() { a.settingsPage() })
 					})
 				})
@@ -189,18 +198,37 @@ func (a *App) settingsModal() {
 }
 
 func scrimColor() s.Color {
-	return s.RGBA(0, 0, 0, .44)
+	if design.DarkMode() {
+		return s.RGBA(0, 0, 0, .44)
+	}
+	return s.RGBA(0, 0, 0, .30)
 }
 
-func (a *App) settingsHeader() {
-	ui.Row().Style(s.Height(52), s.Padding(0, 16, 0, 16), s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Icon(kit.Settings).Style(s.FontSize(14), s.TextColor(design.Ink3))
-		ui.Text("设置").Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink), s.Grow(1))
-		kit.IconButtonSized(kit.X, 26, 16, design.Ink3, "关闭", a.action(a.closeSettings))
+func (a *App) settingsHeader(kind agentapi.Kind) {
+	ui.Row().Style(s.Height(settingsHeaderHeight), s.NoShrink(true), s.Padding(0, 16, 0, 24), s.Gap(8), s.Align(s.Center)).Children(func() {
+		if kind != agentapi.KindNone {
+			ui.Icon(engineIcon(kind)).Style(s.FontSize(18), s.TextColor(design.Ink))
+			ui.Text(agentLabel(kind)).Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Icon(kit.Folder).Style(s.FontSize(14), s.TextColor(design.Ink2))
+			ui.Text(filepath.Base(a.workdir())).Style(s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(200), s.FontSize(design.SizeSM), s.TextColor(design.Ink2), s.Margin(0, 8, 0, 0)).Tooltip(a.workdir())
+		} else {
+			for _, page := range softwarePages {
+				if page.tab == a.settingsTab {
+					ui.Text(page.label).Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink), s.Grow(1))
+					break
+				}
+			}
+		}
+		kit.IconButtonSized(kit.X, tabButton, panelActionIconSize, design.Ink2, "关闭设置", a.action(a.closeSettings)).Label("关闭设置")
 	})
 }
 
 func (a *App) settingsNav() {
+	ui.Row().Style(s.Height(settingsHeaderHeight), s.NoShrink(true), s.Padding(0, 22), s.Gap(9), s.Align(s.Center)).Children(func() {
+		ui.Icon(kit.Settings).Style(s.FontSize(18), s.TextColor(design.Ink))
+		ui.Text("设置").Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink))
+	})
 	group := func(title string) {
 		ui.Text(title).Style(s.FontSize(design.SizeSM), s.FontWeight(500), s.TextColor(design.Ink2), s.Padding(6, 10))
 	}
@@ -210,8 +238,7 @@ func (a *App) settingsNav() {
 			Label(label).AccessSelected(selected)
 		ink, weight := design.Ink2, 500
 		if selected {
-			ink, weight = design.Ink, 600
-
+			ink, weight = design.AccentInk, 600
 			b.Style(s.Background(design.AccentTint))
 		} else {
 			hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
@@ -229,13 +256,13 @@ func (a *App) settingsNav() {
 			}
 		}))
 	}
-	ui.ScrollView().Style(s.Width(208), s.NoShrink(true)).ScrollbarStyle(design.PaneScrollbar).Children(func() {
-		ui.Column().Style(s.Padding(12), s.Gap(2)).Children(func() {
+	ui.ScrollView().Style(s.Grow(1)).ScrollbarStyle(design.PaneScrollbar).Children(func() {
+		ui.Column().Style(s.Padding(4, 12, 12, 12), s.Gap(2)).Children(func() {
 			group("软件设置")
 			for _, page := range softwarePages {
 				entry(page.tab, page.label, page.icon)
 			}
-			kit.Hairline().Style(s.Margin(10, 10, 6, 10))
+			ui.Box().Style(s.Height(1), s.Background(design.LineStrong), s.Margin(10, 10, 6, 10))
 			group("Agent 设置")
 			found := false
 			for i, kind := range engineKinds {
@@ -276,10 +303,9 @@ func (a *App) settingsPage() {
 // trailing control, holding the page's body.
 func settingsCard(icon *ui.SVG, title string, trailing func(), body func()) {
 	card := ui.Column().Style(s.Radius(design.RadiusCard), s.Background(design.Surface), s.BorderWidth(1), s.BorderColor(design.LineStrong), s.Overflow(s.Clip))
-	card = design.Shadow(card, 1)
 	card.Children(func() {
 		ui.Row().Style(s.Height(44), s.Padding(0, 16, 0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Icon(icon).Style(s.FontSize(14), s.TextColor(design.Ink2))
+			ui.Icon(icon).Style(s.FontSize(16), s.TextColor(design.Ink2))
 			ui.Text(title).Style(s.FontSize(design.SizeBase), s.FontWeight(600), s.TextColor(design.Ink), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"))
 			if trailing != nil {
 				trailing()
@@ -340,10 +366,9 @@ func (a *App) settingsSwitch(label, hint string, on bool, onChange func(bool)) {
 	b.OnClick(a.action(func() { onChange(!on) }))
 }
 
-// appearanceSettings is the theme, as the preview tiles the page used to
-// show, plus whether the sidebar opens with the window.
+// appearanceSettings previews each theme and controls the startup sidebar.
 func (a *App) appearanceSettings() {
-	settingsCard(kit.CircleHalf, "外观", nil, func() {
+	settingsCard(kit.CircleHalf, "主题模式", nil, func() {
 		ui.Row().Style(s.Gap(10)).Children(func() {
 			for _, ap := range appearances {
 				a.appearanceTile(ap)
@@ -363,11 +388,13 @@ func (a *App) editorSettings() {
 	settingsCard(kit.Save, "自动保存", nil, func() {
 		ui.Text("未保存的修改用一个圆点标记。自动保存只写已经打开的文件，不会新建或删除任何东西。").
 			Style(s.FontSize(11.8), s.TextColor(design.Ink2))
-		kit.Segmented([]string{"关闭", "失焦时", "定时"},
-			autoSaveIndex(a.autoSave), func(i int) {
-				defer a.refresh()
-				a.setAutoSave(autoSaveModes[i].value)
-			})
+		ui.Row().Children(func() {
+			kit.Segmented([]string{"关闭", "失焦时", "定时"},
+				autoSaveIndex(a.autoSave), func(i int) {
+					defer a.refresh()
+					a.setAutoSave(autoSaveModes[i].value)
+				})
+		})
 
 		if a.autoSave == "delay" {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -426,12 +453,11 @@ func autoSaveHint(v string) string {
 
 // workspaceSettings is the folder this window works in.
 func (a *App) workspaceSettings() {
-	settingsCard(kit.Folder, "工作区", nil, func() {
+	settingsCard(kit.Folder, "当前文件夹", func() {
+		kit.QuietButton("切换文件夹…", a.action(a.pickFolder))
+	}, func() {
 		ui.Text(filepath.Base(a.workdir())).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(design.Ink))
 		ui.Text(a.workdir()).Style(s.Font(design.Mono), s.FontSize(10.5), s.TextColor(design.Ink3), s.SingleLine(true), s.Ellipsis("…"))
-		ui.Row().Style(s.Gap(8), s.Margin(4, 0, 0, 0)).Children(func() {
-			kit.QuietButton("切换文件夹…", a.action(a.pickFolder))
-		})
 		ui.Text("文件树、搜索、Git 和终端都只在这个文件夹里工作。").
 			Style(s.FontSize(11.5), s.TextColor(design.Ink3))
 	})
@@ -439,9 +465,10 @@ func (a *App) workspaceSettings() {
 
 // aboutSettings names the build and where to take it from here.
 func (a *App) aboutSettings() {
-	settingsCard(kit.Book, "关于", nil, func() {
+	settingsCard(kit.Book, "应用信息", nil, func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text("Yaha Code").Style(s.FontSize(13), s.FontWeight(600), s.TextColor(design.Ink))
+			brand.Icon(32)
+			ui.Text("Yaha Code").Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink))
 			kit.Tag("v"+appVersion, design.Ink2, design.Inset)
 		})
 		ui.Text("Yaha Code 使用 MyGo 原生界面，支持 Codex、Claude Code 和 DeepSeek Harness。").

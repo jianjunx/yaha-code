@@ -102,7 +102,7 @@ func (a *App) ensureDollarCatalog() {
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			items, err := dollarCatalog(ctx, cli, method, root, thread)
-			a.update(func() {
+			a.post(func() {
 				if d.generation != generation {
 					return
 				}
@@ -121,6 +121,8 @@ func (a *App) ensureDollarCatalog() {
 					})
 				}
 				d.items = append(d.items, items...)
+				a.live.suggestions.refresh()
+				a.live.transcript.refresh()
 				if d.loading == 0 {
 					d.loaded = time.Now()
 				}

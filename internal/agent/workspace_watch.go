@@ -92,7 +92,7 @@ func (a *App) watchWorkspacePath(ctx context.Context, root, path string, gitOnly
 			if gitOnly {
 				events = []mygo.FileEvent{{Op: mygo.FileHint, Path: ".git", IsDir: true}}
 			}
-			a.update(func() {
+			a.post(func() {
 				if ctx.Err() == nil && a.workdir() == root {
 					a.applyWorkspaceHints(events)
 				}
@@ -119,7 +119,7 @@ func (a *App) checkUpstream() {
 	a.fetchScheduled = true
 	time.AfterFunc(time.Minute, func() {
 		if ctx.Err() == nil {
-			a.update(func() {
+			a.post(func() {
 				if ctx.Err() == nil {
 					a.fetchScheduled = false
 					a.checkUpstream()
@@ -131,7 +131,7 @@ func (a *App) checkUpstream() {
 		timeout, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		err := workspace.FetchUpstream(timeout, st.Root)
-		a.update(func() {
+		a.post(func() {
 			if ctx.Err() != nil {
 				return
 			}
@@ -225,6 +225,7 @@ func (a *App) applyWorkspaceHints(events []mygo.FileEvent) {
 		}
 		if changed == filepath.Join(root, ".codex") || relative == "." {
 			a.hookReview = nil
+			a.live.hooks.refresh()
 		}
 	}
 	for i := range files {

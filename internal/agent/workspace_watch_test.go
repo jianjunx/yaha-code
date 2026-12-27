@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"my-codex/internal/codex"
 	"my-codex/internal/workspace"
 )
@@ -127,5 +128,48 @@ func TestAgentFileChangeRefreshesTreeAndCleanEditors(t *testing.T) {
 	a.finishFileRead(clean.fileRead, "", a.codeState(clean.Path, 0, false, "external"), nil, "external")
 	if clean.Ed.Buffer.String() != "typing" || dirty.Ed.Buffer.String() != "unsaved" {
 		t.Fatal("edits lost")
+	}
+}
+
+func TestBackgroundAgentKeepsFileComposition(t *testing.T) {
+	a, tt, _ := editorApp(t)
+	a.ensureSession(codex.SessionInfo{ID: "background"})
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Compose("wen", 3)
+	a.onNotify("turn/started", json.RawMessage(`{"threadId":"background","turn":{"id":"turn"}}`))
+	a.onNotify("item/agentMessage/delta", json.RawMessage(`{"threadId":"background","itemId":"message","delta":"Hello"}`))
+	a.live.git.refresh()
+	tt.Frame()
+	a.onNotify("turn/completed", json.RawMessage(`{"threadId":"background","turn":{"id":"turn","status":"completed"}}`))
+	tt.Frame()
+	if _, _, ok := a.tabs[0].Ed.MarkedRange(); !ok {
+		t.Fatal("background updates interrupted composition in the file")
+	}
+	tt.Type("文")
+	if got := a.tabs[0].Ed.Buffer.String(); got != "文" {
+		t.Fatalf("editor = %q", got)
+	}
+}
+
+func TestGitRefreshKeepsCommitComposition(t *testing.T) {
+	a := New()
+	a.cwd, a.panel, a.conn = t.TempDir(), PanelGit, ConnReady
+	a.git = workspace.Status{Repo: true, Root: a.cwd, Branch: "main"}
+	tt := ui.NewTester(a.view, 1180, 720)
+	if err := tt.Click("提交信息（↵ 在 “main” 提交）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("修改")
+	tt.Compose("wenjian", 7)
+	a.git.Untracked = []workspace.Change{{Path: "new.go"}}
+	a.markChanges()
+	a.live.git.refresh()
+	tt.Frame()
+	if !tt.HasText("new.go") {
+		t.Fatal("missing new file in source control")
+	}
+	tt.Type("文件")
+	if a.commitDraft != "修改文件" {
+		t.Fatalf("commit draft = %q", a.commitDraft)
 	}
 }

@@ -75,12 +75,15 @@ func (a *App) loadTreeDir(dir string, refresh bool) {
 	epoch := a.treeEpoch
 	go func() {
 		entries, err := workspace.ReadDir(dir)
-		a.update(func() {
+		a.post(func() {
 			if epoch != a.treeEpoch {
 				return
 			}
 			delete(a.treeBusy, dir)
-			if !sameTreeNames(a.tree[dir], entries) {
+			old, loaded := a.tree[dir]
+			oldErr := a.treeErr[dir]
+			changed := !sameTreeNames(old, entries)
+			if changed {
 				a.mentionIndex.invalidate()
 			}
 			if err != nil {
@@ -89,6 +92,11 @@ func (a *App) loadTreeDir(dir string, refresh bool) {
 			} else {
 				delete(a.treeErr, dir)
 				a.tree[dir] = entries
+			}
+			// Content-only writes leave the tree and its pointer state intact.
+			// An inline edit will show the latest tree when it closes.
+			if (!loaded || changed || oldErr != a.treeErr[dir]) && (a.treeEdit == nil || !a.treeEdit.field.Valid()) {
+				a.live.tree.refresh()
 			}
 			if a.treePending[dir] {
 				delete(a.treePending, dir)
@@ -219,7 +227,7 @@ func (a *App) explorerBody() {
 		body.Children(func() {
 			ui.DynamicOn(cleared.Get, func(bool) {
 				if a.treeOpen {
-					a.treeRows(root, 0)
+					a.live.tree.show(func() { a.treeRows(root, 0) })
 				}
 			})
 		})
@@ -559,9 +567,9 @@ func (a *App) dirRow(e workspace.Entry, depth int) {
 		// Marks belong at the row's right edge, where an editor keeps
 		// them, so names start at the same x whatever their state.
 		ui.Spacer().Style(style.Grow(1))
-		if a.dirChanged(e.Path) {
+		ui.Show(func() bool { a.live.git.read(); return a.dirChanged(e.Path) }, func() {
 			ui.Box().Style(style.Width(5), style.Height(5), style.Radius(999), style.Background(design.Orange), style.NoShrink(true))
-		}
+		})
 	})
 	row.Label(e.Name)
 	row.OnClick(a.action(func() {
@@ -581,29 +589,34 @@ func (a *App) fileRow(e workspace.Entry, depth int) {
 		a.editRow(depth, kit.FileGlyph(e.Name))
 		return
 	}
-	mark, changed := a.gitMarks[e.Path]
 	row := a.rowShell(e, depth, false)
 	row.Children(func() {
 		a.guides(depth)
 		a.chevron(false, false)
 		ui.Image(kit.FileGlyph(e.Name)).Style(style.Width(panelFileIconSize), style.Height(panelFileIconSize), style.NoShrink(true))
 		ui.Box().Style(style.Width(6))
-		nameColor := design.Text
-		if changed {
-			if mark.Untracked {
-				nameColor = design.Green
-			} else if strings.Contains(mark.XY, "D") || mark.Conflict {
-				nameColor = design.Red
+		ui.DynamicOn(func() workspace.Change {
+			a.live.git.read()
+			return a.gitMarks[e.Path]
+		}, func(mark workspace.Change) {
+			changed := mark.Path != ""
+			nameColor := design.Text
+			if changed {
+				if mark.Untracked {
+					nameColor = design.Green
+				} else if strings.Contains(mark.XY, "D") || mark.Conflict {
+					nameColor = design.Red
+				}
 			}
-		}
-		if e.Hidden {
-			nameColor = design.Muted
-		}
-		ui.Text(e.Name).Style(style.FontSize(12.3), style.TextColor(nameColor), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
-		ui.Spacer().Style(style.Grow(1))
-		if changed {
-			ui.Text(mark.Letter()).Style(style.Font(design.Mono), style.FontSize(9.5), style.FontWeight(600), style.TextColor(changeColor(mark)), style.NoShrink(true))
-		}
+			if e.Hidden {
+				nameColor = design.Muted
+			}
+			ui.Text(e.Name).Style(style.FontSize(12.3), style.TextColor(nameColor), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1))
+			ui.Spacer().Style(style.Grow(1))
+			if changed {
+				ui.Text(mark.Letter()).Style(style.Font(design.Mono), style.FontSize(9.5), style.FontWeight(600), style.TextColor(changeColor(mark)), style.NoShrink(true))
+			}
+		})
 	})
 	row.Label(e.Name)
 	row.Tooltip(workspace.Rel(a.workdir(), e.Path))

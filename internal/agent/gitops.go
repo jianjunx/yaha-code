@@ -523,6 +523,7 @@ func (a *App) gitQuickCard() {
 				selection := ui.NewSignal(q.sel)
 				ui.Column().Style(s.Padding(0, 8, 0, 8)).Children(func() { a.gitQuickField(query, selection) })
 				ui.Dynamic(func() {
+					a.live.git.read()
 					q.value, q.sel = query.Get(), selection.Get()
 					if q.picks() {
 						a.gitQuickList()

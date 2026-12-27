@@ -18,7 +18,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const defaultSidebarWidth float32 = 284
+const (
+	defaultSidebarWidth float32 = 284
+	sidebarOpacity              = 0.96
+)
 
 // All panes sample the same window-local animation at the frame's timestamp.
 // Animate the fraction so a width drag still tracks the pointer exactly.
@@ -80,10 +83,10 @@ func (a *App) sidebar(bar ui.TitleBar, width *ui.Signal[float32]) {
 
 		ui.ScrollView().TrackScroll(scrollState(&a.sidebarScroll)).Style(style.Grow(1), style.Padding(0, 8, 12, 8)).ScrollbarStyle(design.PaneScrollbar).Children(func() {
 			if search == nil {
-				a.sessionList()
+				a.live.threads.show(a.sessionList)
 				return
 			}
-			ui.DynamicOn(search.Get, func(query string) { a.search = query; a.sessionList() })
+			ui.DynamicOn(search.Get, func(query string) { a.search = query; a.live.threads.show(a.sessionList) })
 		})
 
 		a.sidebarFooter()

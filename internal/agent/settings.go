@@ -7,75 +7,63 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// appearanceTile is one preview: a small window, its label and a radio dot.
 func (a *App) appearanceTile(ap appearance) {
 	active := a.themeMode == ap.value
-	tile := ui.ButtonBase().Style(s.Height(118), s.Grow(1), s.Direction(s.Vertical), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer), s.Padding(5, 5, 6, 5))
+	border, ink := design.LineStrong, design.Ink2
+	if active {
+		border, ink = design.Accent, design.Ink
+	}
+	tile := ui.ButtonBase().Style(s.Width(0), s.Grow(1), s.Direction(s.Vertical), s.Radius(design.RadiusControl),
+		s.Cursor(s.CursorPointer), s.Padding(5), s.Gap(4), s.BorderWidth(1), s.BorderColor(border))
 	hoverSurface(tile, s.Transparent, design.Hover, design.Hover2)
 	tile.Children(func() {
-		preview := ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Radius(design.RadiusChip), s.Overflow(s.Clip), s.Padding(5), s.Gap(0))
-
-		preview.Style(s.BorderWidth(1), s.BorderColor(design.Line))
-		preview.Children(func() {
-			if ap.value == "system" {
-				a.halfPreview(false)
-				a.halfPreview(true)
-				return
-			}
-			a.miniWindow(ap.value == "dark")
-		})
-		ui.Row().Style(s.Height(26), s.Padding(0, 2, 0, 2), s.Gap(7), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(100), s.Radius(design.RadiusChip), s.Overflow(s.Clip)).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				if ap.value == "system" {
+					// Use one window across both halves so the layout lines up.
+					miniWindow(p, r, false)
+					p.Clip(ui.Rect{X: r.X + r.W/2, Y: r.Y, W: r.W / 2, H: r.H}, 0, func() { miniWindow(p, r, true) })
+					return
+				}
+				miniWindow(p, r, ap.value == "dark")
+			})
+		ui.Row().Style(s.Height(26), s.Gap(7), s.Align(s.Center)).Children(func() {
 			dot := ui.Box().Style(s.Width(12), s.Height(12), s.Radius(999))
 			if active {
 				dot.Style(s.BorderWidth(4), s.BorderColor(design.Accent))
 			} else {
 				dot.Style(s.BorderWidth(1), s.BorderColor(design.Focus))
 			}
-			ui.Text(ap.label).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(design.Ink), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(ap.label).Style(s.FontSize(design.SizeSM), s.FontWeight(500), s.TextColor(ink))
 		})
 	})
-	if active {
-		tile.Style(s.BorderWidth(1), s.BorderColor(design.Accent))
-	} else {
-		tile.Style(s.BorderWidth(1), s.BorderColor(s.Transparent))
-	}
-	tile.Label(ap.label)
-	tile.Tooltip(ap.hint)
+	tile.Label(ap.label).AccessSelected(active).Tooltip(ap.hint)
 	tile.OnClick(a.action(func() { a.setThemeMode(ap.value) }))
 }
 
-// miniWindow is the miniature of the app: a sidebar beside a reading column
-// with a card, drawn in one mode's palette.
-func (a *App) miniWindow(dark bool) {
-	p := design.Look(dark)
-
-	win := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(4), s.Background(p.Ground), s.Padding(5)).Children(func() {
-		ui.Box().Style(s.Width(38), s.Height(s.Fill), s.Radius(3), s.Background(p.Surface))
-		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-			ui.Box().Style(s.Height(14), s.Width(s.Fill), s.Radius(3), s.Background(p.Surface))
-			ui.Row().Style(s.Gap(3)).Children(func() {
-				ui.Box().Style(s.Height(9), s.Grow(1), s.Radius(3), s.Background(p.Inset))
-
-				ui.Box().Style(s.Height(9), s.Width(22), s.Radius(3), s.Background(p.Accent))
-			})
-
-			ui.Box().Style(s.Height(9), s.Width(s.Percent(62)), s.Radius(3), s.Background(p.Inset))
-		})
-	})
-	win.Label("预览")
-}
-
-// halfPreview is half of the "follow the system" tile: one mode's ground and
-// a sheet of its surface, so the tile shows both.
-func (a *App) halfPreview(dark bool) {
-	p := design.Look(dark)
-
-	ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Ground), s.Padding(6, 5), s.Gap(4)).Children(func() {
-		sheet := ui.Box().Style(s.Height(12), s.Width(s.Fill), s.Radius(3), s.Background(p.Surface), s.BorderWidth(1), s.BorderColor(p.Line))
-		sheet.Label("纸")
-
-		ui.Box().Style(s.Height(6), s.Width(s.Percent(72)), s.Radius(3), s.Background(p.LineStrong))
-
-		ui.Box().Style(s.Height(6), s.Width(s.Percent(48)), s.Radius(3), s.Background(p.LineStrong))
-	})
+// miniWindow mirrors the rounded workspace between the project list and tool rail.
+func miniWindow(p *ui.Painter, r ui.Rect, dark bool) {
+	c := design.Look(dark)
+	fill := func(x, y, w, h, radius float32, color s.Color) {
+		p.Fill(ui.Rect{X: r.X + x, Y: r.Y + y, W: w, H: h}, color, radius)
+	}
+	side, rail := r.W*.24, float32(14)
+	main := r.W - side - rail
+	p.Fill(r, c.Page, design.RadiusChip)
+	fill(side, 0, main, r.H, 6, c.Surface)
+	for i, color := range []s.Color{s.Hex("#ff6058"), s.Hex("#ffbd44"), s.Hex("#28c840")} {
+		fill(6+float32(i)*6, 6, 4, 4, 2, color)
+	}
+	fill(5, 18, side-10, 10, 3, c.AccentTint)
+	for i, width := range []float32{.62, .48, .55} {
+		fill(8, 36+float32(i)*10, side*width, 3, 1.5, c.Ink3.Alpha(.42))
+		fill(r.W-9, 10+float32(i)*11, 5, 5, 1.5, c.Ink3.Alpha(.65))
+	}
+	fill(side+5, 4, main*.32, 9, 3, c.AccentTint)
+	fill(side, 16, main, 1, 0, c.Line)
+	fill(side+12, 30, main*.37, 5, 2.5, c.Ink2)
+	fill(side+12, 43, main*.76, 3, 1.5, c.Ink3.Alpha(.5))
+	fill(side+12, 51, main*.56, 3, 1.5, c.Ink3.Alpha(.5))
+	fill(side+10, r.H-30, main-20, 20, 5, c.Field)
+	fill(side+main-26, r.H-25, 10, 10, 5, c.Accent)
 }

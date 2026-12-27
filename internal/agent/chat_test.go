@@ -343,7 +343,6 @@ func TestCompletedConversationFoldsTurnProcess(t *testing.T) {
 		t.Fatalf("live command output was not rendered: %v", tt.Texts())
 	}
 	a.onNotify("item/agentMessage/delta", json.RawMessage(`{"threadId":"chat","turnId":"one","itemId":"result","delta":" result"}`))
-	a.refresh()
 	tt.Frame()
 	tt.Advance(time.Second)
 	if !tt.HasText("Final result") || s.index["result"].Complete {
@@ -700,12 +699,140 @@ func TestConversationKeepsReadingPositionOnUpdate(t *testing.T) {
 	if !ok {
 		t.Fatalf("could not find %s before update", label)
 	}
-	s.Items = append(s.Items, &codex.Item{ID: "new", Kind: codex.KindAgentMessage, Text: "New response"})
-	a.refresh()
+	for i := range 3 {
+		s.Items = append(s.Items, &codex.Item{ID: fmt.Sprintf("new-%d", i), Kind: codex.KindAgentMessage, Text: "New response"})
+		a.refresh()
+	}
 	tt.Frame()
 	tt.Frame()
 	after, ok := tt.Find(label)
 	if !ok || math.Abs(float64(after.Y-before.Y)) > 1 {
 		t.Fatalf("%s moved from %v to %v", label, before, after)
+	}
+
+	tt.Scroll(ui.Point{X: 300, Y: 200}, 0, 2000)
+	tt.Frame()
+	if !s.list.AtEnd() {
+		t.Fatal("did not scroll back to the end")
+	}
+	s.Items = append(s.Items, &codex.Item{ID: "tail", Kind: codex.KindAgentMessage, Text: "Latest response"})
+	a.refresh()
+	a.refresh()
+	tt.Frame()
+	if !s.list.AtEnd() || !tt.HasText("Latest response") {
+		t.Fatal("scrolling back to the end did not resume following")
+	}
+}
+
+func TestConversationFollowsStreamingUpdates(t *testing.T) {
+	for _, burst := range []int{1, 3} {
+		t.Run(fmt.Sprintf("burst-%d", burst), func(t *testing.T) {
+			a := New()
+			a.conn, a.themeMode, a.panel = ConnReady, "light", PanelNone
+			s := a.ensureSession(codex.SessionInfo{ID: "stream"})
+			a.current, a.page = s, PageChat
+			for i := range 50 {
+				a.upsert(s, &codex.Item{ID: fmt.Sprint(i), Kind: codex.KindAgentMessage, Text: "Earlier reply", Complete: true})
+			}
+			tt := ui.NewTester(a.view, 1180, 720)
+			tt.Frame()
+			check := func(stage string) {
+				t.Helper()
+				tt.Frame()
+				first, last := s.list.Visible()
+				if !s.list.AtEnd() || first == 0 || last < len(s.groups) {
+					t.Fatalf("%s: visible=%d..%d groups=%d atEnd=%v y=%v max=%v", stage, first, last, len(s.groups), s.list.AtEnd(), s.list.scroll.Y(), s.list.scroll.MaxY())
+				}
+			}
+			check("initial")
+			a.onNotify("turn/started", json.RawMessage(`{"threadId":"stream","turn":{"id":"next"}}`))
+			for i := range 12 {
+				// Each delta triggers a refresh, but only one frame is presented.
+				for range burst {
+					a.onNotify("item/agentMessage/delta", json.RawMessage(`{"threadId":"stream","turnId":"next","itemId":"result","delta":"Another line of text.\n\n"}`))
+				}
+				check(fmt.Sprintf("delta %d", i))
+			}
+			a.onNotify("turn/completed", json.RawMessage(`{"threadId":"stream","turn":{"id":"next","status":"completed"}}`))
+			a.refresh()
+			check("completed")
+		})
+	}
+}
+
+func TestAgentUpdatesKeepComposerInput(t *testing.T) {
+	a := New()
+	a.conn, a.panel, a.page = ConnReady, PanelNone, PageChat
+	a.current = a.ensureSession(codex.SessionInfo{ID: "chat"})
+	tt := ui.NewTester(a.view, 1180, 720)
+	if err := tt.Focus("描述你要做的事"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("输入")
+	tt.Compose("zhong", 5)
+	field := a.composition.element
+	for _, event := range []struct{ method, params string }{
+		{"turn/started", `{"threadId":"chat","turn":{"id":"one"}}`},
+		{"item/agentMessage/delta", `{"threadId":"chat","itemId":"m","delta":"Streaming"}`},
+		{"turn/plan/updated", `{"threadId":"chat","plan":[{"step":"check","status":"inProgress"}]}`},
+		{"thread/tokenUsage/updated", `{"threadId":"chat"}`},
+		{"turn/completed", `{"threadId":"chat","turn":{"id":"one","status":"completed"}}`},
+	} {
+		a.onNotify(event.method, json.RawMessage(event.params))
+		tt.Frame()
+		if _, _, ok := a.composition.editor.MarkedRange(); !ok {
+			t.Errorf("%s canceled composition", event.method)
+		}
+		if !field.Valid() || !field.Focused() {
+			t.Errorf("%s replaced or blurred the editor", event.method)
+		}
+	}
+	tt.Type("中")
+	if a.draft != "输入中" {
+		t.Fatalf("draft = %q", a.draft)
+	}
+}
+
+func TestStreamingReplyResumesFollowingAfterScroll(t *testing.T) {
+	a := New()
+	s := a.ensureSession(codex.SessionInfo{ID: "chat"})
+	a.current, a.page, a.panel = s, PageChat, PanelNone
+	for i := range 40 {
+		a.upsert(s, &codex.Item{ID: fmt.Sprint(i), Kind: codex.KindAgentMessage, Text: "Previous reply", Complete: true})
+	}
+	tt := ui.NewTesterWith(a.view, 1100, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+	p := ui.Point{X: 500, Y: 250}
+	tt.Scroll(p, 0, -450)
+	tt.Frame()
+	if s.list.AtEnd() {
+		t.Fatal("did not scroll up")
+	}
+	before := s.list.scroll.Y()
+	addLine := func() {
+		a.onNotify("item/agentMessage/delta", json.RawMessage(`{"threadId":"chat","itemId":"message","delta":"A paragraph.\n\n"}`))
+		tt.Frame()
+	}
+	addLine()
+	list := s.list.ListElement
+	addLine()
+	if s.list.ListElement != list || math.Abs(float64(s.list.scroll.Y()-before)) > 1 {
+		t.Fatal("appending text replaced the list or moved the reader")
+	}
+	tt.Scroll(p, 0, 3000)
+	tt.Frame()
+	if !s.list.AtEnd() {
+		t.Fatal("did not reach the end")
+	}
+	previousEnd := s.list.scroll.MaxY()
+	for range 5 {
+		addLine()
+	}
+	tt.Advance(time.Second)
+	if s.list.scroll.MaxY() <= previousEnd {
+		t.Fatal("new paragraphs did not appear in the live reply")
+	}
+	if !s.list.AtEnd() {
+		t.Fatalf("lost the end after returning: %v / %v", s.list.scroll.Y(), s.list.scroll.MaxY())
 	}
 }

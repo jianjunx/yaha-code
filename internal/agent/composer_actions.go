@@ -297,19 +297,26 @@ func (a *App) loadHooks(settings bool) {
 		review.hooks, review.local = previous.hooks, previous.local
 	}
 	a.hookReview = review
-	go func() {
-		local, localErr := projectHookPresence(review.root)
-		a.update(func() {
+	publish := func(fn func()) {
+		a.post(func() {
 			if a.hookReview != review {
 				return
 			}
+			fn()
+			if settings && a.settingsOpen {
+				a.refresh()
+			} else {
+				a.live.hooks.refresh()
+			}
+		})
+	}
+	go func() {
+		local, localErr := projectHookPresence(review.root)
+		publish(func() {
 			review.local = local || localErr != nil
 		})
 		if cli == nil {
-			a.update(func() {
-				if a.hookReview != review {
-					return
-				}
+			publish(func() {
 				review.busy, review.err = false, notConnected
 				if localErr != nil {
 					review.err = settingsError(localErr)
@@ -331,10 +338,7 @@ func (a *App) loadHooks(settings bool) {
 		if err == nil && settings {
 			err = plugins.read(ctx, cli, review.root, 0, false)
 		}
-		a.update(func() {
-			if a.hookReview != review {
-				return
-			}
+		publish(func() {
 			review.busy = false
 			if localErr != nil {
 				review.err = settingsError(localErr) + "\n"

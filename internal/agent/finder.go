@@ -23,9 +23,10 @@ func (a *App) queueFind() {
 	a.findSeq++
 	seq := a.findSeq
 	time.AfterFunc(280*time.Millisecond, func() {
-		a.update(func() {
+		a.post(func() {
 			if seq == a.findSeq {
 				a.runFind()
+				a.live.search.refresh()
 			}
 		})
 	})
@@ -48,12 +49,13 @@ func (a *App) runFind() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		res := workspace.Search(ctx, root, q, opts, 500)
-		a.update(func() {
+		a.post(func() {
 			if seq != a.findSeq || root != a.workdir() {
 				return
 			}
 			a.findBusy = false
 			a.findRes = res
+			a.live.search.refresh()
 		})
 	}()
 }
@@ -66,8 +68,10 @@ func (a *App) findBody() {
 			a.findFields()
 		})
 		kit.SoftRule()
-		a.findSummary()
-		a.findResults()
+		a.live.search.show(func() {
+			a.findSummary()
+			a.findResults()
+		})
 	})
 }
 
@@ -280,7 +284,7 @@ func (a *App) findReplaceField() {
 		btn.Label("全部替换")
 		btn.Tooltip("全部替换")
 		btn.OnClick(a.action(a.replaceAll))
-		btn.Disabled(strings.TrimSpace(a.findQuery) == "" || a.findBusy)
+		btn.Disabled(func() bool { a.live.search.read(); return strings.TrimSpace(a.findQuery) == "" || a.findBusy })
 	})
 }
 

@@ -45,12 +45,13 @@ func (a *App) ensureMentionIndex() {
 	go func() {
 		defer cancel()
 		files, err := workspace.FilePaths(ctx, root)
-		a.update(func() {
+		a.post(func() {
 			if state.generation != generation || state.root != root {
 				return
 			}
 			state.files, state.err, state.loaded, state.busy = files, err, time.Now(), false
 			a.applyMentionResults()
+			a.live.suggestions.refresh()
 		})
 	}()
 }

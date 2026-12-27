@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"path/filepath"
-
 	"my-codex/internal/agentapi"
 	"my-codex/internal/design"
 	"my-codex/internal/kit"
@@ -58,61 +56,52 @@ func (a *App) selectAgentSection(section int) {
 	a.settingsForm, a.settingsQuery = nil, ""
 }
 
-func (a *App) agentSettingsHeader(kind agentapi.Kind) {
-	ui.Column().Style(s.Padding(16, 20, 0, 20), s.Gap(12)).Children(func() {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Icon(engineIcon(kind)).Style(s.FontSize(19), s.TextColor(design.Ink))
-			ui.Text(agentLabel(kind)).Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink))
+func (a *App) agentSettingsTabs(kind agentapi.Kind) {
+	ui.Row().Style(s.Padding(0, 20, 10, 20), s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		tab := func(section int, name string) {
+			active := a.settingsSection == section
+			b := ui.ButtonBase().Key(section).Style(s.Height(30), s.Padding(0, 11, 0, 11), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer)).Label(name).AccessSelected(active)
+			if kind == agentapi.KindCodex && section >= sectionPlugins && section <= sectionSkills && a.extensionSettings.busy && section-sectionPlugins != a.extensionSettings.section {
+				b.Disabled(true)
+			}
+			ink := design.Ink2
+			if active {
+				ink = design.Ink
+
+				b.Style(s.Background(design.AccentTint))
+			} else {
+				hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
+			}
+			b.Children(func() {
+				ui.Text(name).Style(s.FontSize(design.SizeMD), s.FontWeight(500), s.TextColor(ink))
+			})
+			b.OnClick(a.action(func() { a.selectAgentSection(section) }))
+		}
+		tab(sectionModels, "模型")
+		tab(sectionPermissions, "权限")
+		tab(sectionSkills, "Skills")
+		tab(sectionMCP, "MCP")
+		if kind == agentapi.KindCodex {
+			tab(sectionHooks, "钩子")
+			tab(sectionPlugins, "插件")
+		} else if kind == agentapi.KindClaude {
+			tab(sectionClaudeExtensions, "扩展")
+		} else if kind == dshKind {
+			tab(sectionPlugins, "插件")
+			tab(sectionTeam, "协作")
+		}
+		tab(sectionConnection, "连接")
+
+		if a.settingsSection >= sectionPlugins && a.settingsSection <= sectionSkills && a.settingsForm == nil && (kind == agentapi.KindCodex || a.settingsSection == sectionSkills) {
 			ui.Spacer().Style(s.Grow(1))
-			ui.Icon(kit.Folder).Style(s.FontSize(13), s.TextColor(design.Ink2))
-			ui.Text(filepath.Base(a.workdir())).Style(s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(200), s.FontSize(design.SizeSM), s.TextColor(design.Ink2)).Tooltip(a.workdir())
-		})
-		ui.Row().Style(s.Gap(4)).Children(func() {
-			tab := func(section int, name string) {
-				active := a.settingsSection == section
-				b := ui.ButtonBase().Key(section).Style(s.Height(30), s.Padding(0, 11, 0, 11), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer)).Label(name).AccessSelected(active)
-				if kind == agentapi.KindCodex && section >= sectionPlugins && section <= sectionSkills && a.extensionSettings.busy && section-sectionPlugins != a.extensionSettings.section {
-					b.Disabled(true)
-				}
-				ink := design.Ink2
-				if active {
-					ink = design.Ink
-
-					b.Style(s.Background(design.AccentTint))
+			kit.IconButton(kit.Refresh, "刷新", a.action(func() {
+				if kind == agentapi.KindCodex {
+					a.refreshExtensions()
 				} else {
-					hoverSurface(b, s.Transparent, design.Hover, design.Hover2)
+					a.loadLocalSkills(kind)
 				}
-				b.Children(func() {
-					ui.Text(name).Style(s.FontSize(design.SizeMD), s.FontWeight(500), s.TextColor(ink))
-				})
-				b.OnClick(a.action(func() { a.selectAgentSection(section) }))
-			}
-			tab(sectionModels, "模型")
-			tab(sectionPermissions, "权限")
-			tab(sectionSkills, "Skills")
-			tab(sectionMCP, "MCP")
-			if kind == agentapi.KindCodex {
-				tab(sectionHooks, "钩子")
-				tab(sectionPlugins, "插件")
-			} else if kind == agentapi.KindClaude {
-				tab(sectionClaudeExtensions, "扩展")
-			} else if kind == dshKind {
-				tab(sectionPlugins, "插件")
-				tab(sectionTeam, "协作")
-			}
-			tab(sectionConnection, "连接")
-
-			if a.settingsSection >= sectionPlugins && a.settingsSection <= sectionSkills && a.settingsForm == nil && (kind == agentapi.KindCodex || a.settingsSection == sectionSkills) {
-				ui.Spacer().Style(s.Grow(1))
-				kit.IconButton(kit.Refresh, "刷新", a.action(func() {
-					if kind == agentapi.KindCodex {
-						a.refreshExtensions()
-					} else {
-						a.loadLocalSkills(kind)
-					}
-				})).Label("刷新").Disabled(kind == agentapi.KindCodex && a.extensionSettings.busy)
-			}
-		})
+			})).Label("刷新").Disabled(kind == agentapi.KindCodex && a.extensionSettings.busy)
+		}
 	})
 }
 

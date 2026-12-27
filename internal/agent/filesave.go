@@ -49,7 +49,10 @@ func (a *App) saveFile(key string, after func()) {
 	path := t.Path
 	go func() {
 		err := writeFileKeepMode(path, []byte(snap.String()))
-		a.update(func() {
+		a.post(func() {
+			if after != nil {
+				defer a.refresh()
+			}
 			tab := a.tabByKey(key)
 			if tab == nil {
 				// The tab went away while the write ran: the file is
@@ -63,6 +66,7 @@ func (a *App) saveFile(key string, after func()) {
 				a.setNotice("保存失败：" + shortErr(err.Error()))
 			} else {
 				tab.saved = version
+				a.live.tabs.refresh()
 				// A Markdown preview reads the loaded text while the tab
 				// is clean, so the save refreshes it.
 				if isMarkdownPath(path) && tab.Ed != nil && tab.Ed.Buffer != nil {

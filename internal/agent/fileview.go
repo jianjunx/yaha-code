@@ -131,6 +131,10 @@ func (a *App) finishFileRead(r *fileRead, msg string, ed *editor.State, img ui.I
 		t.saved = ed.Buffer.Version()
 		a.revealLine(t)
 	}
+	if t == a.activeTab() {
+		a.live.file.refresh()
+	}
+	a.live.tabs.refresh()
 }
 
 func (a *App) loadFile(t *Tab) {
@@ -147,7 +151,7 @@ func (a *App) loadFile(t *Tab) {
 	}
 	go func() {
 		finish := func(msg string, ed *editor.State, img ui.ImageSource, body string) {
-			a.update(func() { a.finishFileRead(r, msg, ed, img, body) })
+			a.post(func() { a.finishFileRead(r, msg, ed, img, body) })
 		}
 		info, err := os.Stat(path)
 		if err != nil {
@@ -360,7 +364,8 @@ func (a *App) fileView(t *Tab) {
 				a.autoSaveTick()
 				// Editing a temporary tab pins it in the strip.
 				if t.Temp && t.dirty() {
-					a.refresh()
+					t.Temp = false
+					a.live.tabs.refresh()
 				}
 			})
 
@@ -410,12 +415,16 @@ func (a *App) fileBar(t *Tab) {
 		if t.Line > 0 {
 			ui.Textf(":%d", t.Line).Style(style.Font(design.Mono), style.FontSize(10.5), style.TextColor(design.AccentInk))
 		}
-		ui.Show(t.unsaved, func() { kit.StatusDot(design.Info, false) })
+		unsaved := func() bool {
+			a.live.tabs.read()
+			return t.unsaved()
+		}
+		ui.Show(unsaved, func() { kit.StatusDot(design.Info, false) })
 		if t.Preview && isMarkdownPath(t.Path) {
 			kit.Tag("预览", design.AccentInk, design.AccentTint)
 		}
 		ui.Spacer().Style(style.Grow(1))
-		ui.Show(t.unsaved, func() {
+		ui.Show(unsaved, func() {
 			kit.IconButtonSized(kit.Save, 24, 14, design.Ink3, shortcutLabel("保存  ⌘S"), a.action(func() {
 				a.saveFile(t.key(), nil)
 			}))

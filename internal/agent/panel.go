@@ -132,12 +132,14 @@ func (a *App) railCard(bar ui.TitleBar) {
 		})
 		a.railView(kit.Files, shortcutLabel("资源管理器  ⌘B"), PanelExplorer)
 		a.railView(kit.Search, shortcutLabel("搜索  ⇧⌘F"), PanelSearch)
-		a.railView(kit.GitBranch, "源代码管理", PanelGit)
+		ui.DynamicOn(func() int { a.live.git.read(); return a.changeCount() }, func(int) {
+			a.railView(kit.GitBranch, "源代码管理", PanelGit)
+		})
 		ui.Spacer().Style(s.Grow(1))
 		railDivider()
 		a.railAction(kit.Terminal, "终端  ⌃`", a.termOpen, a.toggleTerminal)
 		if a.agent == agentapi.KindCodex {
-			a.usageButton()
+			a.live.usage.show(a.usageButton)
 		}
 		a.railAction(kit.Settings, shortcutLabel("设置  ⌘,"), a.settingsOpen, a.toggleSettings)
 	})
@@ -214,7 +216,16 @@ func (a *App) panelCard(tool Panel, width func() float32, swap *ui.Animated) {
 		case PanelSearch:
 			a.findBody()
 		case PanelGit:
-			a.gitBody()
+			ui.DynamicOn(func() bool {
+				a.live.git.read()
+				return a.git.Repo && a.git.Root != ""
+			}, func(ready bool) {
+				if ready {
+					a.gitBody()
+				} else {
+					a.live.git.show(a.gitBody)
+				}
+			})
 		}
 	})
 }

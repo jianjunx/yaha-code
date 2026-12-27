@@ -111,6 +111,7 @@ type Approval struct {
 type App struct {
 	images               map[imageKey]*imageLoad
 	revision             *ui.Signal[uint64]
+	live                 liveViews
 	sidebarAnimation     *ui.Animated
 	panelOpen, panelSwap *ui.Animated
 	sidebarScroll        *ui.ScrollState
@@ -877,8 +878,14 @@ func (a *App) connect() {
 	}()
 }
 
-// update runs fn on the UI thread if the window is still alive.
+// update is for structural changes. Background jobs that publish to a
+// region directly use post to keep the rest of the window mounted.
 func (a *App) update(fn func()) {
+	a.post(func() { fn(); a.refresh() })
+}
+
+// post runs fn on the UI thread if the window is still alive.
+func (a *App) post(fn func()) {
 	a.mu.Lock()
 	win, closed := a.win, a.closed
 	a.mu.Unlock()
@@ -886,7 +893,7 @@ func (a *App) update(fn func()) {
 		return
 	}
 	defer func() { _ = recover() }() // a window closing mid-update
-	win.Update(func() { fn(); a.refresh() })
+	win.Update(fn)
 }
 
 func (a *App) ensureSession(info codex.SessionInfo) *Session {
@@ -1294,12 +1301,15 @@ func (a *App) sendToSession(cli agentapi.Backend, s *Session, text string, opts 
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		err := cli.SteerTurn(ctx, threadID, turnID, text, opts)
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				s.Err = err.Error()
 			}
 			if done != nil {
 				done(err)
+			}
+			if s == a.current && (err != nil || done != nil) {
+				a.live.refreshTurn()
 			}
 		})
 	}()
@@ -1313,11 +1323,12 @@ func (a *App) startAndSend(cli agentapi.Backend, s *Session, cwd, text, draft st
 		Sandbox: opts.Sandbox, Approval: opts.Approval, Reviewer: opts.Reviewer,
 		Permission: opts.Permission, DSHTeam: opts.DSHTeam,
 	})
-	a.update(func() {
+	a.post(func() {
 		s.Loading = false
 		if err != nil {
 			s.Err = err.Error()
 			restoreDraft()
+			a.refresh()
 			return
 		}
 		old := s.Info
@@ -1337,6 +1348,11 @@ func (a *App) startAndSend(cli agentapi.Backend, s *Session, cwd, text, draft st
 		}
 		a.appendLocalUser(s, text, draft, opts.Images)
 		a.startTurn(cli, s, text, opts, nil)
+		a.live.refreshThreads()
+		if s == a.current {
+			a.ensureDollarCatalog()
+			a.live.refreshTurn()
+		}
 	})
 }
 
@@ -1351,17 +1367,19 @@ func (a *App) startTurn(cli agentapi.Backend, s *Session, text string, opts code
 		defer cancel()
 		id, err := cli.StartTurn(ctx, threadID, text, opts)
 		a.debugf("turn start id=%s err=%v", id, err)
-		a.update(func() {
+		a.post(func() {
 			if done != nil {
 				done(err)
 			}
 			if err != nil {
 				s.Active = false
 				s.Err = err.Error()
-				return
-			}
-			if s.Active && s.TurnID == "" {
+				a.live.refreshThreads()
+			} else if s.Active && s.TurnID == "" {
 				s.TurnID = id
+			}
+			if s == a.current {
+				a.live.refreshTurn()
 			}
 		})
 	}()
@@ -1570,6 +1588,9 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 	if s != nil && turnID == "" {
 		turnID = s.TurnID
 	}
+	// Most item events only change the transcript. Publish controls after
+	// applying the entire event, and only for the visible conversation.
+	turnChanged := false
 	switch method {
 	case "account/rateLimits/updated":
 		var p struct {
@@ -1583,7 +1604,9 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 				a.usage.Secondary = p.RateLimits.Secondary
 			}
 			a.usageErr = ""
+			a.live.usage.refresh()
 		}
+		return
 	case "turn/started":
 		var p struct {
 			Turn struct {
@@ -1594,6 +1617,7 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		if s == nil {
 			return
 		}
+		wasActive := s.Active
 		s.Active = true
 		s.Err = ""
 		if p.Turn.ID != "" {
@@ -1603,6 +1627,10 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			s.TurnID = p.Turn.ID
 		}
 		s.started = time.Now()
+		if !wasActive {
+			a.live.refreshThreads()
+		}
+		turnChanged = true
 	case "turn/diff/updated":
 		var p struct{ Diff *string }
 		if s != nil && turnID != "" && json.Unmarshal(params, &p) == nil && p.Diff != nil {
@@ -1657,6 +1685,8 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		}
 		s.Info.UpdatedAt = time.Now()
 		a.touch(s.Info.ID)
+		a.live.refreshThreads()
+		turnChanged = true
 	case "agent/models":
 		if s == nil || s.Info.Agent != string(agentapi.KindDeepSeek) {
 			return
@@ -1669,8 +1699,10 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			s.sessionModels, s.sessionChoice = p.Models, engineChoice{Model: p.Model, Effort: p.Effort}
 			if a.current == s && a.agent == agentapi.KindDeepSeek {
 				a.models, a.model, a.effort = p.Models, p.Model, p.Effort
+				a.live.turn.refresh()
 			}
 		}
+		return
 	case "agent/catalog":
 		var p struct {
 			ThreadID string        `json:"threadId"`
@@ -1681,7 +1713,12 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 				a.catalogs = map[string]engineCatalog{}
 			}
 			a.catalogs[p.ThreadID] = p.Catalog
+			a.live.suggestions.refresh()
+			if a.settingsOpen {
+				a.refresh()
+			}
 		}
+		return
 	case "item/started", "item/completed":
 		var p struct {
 			Item     json.RawMessage `json:"item"`
@@ -1705,16 +1742,22 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 				a.refreshAgentChanges(s.Info.CWD, it)
 			}
 			a.queueAsyncForm(s, it)
+			if len(it.AsyncQuestions) > 0 || it.Kind == codex.KindUserMessage {
+				turnChanged = true
+			}
 			if it.Kind == codex.KindUserMessage {
 				a.resolveAsyncReply(s, it.Text)
 			}
 		}
 	case "item/agentMessage/delta":
 		a.appendDelta(s, params, turnID, codex.KindAgentMessage, "agent")
+		return
 	case "item/plan/delta":
 		a.appendDelta(s, params, turnID, codex.KindPlan, "plan")
+		return
 	case "item/commandExecution/outputDelta":
 		a.appendDelta(s, params, turnID, codex.KindCommand, "output")
+		return
 	case "item/mcpToolCall/progress":
 		var p struct {
 			ItemID  string `json:"itemId"`
@@ -1741,6 +1784,7 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		}
 	case "item/reasoning/summaryPartAdded":
 		// A new summary part begins; the next delta indexes it.
+		return
 	case "turn/plan/updated":
 		var p struct {
 			TurnID string               `json:"turnId"`
@@ -1751,6 +1795,7 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			return
 		}
 		s.Plan = p.Plan
+		turnChanged = true
 	case "thread/tokenUsage/updated":
 		var p struct {
 			TokenUsage struct {
@@ -1772,18 +1817,25 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			OutputTokens:  p.TokenUsage.Total.OutputTokens,
 			ContextWindow: p.TokenUsage.ModelContextWindow,
 		}
+		return
 	case "thread/name/updated":
 		var p struct {
 			Name string `json:"name"`
 		}
 		_ = json.Unmarshal(params, &p)
-		if s != nil && p.Name != "" {
+		if s != nil && p.Name != "" && s.Info.Name != p.Name {
 			s.Info.Name = p.Name
+			a.live.refreshThreads()
 		}
+		return
 	case "thread/archived":
 		a.markArchived(base.ThreadID)
+		a.refresh()
+		return
 	case "thread/unarchived":
 		a.markUnarchived(base.ThreadID)
+		a.live.refreshThreads()
+		return
 	case "error":
 		var p struct {
 			Error struct {
@@ -1795,6 +1847,8 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		if s != nil && p.Error.Message != "" && !p.WillRetry {
 			s.Err = p.Error.Message
 			s.Active = false
+			a.live.refreshThreads()
+			turnChanged = true
 		}
 	case "serverRequest/resolved":
 		var p struct {
@@ -1803,7 +1857,17 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		_ = json.Unmarshal(params, &p)
 		if id, err := p.RequestID.Int64(); err == nil {
 			a.removeApproval(id)
+			a.live.refreshTurn()
 		}
+		return
+	default:
+		return
+	}
+	if s != nil && s == a.current {
+		if turnChanged {
+			a.live.turn.refresh()
+		}
+		a.live.transcript.refresh()
 	}
 }
 
@@ -1817,7 +1881,19 @@ func (a *App) appendDelta(s *Session, params json.RawMessage, turnID string, kin
 	}
 	_ = json.Unmarshal(params, &p)
 	it := a.itemFor(s, p.ItemID, turnID, kind)
+	// Once a reply is visible, feed its existing Markdown stream. The first
+	// nonempty fragment still needs a row and may replace the waiting label.
+	streaming := (kind == codex.KindAgentMessage || kind == codex.KindPlan) &&
+		it.Kind == kind && !it.Complete && strings.TrimSpace(it.Text) != ""
 	it.AppendDelta(deltaType, p.Delta, 0)
+	if s != a.current {
+		return
+	}
+	if streaming {
+		a.live.reply.refresh()
+	} else {
+		a.live.transcript.refresh()
+	}
 }
 
 func (a *App) itemFor(s *Session, id, turnID string, kind codex.ItemKind) *codex.Item {
@@ -1956,6 +2032,7 @@ func (a *App) onRequestFrom(kind agentapi.Kind, req codex.ServerRequest) {
 		return
 	}
 	a.approvals = append(a.approvals, ap)
+	a.live.refreshTurn()
 }
 
 func (a *App) removeApproval(id int64) {
@@ -2061,7 +2138,7 @@ func (a *App) answer(ap *Approval, value string) {
 	ap.Busy = true
 	go func() {
 		err := cli.Respond(ap.ReqID, result)
-		a.update(func() {
+		a.post(func() {
 			if err == nil {
 				a.removeApproval(ap.ReqID)
 				a.addFormReply(s, turnID, ap.ReqID, replies)
@@ -2069,6 +2146,7 @@ func (a *App) answer(ap *Approval, value string) {
 				ap.Busy = false
 				a.setNotice("提交失败：" + err.Error())
 			}
+			a.live.refreshTurn()
 		})
 	}()
 }
@@ -2076,11 +2154,13 @@ func (a *App) answer(ap *Approval, value string) {
 func (a *App) setNotice(msg string) {
 	a.notice = msg
 	a.noticeAt = time.Now()
+	a.live.notice.refresh()
 	go func() {
 		time.Sleep(3200 * time.Millisecond)
-		a.update(func() {
+		a.post(func() {
 			if time.Since(a.noticeAt) >= 3200*time.Millisecond {
 				a.notice = ""
+				a.live.notice.refresh()
 			}
 		})
 	}()
@@ -2197,7 +2277,7 @@ func (a *App) windowContent() {
 	backdrop := design.Page
 	if c.Vibrancy().Peek() {
 		// Let only a hint of the system material show through the sidebar color.
-		backdrop = design.Page.Alpha(0.96)
+		backdrop = design.Page.Alpha(sidebarOpacity)
 	}
 	c.Root().Style(style.Background(backdrop))
 
@@ -2241,7 +2321,7 @@ func (a *App) windowContent() {
 			style.Radius(leftRadius, design.RadiusWindow, design.RadiusWindow, leftRadius),
 			style.BorderWidth(0, 1, 0, leftBorder), style.BorderColor(design.Line), style.Overflow(style.Clip))
 		main.Children(func() {
-			a.tabBar(bar)
+			a.live.tabs.show(func() { a.tabBar(bar) })
 			ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 				content := ui.Column().Style(style.Width(0), style.Grow(1), style.Background(design.Surface))
 				content.Children(func() {

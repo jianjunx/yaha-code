@@ -23,11 +23,12 @@ func (a *App) refreshUsage() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		limits, err := cli.ReadRateLimits(ctx)
-		a.update(func() {
+		a.post(func() {
 			if a.cli != cli {
 				return
 			}
 			a.usageBusy = false
+			defer a.live.usage.refresh()
 			if err != nil {
 				a.usageErr = shortErr(err.Error())
 				return

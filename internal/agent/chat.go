@@ -24,6 +24,20 @@ type chatList struct {
 	endRequested bool
 }
 
+// Several streaming updates can rebuild the list before a frame is drawn.
+// AtEnd on an unlaid replacement is false. Use the last presented scroll
+// position as a fallback. During a FollowAnimation the list is already
+// following the end while the painted scrollbar still trails behind.
+func (l *chatList) shouldFollowEnd() bool {
+	if l.endRequested || l.scroll == nil {
+		return true
+	}
+	if l.ListElement != nil && l.Valid() && ui.Untrack(l.AtEnd) {
+		return true
+	}
+	return ui.Untrack(l.scroll.MaxY)-ui.Untrack(l.scroll.Y) <= 1
+}
+
 func (l *chatList) ScrollToEnd() {
 	l.endRequested = true
 	if l.ListElement != nil && l.Valid() {
@@ -51,51 +65,10 @@ func (a *App) chat() {
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(design.Surface), style.Overflow(style.Clip)).Children(func() {
 		width := a.contentWidth()
 		inset := minf(28, width*.045)
-		groups := chatGroups(s)
-		if label := waitingLabel(s); label != "" && a.approvalFor(s.Info.ID) == nil {
-			groups = append(groups, chatGroup{key: "waiting:" + s.TurnID, loading: label})
-		}
-		bottom := float32(10)
 		// Size is published after layout. Start with the last measurement so
 		// incoming messages do not jump beneath the composer for one frame.
 		dockHeight := ui.NewSignal(s.chatDock.Bounds().H)
-		if ap := a.approvalFor(s.Info.ID); ap != nil && ap.Minimized && !s.WriterBusy {
-			bottom += 38
-		}
-		if len(s.Plan) > 0 {
-			bottom += 40
-		}
-
-		list := ui.List(groups, func(group chatGroup) string { return group.key }, func(group chatGroup, _ ui.ListRow) {
-			ui.Column().Style(style.Width(width), style.MaxWidth(style.Percent(100)), style.Padding(0, inset, 0, inset), style.AlignSelf(style.Center)).Children(func() {
-				switch {
-				case group.loading == waitingThinking || group.loading == waitingThinkingNext:
-					kit.ThinkingState(group.loading, s.started)
-				case group.loading != "":
-					kit.LoadingState(group.loading, s.started)
-				case len(group.files) > 0:
-					a.turnChangeSummary(s, group, width-2*inset)
-				case group.fold:
-					a.activityGroup(s, group)
-				default:
-					a.chatRow(s, group.items[0])
-				}
-			})
-		}).Style(style.Height(0), style.Grow(1), style.Width(style.Fill), style.Padding(24, 0, 0, 0), style.PaddingBottom(func() float32 { return bottom + dockHeight.Get() }), style.Gap(8), style.Justify(style.Start))
-		list.ScrollbarStyle(design.PaneScrollbar)
-		if s.list.FollowEnd && (s.list.ListElement == nil || ui.Untrack(s.list.AtEnd) || s.list.endRequested) {
-			s.list.scroll = nil
-			list.FollowEnd().FollowAnimation(ui.Smooth)
-		}
-		list.TrackScroll(scrollState(&s.list.scroll))
-		s.list.ListElement = list
-		if s.list.endRequested {
-			list.ScrollToEnd()
-			s.list.endRequested = false
-		}
-		if len(s.Items) == 0 && s.Loading {
-			ui.Row().Style(style.Position(style.Absolute), style.Top(24), style.Gap(8), style.Align(style.Center), style.Justify(style.Center), style.Width(style.Fill)).Children(func() { kit.LoadingState("正在载入任务…", time.Time{}) })
-		}
+		a.live.transcript.show(func() { a.transcript(s, width, inset, dockHeight) })
 		dock := ui.Column().Style(style.Position(style.Absolute), style.Bottom(0), style.Left(style.Percent(50)), style.Width(width), style.MaxWidth(style.Percent(100)), style.Padding(0, inset, 0, inset), style.ZIndex(1), style.TranslatePercent(-50, 0)).Ref(&s.chatDock)
 		ui.Watch(dock.Size().Get, func(size, _ ui.Size) {
 			if size.Height > 0 {
@@ -104,6 +77,57 @@ func (a *App) chat() {
 		})
 		dock.Children(func() { a.dockComposer(s) })
 	})
+}
+
+func (a *App) transcript(s *Session, width, inset float32, dockHeight *ui.Signal[float32]) {
+	groups := chatGroups(s)
+	if label := waitingLabel(s); label != "" && a.approvalFor(s.Info.ID) == nil {
+		groups = append(groups, chatGroup{key: "waiting:" + s.TurnID, loading: label})
+	}
+	bottom := float32(10)
+	if ap := a.approvalFor(s.Info.ID); ap != nil && ap.Minimized && !s.WriterBusy {
+		bottom += 38
+	}
+	if len(s.Plan) > 0 {
+		bottom += 40
+	}
+
+	list := ui.List(groups, func(group chatGroup) string { return group.key }, func(group chatGroup, _ ui.ListRow) {
+		ui.Column().Style(style.Width(width), style.MaxWidth(style.Percent(100)), style.Padding(0, inset, 0, inset), style.AlignSelf(style.Center)).Children(func() {
+			switch {
+			case group.loading == waitingThinking || group.loading == waitingThinkingNext:
+				kit.ThinkingState(group.loading, s.started)
+			case group.loading != "":
+				kit.LoadingState(group.loading, s.started)
+			case len(group.files) > 0:
+				a.turnChangeSummary(s, group, width-2*inset)
+			case group.fold:
+				a.activityGroup(s, group)
+			default:
+				a.chatRow(s, group.items[0])
+			}
+		})
+	}).Style(style.Height(0), style.Grow(1), style.Width(style.Fill), style.Padding(24, 0, 0, 0), style.PaddingBottom(func() float32 { return bottom + dockHeight.Get() }), style.Gap(8), style.Justify(style.Start))
+	list.ScrollbarStyle(design.PaneScrollbar)
+	if s.list.FollowEnd {
+		list.FollowEnd().FollowAnimation(ui.Smooth)
+		if s.list.shouldFollowEnd() {
+			s.list.scroll = nil
+		} else {
+			// Restore history now, but let the same list resume following
+			// when the reader scrolls back to the latest reply.
+			list.HoldPlace()
+		}
+	}
+	list.TrackScroll(scrollState(&s.list.scroll))
+	s.list.ListElement = list
+	if s.list.endRequested {
+		list.ScrollToEnd()
+		s.list.endRequested = false
+	}
+	if len(s.Items) == 0 && s.Loading {
+		ui.Row().Style(style.Position(style.Absolute), style.Top(24), style.Gap(8), style.Align(style.Center), style.Justify(style.Center), style.Width(style.Fill)).Children(func() { kit.LoadingState("正在载入任务…", time.Time{}) })
+	}
 }
 
 // contentWidth is the reading column: wide enough for code, never wider than
@@ -437,33 +461,39 @@ func (a *App) dockComposer(s *Session) {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - height, W: r.W, H: height}, design.Surface, 0)
 	})
 	dock.Children(func() {
-		if s.Err != "" || s.WriterBusy {
-			a.turnFooter(s)
-		}
-		a.composer()
-		ap := a.approvalFor(s.Info.ID)
-		if s.WriterBusy || ap == nil && len(s.Plan) == 0 {
-			return
-		}
-		ui.Column().Style(style.Position(style.Absolute), style.Bottom(style.Percent(100)), style.Margin(0, 0, -2, 0), style.Left(composerBarInset), style.Right(composerBarInset), style.Gap(6), style.ZIndex(1)).Children(func() {
-			if len(s.Plan) > 0 {
-				a.taskList(s)
-			}
-
-			if ap != nil {
-				if ap.Minimized {
-					ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
-						button := ui.ButtonBase().Style(style.Width(32), style.Height(32), style.Radius(design.RadiusControl), style.Cursor(style.CursorPointer)).
-							Label("展开表单").Tooltip("继续填写表单").Disabled(ap.Busy)
-						hoverSurface(button, design.OrangeTint, design.Hover, design.Hover2)
-						button.Children(func() { ui.Icon(kit.Chat).Style(style.FontSize(14), style.TextColor(design.Orange)) })
-						button.OnClick(a.action(func() { ap.Minimized = false }))
-					})
-				} else {
-					a.approvalCard(ap)
-				}
+		a.live.turn.show(func() {
+			if s.Err != "" || s.WriterBusy {
+				a.turnFooter(s)
 			}
 		})
+		a.composer()
+		a.live.turn.show(func() { a.turnControls(s) })
+	})
+}
+
+func (a *App) turnControls(s *Session) {
+	ap := a.approvalFor(s.Info.ID)
+	if s.WriterBusy || ap == nil && len(s.Plan) == 0 {
+		return
+	}
+	ui.Column().Style(style.Position(style.Absolute), style.Bottom(style.Percent(100)), style.Margin(0, 0, -2, 0), style.Left(composerBarInset), style.Right(composerBarInset), style.Gap(6), style.ZIndex(1)).Children(func() {
+		if len(s.Plan) > 0 {
+			a.taskList(s)
+		}
+
+		if ap != nil {
+			if ap.Minimized {
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					button := ui.ButtonBase().Style(style.Width(32), style.Height(32), style.Radius(design.RadiusControl), style.Cursor(style.CursorPointer)).
+						Label("展开表单").Tooltip("继续填写表单").Disabled(ap.Busy)
+					hoverSurface(button, design.OrangeTint, design.Hover, design.Hover2)
+					button.Children(func() { ui.Icon(kit.Chat).Style(style.FontSize(14), style.TextColor(design.Orange)) })
+					button.OnClick(a.action(func() { ap.Minimized = false }))
+				})
+			} else {
+				a.approvalCard(ap)
+			}
+		}
 	})
 }
 

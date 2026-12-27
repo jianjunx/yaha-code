@@ -872,7 +872,7 @@ func (a *App) tabContent() {
 	case TabThread:
 		a.chat()
 	case TabFile:
-		a.fileView(t)
+		a.live.file.show(func() { a.fileView(t) })
 	case TabDiff, TabTurnDiff:
 		a.diffTab(t)
 	case TabCommit:

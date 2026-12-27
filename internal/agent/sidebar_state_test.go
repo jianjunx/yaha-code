@@ -12,6 +12,7 @@ import (
 	"math"
 	"my-codex/internal/codex"
 	"my-codex/internal/design"
+	"my-codex/internal/workspace"
 )
 
 func TestSidebarProjectFoldsSurviveRestart(t *testing.T) {
@@ -300,5 +301,59 @@ func TestSidebarGlassBackdrop(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestSidebarHoverDuringStreaming(t *testing.T) {
+	a := New()
+	a.cwd = t.TempDir()
+	a.conn, a.panel, a.treeOpen, a.themeMode, a.collapsed = ConnReady, PanelExplorer, true, "light", false
+	a.current = a.ensureSession(codex.SessionInfo{ID: "stream", Name: "Working", CWD: a.cwd})
+	a.ensureSession(codex.SessionInfo{ID: "other", Name: "Earlier chat", CWD: a.cwd})
+	a.order, a.page = []string{"stream", "other"}, PageChat
+	a.tree[a.cwd] = []workspace.Entry{{Name: "alpha.go", Path: filepath.Join(a.cwd, "alpha.go")}}
+	a.onNotify("turn/started", json.RawMessage(`{"threadId":"stream","turn":{"id":"next"}}`))
+	tt := ui.NewTester(a.view, 1180, 720)
+	for _, label := range []string{"Earlier chat", "任务操作", "alpha.go"} {
+		t.Run(label, func(t *testing.T) {
+			if label == "任务操作" {
+				if err := tt.Hover("Earlier chat"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(300 * time.Millisecond)
+			}
+			r, ok := tt.Find(label)
+			if !ok {
+				t.Fatal("missing row")
+			}
+			x, y := int(r.X+4), int(r.Center().Y)
+			rest := tt.Image().RGBAAt(x, y)
+			tt.MoveTo(r.Center())
+			tt.Advance(300 * time.Millisecond)
+			hover := tt.Image().RGBAAt(x, y)
+			if rest == hover && label != "任务操作" {
+				t.Fatalf("row did not highlight: %+v %v", r, rest)
+			}
+			for _, burst := range []int{1, 3, 1} {
+				for range burst {
+					a.onNotify("item/agentMessage/delta", json.RawMessage(`{"threadId":"stream","turnId":"next","itemId":"reply","delta":"more text "}`))
+				}
+				if label == "alpha.go" && burst == 3 {
+					a.git = workspace.Status{Repo: true, Root: a.cwd, Untracked: []workspace.Change{{Path: label}}}
+					a.markChanges()
+					a.live.git.refresh()
+				}
+				tt.Frame()
+				if label == "alpha.go" && burst == 3 && !tt.HasText("U") {
+					t.Error("missing updated Git status")
+				}
+				if got := tt.Image().RGBAAt(x, y); got != hover {
+					t.Errorf("after %d deltas: background %v, want %v (rest %v)", burst, got, hover, rest)
+				}
+				if _, visible := tt.Find("任务操作"); visible != (label != "alpha.go") {
+					t.Error("unexpected visibility of chat actions")
+				}
+			}
+		})
 	}
 }
