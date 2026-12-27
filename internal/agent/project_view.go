@@ -203,6 +203,7 @@ func (a *App) stashProjectRuntime() {
 }
 
 func (a *App) prepareProjectView(path string) {
+	a.cancelCommitGeneration()
 	a.findSeq++
 	a.findBusy = false
 	a.gitEpoch++

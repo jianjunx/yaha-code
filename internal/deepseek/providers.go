@@ -53,9 +53,14 @@ func (c *Client) Predict(ctx context.Context, thread string, input PredictionInp
 	return result.Suggestion
 }
 
+type CommitInput struct {
+	Model, Instructions, Changes string
+}
+
 type ProviderRequest struct {
 	Action, Revision, Key string
 	Prediction            *PredictionInput `json:",omitempty"`
+	Commit                *CommitInput     `json:",omitempty"`
 	Provider              Provider
 }
 type ProviderResult struct {

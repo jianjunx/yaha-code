@@ -460,6 +460,13 @@ func TestHarnessLocalPrediction(t *testing.T) {
 			t.Error(r.URL.Path, body)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if body["system"] == "生成中文标题" {
+			if !strings.Contains(fmt.Sprint(body["messages"]), "+hello") {
+				t.Error("missing diff")
+			}
+			fmt.Fprint(w, `{"content":[{"type":"text","text":"新增问候语"}]}`)
+			return
+		}
 		select {
 		case requested <- fmt.Sprint(body["model"]):
 		default:
@@ -486,6 +493,11 @@ func TestHarnessLocalPrediction(t *testing.T) {
 	var choice []string
 	if json.Unmarshal([]byte(model), &choice) != nil || len(choice) != 2 || <-requested != choice[1] {
 		t.Fatal("prediction used a different model")
+	}
+	commit := CommitInput{Model: model, Instructions: "生成中文标题", Changes: "+hello"}
+	title, err := Providers(ctx, path, ProviderRequest{Action: "commit", Commit: &commit})
+	if err != nil || title.Suggestion != "新增问候语" {
+		t.Fatal("commit message", title, err)
 	}
 	input.Model = `["unknown","deepseek-v4-flash"]`
 	result, err := Providers(ctx, path, ProviderRequest{Action: "predict", Prediction: &input})

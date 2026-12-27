@@ -690,24 +690,42 @@ func (a *App) commitBox() {
 			return "提交信息（↵ 提交）"
 		}
 		draft := a.inputSignal(&a.commitDraft)
-		f := ui.TextInputBase(draft).
-			Placeholder(placeholder)
-		f.Style(s.FontSize(12), s.Height(30), s.Padding(0, 8, 0, 8), s.Radius(design.RadiusControl), s.Background(design.Surface), s.BorderWidth(1), s.BorderColor(design.LineStrong), s.TextColor(design.Text), s.PlaceholderColor(design.Ink3), s.Width(s.Fill))
-		f.OnTextKey(func(k ui.TextKey) bool {
-			switch k.Key {
-			case ui.KeyEnter:
-				a.commitDraft = k.Text()
-				a.commit()
-				a.refresh()
-				return true
-			case ui.KeyEscape:
-				k.SetText("")
-				a.commitDraft = ""
-				return true
-			}
-			return false
+		ui.Row().Style(s.Height(30), s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 2, 0, 8), s.Gap(3),
+			s.Radius(design.RadiusControl), s.Background(design.Surface), s.BorderWidth(1), s.BorderColor(design.LineStrong),
+			s.FocusWithin(s.BorderColor(design.Focus))).Children(func() {
+			f := ui.TextInputBase(draft).Placeholder(placeholder)
+			f.Style(s.FontSize(12), s.Height(28), s.Width(0), s.Grow(1), s.TextColor(design.Text), s.PlaceholderColor(design.Ink3))
+			f.OnChange(a.cancelCommitGeneration)
+			ui.Watch(f.Composing, func(marked, _ bool) {
+				if marked {
+					a.cancelCommitGeneration()
+				}
+			})
+			f.OnTextKey(func(k ui.TextKey) bool {
+				switch k.Key {
+				case ui.KeyEnter:
+					a.commitDraft = k.Text()
+					a.commit()
+					a.refresh()
+					return true
+				case ui.KeyEscape:
+					if a.commitGen != nil {
+						a.cancelCommitGeneration()
+						return true
+					}
+					k.SetText("")
+					a.commitDraft = ""
+					return true
+				}
+				return false
+			})
+			ui.Dynamic(func() {
+				a.live.commitMessage.read()
+				a.live.git.read()
+				a.generateCommitButton()
+			})
 		})
-		ui.Dynamic(func() { draft.Get(); a.live.git.read(); a.commitButton() })
+		ui.Dynamic(func() { draft.Get(); a.live.git.read(); a.live.commitMessage.read(); a.commitButton() })
 	})
 }
 
@@ -747,7 +765,7 @@ func (a *App) commitButton() {
 // canCommit reports whether the box has what a commit needs: somewhere
 // to put the message, and something to record — staged, or ready to stage.
 func (a *App) canCommit() bool {
-	return a.git.Repo && a.git.Dirty() && strings.TrimSpace(a.commitDraft) != "" && !a.gitBusy
+	return a.commitGen == nil && a.git.Repo && a.git.Dirty() && strings.TrimSpace(a.commitDraft) != "" && !a.gitBusy
 }
 
 func (a *App) commit() {

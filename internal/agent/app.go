@@ -356,6 +356,7 @@ type App struct {
 	// brings down as a local branch.
 	remotes     []string
 	commitDraft string
+	commitGen   *commitGeneration
 	// findFocus asks the replacement field to take the keyboard once, in
 	// the frame the chevron unfolds it.
 	findFocus bool
@@ -588,6 +589,7 @@ func Run() error {
 		// The snapshot is taken while the page still exists, and written
 		// before the process goes: an async save would not get a turn.
 		a.dismissPrediction()
+		a.cancelCommitGeneration()
 		a.saveState()
 		if a.watchCancel != nil {
 			a.watchCancel()
