@@ -48,23 +48,25 @@ func (c *Client) SetPreferences(prefs agentapi.Preferences) {
 // sessionProc is one CLI process serving one conversation. It stays up
 // between turns, so a follow-up costs no cold start.
 type sessionProc struct {
-	threadID  string
-	mcpConfig string
-	path      string
-	dir       string
-	env       []string
+	threadID    string
+	suggestions bool
+	mcpConfig   string
+	path        string
+	dir         string
+	env         []string
 
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	stdout io.Reader
 	exit   chan struct{}
 
-	mu     sync.Mutex
-	turn   string
-	model  string
-	opts   codex.ThreadOptions
-	resume bool
-	broken bool
+	mu             sync.Mutex
+	turn           string
+	suggestionTurn string
+	model          string
+	opts           codex.ThreadOptions
+	resume         bool
+	broken         bool
 	// lastUsed is when a turn last went through this process, for the idle
 	// sweep that keeps a window with many conversations from holding one
 	// CLI process each forever.
@@ -103,9 +105,10 @@ func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionPr
 	p := c.procs[threadID]
 	stage := c.settings[threadID]
 	mcpConfig := c.mcpConfig
+	suggestions := c.supportsSuggestions && c.preferences.SuggestionsEnabled(agentapi.KindClaude)
 	c.mu.Unlock()
 
-	if p != nil && p.mcpConfig == mcpConfig && p.usableFor(opts) {
+	if p != nil && p.mcpConfig == mcpConfig && p.suggestions == suggestions && p.usableFor(opts) {
 		return p, nil
 	}
 	if p != nil {
@@ -127,18 +130,19 @@ func (c *Client) ensureProc(threadID string, opts codex.TurnOptions) (*sessionPr
 	stage.Permission = opts.Permission
 
 	p = &sessionProc{
-		threadID:  threadID,
-		mcpConfig: mcpConfig,
-		path:      c.path,
-		dir:       stage.CWD,
-		env:       c.launchEnv(),
-		model:     opts.Model,
-		opts:      stage,
-		tools:     map[string]*toolState{},
-		msgs:      map[string]*msgState{},
-		items:     map[string]*codex.Item{},
-		stderr:    &lineBuffer{max: 8 << 10},
-		lastUsed:  time.Now(),
+		threadID:    threadID,
+		mcpConfig:   mcpConfig,
+		suggestions: suggestions,
+		path:        c.path,
+		dir:         stage.CWD,
+		env:         c.launchEnv(),
+		model:       opts.Model,
+		opts:        stage,
+		tools:       map[string]*toolState{},
+		msgs:        map[string]*msgState{},
+		items:       map[string]*codex.Item{},
+		stderr:      &lineBuffer{max: 8 << 10},
+		lastUsed:    time.Now(),
 	}
 	if path, err := transcriptPath(threadID, stage.CWD); err == nil {
 		if st, err := os.Stat(path); err == nil && st.Size() > 0 {
@@ -216,6 +220,9 @@ func (p *sessionProc) args() []string {
 		// A subagent's own words are worth showing: they explain what the
 		// tool that spawned it is doing, and nothing else reports them.
 		"--forward-subagent-text",
+	}
+	if p.suggestions {
+		args = append(args, "--prompt-suggestions", "true")
 	}
 	if p.resume {
 		args = append(args, "--resume", p.threadID)

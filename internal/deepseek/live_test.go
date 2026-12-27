@@ -435,3 +435,61 @@ func TestHarnessLocalPlugins(t *testing.T) {
 	check(PluginRequest{Action: "list"}, true)
 	check(PluginRequest{Action: "toggle", Target: id}, false)
 }
+
+func TestHarnessLocalPrediction(t *testing.T) {
+	path := os.Getenv("YAHA_TEST_DSH")
+	if path == "" {
+		t.Skip("set YAHA_TEST_DSH")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DSH_HOME", home)
+	t.Setenv("DEEPSEEK_API_KEY", "local-test")
+	requested := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path != "/v1/messages" || r.Header.Get("x-api-key") != "local-test" || body["tools"] != nil || body["max_tokens"] != float64(96) {
+			t.Error(r.URL.Path, body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		select {
+		case requested <- fmt.Sprint(body["model"]):
+		default:
+			t.Error("duplicate prediction request")
+		}
+		fmt.Fprint(w, `{"content":[{"type":"text","text":"运行测试"}]}`)
+	}))
+	defer server.Close()
+	t.Setenv("DEEPSEEK_BASE_URL", server.URL)
+	cwd := t.TempDir()
+	c := newClient(path, cwd, t.TempDir())
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	info, err := c.StartThread(ctx, codex.ThreadOptions{CWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := find(c.sessions[info.ID], "model").CurrentValue
+	input := PredictionInput{Model: model, User: "修复", Reply: "已修复"}
+	if got := c.Predict(ctx, info.ID, input); got != "运行测试" {
+		t.Fatalf("model=%q, before=%v after=%v suggestion=%q", model, c.config, configStamp(), got)
+	}
+	var choice []string
+	if json.Unmarshal([]byte(model), &choice) != nil || len(choice) != 2 || <-requested != choice[1] {
+		t.Fatal("prediction used a different model")
+	}
+	input.Model = `["unknown","deepseek-v4-flash"]`
+	result, err := Providers(ctx, path, ProviderRequest{Action: "predict", Prediction: &input})
+	if err != nil || result.Suggestion != "" {
+		t.Fatal("unexpected provider fallback", result, err)
+	}
+}

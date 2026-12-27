@@ -10,6 +10,7 @@ import (
 // them. Replacing the window also disposes native text input (including
 // marked text), pointer capture and any open menus.
 type liveViews struct {
+	prediction                                        region
 	transcript, reply, turn, threads, usage, notice   region
 	tree, git, file, tabs, suggestions, hooks, search region
 }

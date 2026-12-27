@@ -159,6 +159,7 @@ func (a *App) snapshotProjectView() *projectViewState {
 }
 
 func (a *App) applyProjectView(view *projectViewState) {
+	a.dismissPrediction()
 	a.composition = composerBuffer{}
 	if view == nil {
 		view = &projectViewState{Panel: "none", LastPanel: "explorer", PanelWidth: 306, SidebarWidth: defaultSidebarWidth,

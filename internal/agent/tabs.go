@@ -332,6 +332,9 @@ func (a *App) activateTab(i int) {
 	}
 	a.tabIndex = i
 	t := &a.tabs[i]
+	if t.Kind != TabThread || t.S != a.current {
+		a.dismissPrediction()
+	}
 	// VSCode opens a file with its editor focused. The request is kept by
 	// key, not by tab address: the strip is a slice, and a load finishing
 	// or a tab closing would otherwise move the tab out from under it.

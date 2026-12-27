@@ -56,7 +56,11 @@ func (a *App) mdOptions(s *Session) *markdown.Options {
 	if s.md.Theme == nil || s.mdDark != design.DarkMode() {
 		s.mdDark = design.DarkMode()
 		s.md.Theme = a.mdTheme()
-		s.md.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
+		s.md.Reveal = &markdown.Reveal{
+			Unit:    markdown.ByWord,
+			CatchUp: 110 * time.Millisecond,
+			Fade:    140 * time.Millisecond,
+		}
 	}
 	return &s.md
 }
@@ -124,7 +128,6 @@ func (a *App) agentRow(s *Session, it *codex.Item) {
 	}
 	col := ui.Column().Style(style.Width(style.Fill), style.Padding(4, 0, 8, 0))
 
-	col.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Ease: design.CurveOut, Duration: design.Base * time.Millisecond}}), style.Enter(style.Y(8), style.Opacity(0)))
 	options := *a.mdOptions(s)
 	theme := *options.Theme
 	width := a.contentWidth()
@@ -156,12 +159,22 @@ func (a *App) agentRow(s *Session, it *codex.Item) {
 		}
 		if it.Complete {
 			markdown.View(it.Text, &options)
-		} else {
-			markdown.Stream(func() string {
-				a.live.reply.read()
-				return it.Text
-			}, false, &options)
+			return
 		}
+		// Seed a remounted stream with its existing text already shown.
+		// Only a newly arrived reply should animate from the first word.
+		existing := len(it.Text)
+		if s.list.newReply == it {
+			s.list.newReply = nil
+			existing = 0
+		}
+		if ui.Untrack(c.Preferences).ReduceMotion {
+			options.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
+		}
+		markdown.Stream(func() string {
+			a.live.reply.read()
+			return it.Text
+		}, func() bool { return len(it.Text) == existing }, &options)
 	})
 }
 

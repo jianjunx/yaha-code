@@ -10,6 +10,7 @@ import (
 
 // event is one line of the CLI's stream-json output.
 type event struct {
+	Suggestion        string                      `json:"suggestion"`
 	Type              string                      `json:"type"`
 	Subtype           string                      `json:"subtype"`
 	SessionID         string                      `json:"session_id"`
@@ -162,6 +163,20 @@ func (c *Client) handleEvent(p *sessionProc, ev event) {
 		c.handleAssistant(p, ev)
 	case "user":
 		c.handleUser(p, ev)
+	case "prompt_suggestion":
+		// This message has no turn ID. Only associate it with a finished turn
+		// while the process is idle, never with a subsequent or queued prompt.
+		if !p.suggestions || ev.ParentToolUseID != "" || ev.SessionID != "" && ev.SessionID != p.threadID {
+			return
+		}
+		p.mu.Lock()
+		turn := p.suggestionTurn
+		p.suggestionTurn = ""
+		p.mu.Unlock()
+		if turn != "" {
+			c.notifyf("thread/prediction/updated", map[string]any{"threadId": p.threadID, "sourceTurnId": turn,
+				"result": map[string]string{"type": "completed", "text": ev.Suggestion}})
+		}
 	case "result":
 		c.handleResult(p, ev)
 	case "control_request":
@@ -185,6 +200,7 @@ func (c *Client) currentTurn(p *sessionProc) string {
 	p.mu.Lock()
 	if p.turn == "" {
 		p.turn = newUUID()
+		p.suggestionTurn = ""
 	}
 	turn = p.turn
 	p.mu.Unlock()
@@ -362,6 +378,7 @@ func (c *Client) handleResult(p *sessionProc, ev event) {
 	p.mu.Lock()
 	turn := p.turn
 	p.turn = ""
+	p.suggestionTurn = turn
 	// A tool the turn never finished would keep spinning on the page, since
 	// the maps that hold it are about to go: close those items first.
 	var unfinished []*codex.Item

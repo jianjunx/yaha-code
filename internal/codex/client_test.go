@@ -48,6 +48,15 @@ func fakeServer() {
 			send(map[string]any{"id": *msg.ID, "result": map[string]any{
 				"userAgent": "fake", "platformFamily": "unix", "platformOs": "macos",
 			}})
+		case "thread/prediction/request":
+			var params map[string]string
+			_ = json.Unmarshal(msg.Params, &params)
+			if params["threadId"] != "chat" || params["sourceTurnId"] != "turn" {
+				send(map[string]any{"id": *msg.ID, "error": map[string]any{"code": -32602, "message": "invalid prediction IDs"}})
+				continue
+			}
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{}})
+			notify("thread/prediction/updated", map[string]any{"threadId": "chat", "sourceTurnId": "turn", "result": map[string]string{"type": "completed", "text": "try it"}})
 		case "thread/list":
 			send(map[string]any{"id": *msg.ID, "result": map[string]any{"data": []any{
 				map[string]any{"id": "same-id", "name": "Same title", "updatedAt": 300},
@@ -378,5 +387,30 @@ func TestTurnInputIncludesDollarReferences(t *testing.T) {
 		if part["type"] != ref.Type || part["name"] != ref.Name || part["path"] != ref.Path {
 			t.Fatalf("invalid reference: %v", part)
 		}
+	}
+}
+
+func TestRequestPrediction(t *testing.T) {
+	t.Setenv("MYCODEX_FAKE_SERVER", "1")
+	c, err := Start(Options{Path: os.Args[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	updated := make(chan struct{}, 1)
+	c.Notify = func(method string, _ json.RawMessage) {
+		if method == "thread/prediction/updated" {
+			updated <- struct{}{}
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err = c.RequestPrediction(ctx, "chat", "turn"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-updated:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }

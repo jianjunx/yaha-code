@@ -30,12 +30,37 @@ type Provider struct {
 	Models                          []ProviderModel
 	Inherited, Stored, Shadowed     bool
 }
+type PredictionInput struct {
+	Model, User, Reply string
+}
+
+// Predict uses the provider that handled this turn. If the ACP connection
+// or provider configuration changed, skip the request instead of rerouting it.
+func (c *Client) Predict(ctx context.Context, thread string, input PredictionInput) string {
+	if !c.op.TryLock() {
+		return ""
+	}
+	model := find(c.sessions[thread], "model").CurrentValue
+	stamp := c.config
+	c.op.Unlock()
+	if model == "" || model != input.Model || stamp != configStamp() {
+		return ""
+	}
+	result, err := Providers(ctx, c.path, ProviderRequest{Action: "predict", Prediction: &input})
+	if err != nil {
+		return ""
+	}
+	return result.Suggestion
+}
+
 type ProviderRequest struct {
 	Action, Revision, Key string
+	Prediction            *PredictionInput `json:",omitempty"`
 	Provider              Provider
 }
 type ProviderResult struct {
 	Revision, Error, Message string
+	Suggestion               string
 	Models                   []ProviderModel
 	Providers                []Provider
 	Builtins                 []string

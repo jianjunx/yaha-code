@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -37,16 +38,17 @@ type Client struct {
 	dir  string
 	env  []string
 
-	mu          sync.Mutex
-	preferences agentapi.Preferences
-	mcpConfig   string
-	saveMu      sync.Mutex
-	procs       map[string]*sessionProc
-	settings    map[string]codex.ThreadOptions
-	controls    map[int64]pendingControl
-	rules       map[string][]sessionRule
-	nextReq     atomic.Int64
-	closed      bool
+	mu                  sync.Mutex
+	preferences         agentapi.Preferences
+	supportsSuggestions bool
+	mcpConfig           string
+	saveMu              sync.Mutex
+	procs               map[string]*sessionProc
+	settings            map[string]codex.ThreadOptions
+	controls            map[int64]pendingControl
+	rules               map[string][]sessionRule
+	nextReq             atomic.Int64
+	closed              bool
 
 	notify  func(string, json.RawMessage)
 	request func(codex.ServerRequest)
@@ -103,6 +105,13 @@ func (c *Client) Initialize(ctx context.Context, info codex.ClientInfo) error {
 	if Version(c.path) == "" {
 		return errors.New("Claude Code CLI 无法运行：" + c.path)
 	}
+	// Older CLIs reject an unknown launch flag and would fail the entire turn.
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	help, _ := exec.CommandContext(probe, c.path, "--help").Output()
+	c.mu.Lock()
+	c.supportsSuggestions = strings.Contains(string(help), "--prompt-suggestions")
+	c.mu.Unlock()
 	return nil
 }
 
@@ -385,6 +394,7 @@ func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts code
 	turnID := newUUID()
 	p.mu.Lock()
 	p.turn = turnID
+	p.suggestionTurn = ""
 	p.lastUsed = time.Now()
 	p.mu.Unlock()
 	c.notifyf("turn/started", map[string]any{

@@ -164,6 +164,7 @@ func (a *App) composerWithHeader(header func()) {
 
 		ui.Box().Style(style.Padding(12, 12, 4, 12)).Children(func() {
 			ta := a.composerEditor()
+			a.live.prediction.show(a.predictionPreview)
 			outer.Style(style.FocusWithin(style.BorderColor(design.Focus)))
 			if a.focusComposer {
 				a.focusComposer = false
@@ -262,6 +263,7 @@ func (a *App) pasteImage(services *ui.Context) bool {
 		a.setNotice("写入临时文件失败：" + err.Error())
 		return true
 	}
+	a.dismissPrediction()
 	a.attachments = append(a.attachments, Attachment{Path: f.Name(), Name: "粘贴的图片", Image: true, Preview: preview})
 	return true
 }

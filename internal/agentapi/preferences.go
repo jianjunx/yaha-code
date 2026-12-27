@@ -3,8 +3,17 @@ package agentapi
 // Preferences are user-owned additions to a single engine. Published slices
 // are immutable so a running client and the state writer can share a snapshot.
 type Preferences struct {
-	Models  []ModelEntry `json:"models,omitempty"`
-	Servers []MCPServer  `json:"servers,omitempty"`
+	PromptSuggestions *bool        `json:"promptSuggestions,omitempty"`
+	Models            []ModelEntry `json:"models,omitempty"`
+	Servers           []MCPServer  `json:"servers,omitempty"`
+}
+
+// Native suggestions are on by default. Harness needs a separate paid request.
+func (p Preferences) SuggestionsEnabled(kind Kind) bool {
+	if p.PromptSuggestions != nil {
+		return *p.PromptSuggestions
+	}
+	return kind == KindCodex || kind == KindClaude
 }
 
 type ModelEntry struct {

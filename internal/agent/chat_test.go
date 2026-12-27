@@ -836,3 +836,46 @@ func TestStreamingReplyResumesFollowingAfterScroll(t *testing.T) {
 		t.Fatalf("lost the end after returning: %v / %v", s.list.scroll.Y(), s.list.scroll.MaxY())
 	}
 }
+
+func TestStreamingReplyReveal(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reduce-motion-%t", reduced), func(t *testing.T) {
+			a := New()
+			a.collapsed, a.panel = true, PanelNone
+			s := a.ensureSession(codex.SessionInfo{ID: "chat"})
+			a.current = s
+			s.Active, s.TurnID = true, "turn"
+			tt := ui.NewTesterWith(a.mount(a.chat), 780, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+			shown := func() int { return strings.Count(strings.Join(tt.Texts(), ""), "梅") }
+			add := func() {
+				a.onNotify("item/agentMessage/delta", json.RawMessage(`{"threadId":"chat","itemId":"message","delta":"`+strings.Repeat("梅", 48)+`"}`))
+				tt.Frame()
+			}
+			for _, start := range []int{0, 48} {
+				add()
+				if got := strings.Count(s.index["message"].Text, "梅"); got != start+48 {
+					t.Fatalf("buffered model text: %d", got)
+				}
+				tt.Advance(50 * time.Millisecond)
+				if n := shown(); reduced && n != start+48 || !reduced && (n <= start || n >= start+48) {
+					t.Fatalf("after burst starting at %d, visible characters = %d", start, n)
+				}
+				tt.Advance(450 * time.Millisecond)
+				if n := shown(); n != start+48 {
+					t.Fatalf("failed to catch up: %d", n)
+				}
+				tt.Resize(float32(740+start), 600)
+				tt.Frame()
+				if n := shown(); n != start+48 {
+					t.Fatalf("replayed existing text on resize: %d", n)
+				}
+			}
+			add()
+			a.onNotify("item/completed", json.RawMessage(`{"threadId":"chat","item":{"id":"message","type":"agentMessage","text":"`+strings.Repeat("梅", 144)+`"}}`))
+			tt.Frame()
+			if n := shown(); n != 144 {
+				t.Fatalf("missing final text: %d", n)
+			}
+		})
+	}
+}

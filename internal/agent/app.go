@@ -200,6 +200,7 @@ type App struct {
 
 	// The composer keeps inline references in the draft and pasted images separately.
 	composition     composerBuffer
+	prediction      *promptPrediction
 	linkPreviews    map[string]*sitePreview
 	previewRequests int
 	attachments     []Attachment
@@ -586,6 +587,7 @@ func Run() error {
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		// The snapshot is taken while the page still exists, and written
 		// before the process goes: an async save would not get a turn.
+		a.dismissPrediction()
 		a.saveState()
 		if a.watchCancel != nil {
 			a.watchCancel()
@@ -935,6 +937,7 @@ func (a *App) newThread() {
 }
 
 func (a *App) resetThread() {
+	a.dismissPrediction()
 	a.composition = composerBuffer{}
 	a.taskProjectOpen = false
 	a.agentPickerOpen = false
@@ -1234,6 +1237,7 @@ func (a *App) send() {
 		s != nil && (s.Loading || s.WriterBusy || s.Active && s.TurnID == "") {
 		return
 	}
+	a.dismissPrediction()
 	opts := a.turnOptions(a.attachmentImages())
 	prompt, references := composerPrompt(text)
 	opts.References = references
@@ -1575,6 +1579,10 @@ func (a *App) debugf(format string, args ...any) {
 }
 
 func (a *App) onNotify(method string, params json.RawMessage) {
+	if method == "thread/prediction/updated" {
+		a.predictionUpdated(params)
+		return
+	}
 	if debugLog {
 		a.debugf("notify %s %s", method, truncateJSON(params))
 	}
@@ -1617,6 +1625,9 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		if s == nil {
 			return
 		}
+		if a.current == s {
+			a.dismissPrediction()
+		}
 		wasActive := s.Active
 		s.Active = true
 		s.Err = ""
@@ -1648,6 +1659,7 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		if err != nil || turn.ID == "" {
 			return
 		}
+		wasCurrent := s.Active && s.TurnID == turn.ID
 		if s.TurnID == "" || s.TurnID == turn.ID {
 			if turn.Duration == 0 && !s.started.IsZero() {
 				turn.Duration = time.Since(s.started)
@@ -1679,6 +1691,9 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			}
 		}
 		s.finishTurn(turn.ID, turn.Status, turn.Duration)
+		if wasCurrent && turn.Status == "completed" && turn.Error == "" {
+			a.predictNext(s, turn.ID)
+		}
 		if root := a.workdir(); filepath.IsAbs(root) && inside(root, s.Info.CWD) {
 			a.refreshWorkspaceFiles()
 			a.refreshGit()
@@ -1883,8 +1898,8 @@ func (a *App) appendDelta(s *Session, params json.RawMessage, turnID string, kin
 	it := a.itemFor(s, p.ItemID, turnID, kind)
 	// Once a reply is visible, feed its existing Markdown stream. The first
 	// nonempty fragment still needs a row and may replace the waiting label.
-	streaming := (kind == codex.KindAgentMessage || kind == codex.KindPlan) &&
-		it.Kind == kind && !it.Complete && strings.TrimSpace(it.Text) != ""
+	reply := (kind == codex.KindAgentMessage || kind == codex.KindPlan) && it.Kind == kind && !it.Complete
+	streaming := reply && strings.TrimSpace(it.Text) != ""
 	it.AppendDelta(deltaType, p.Delta, 0)
 	if s != a.current {
 		return
@@ -1892,6 +1907,10 @@ func (a *App) appendDelta(s *Session, params json.RawMessage, turnID string, kin
 	if streaming {
 		a.live.reply.refresh()
 	} else {
+		// Don't queue an entrance for a reply arriving off screen.
+		if reply && s.list.ListElement != nil && s.list.Valid() && s.list.shouldFollowEnd() {
+			s.list.newReply = it
+		}
 		a.live.transcript.refresh()
 	}
 }
@@ -2195,6 +2214,9 @@ func (a *App) branch() string {
 }
 
 func (a *App) windowContent() {
+	if p := a.prediction; p != nil && !a.canPredict(p.session) {
+		a.dismissPrediction()
+	}
 	// The tokens are swapped in place before the frame builds, so every
 	// component reads the palette of this mode without knowing about it.
 	c := ui.Current()

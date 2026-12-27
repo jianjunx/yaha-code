@@ -224,6 +224,12 @@ func (c *Client) connect(ctx context.Context, mode, team string) error {
 	c.images = hello.AgentCapabilities.PromptCapabilities.Image
 	c.sessions = map[string][]option{}
 	c.mode, c.team, c.permissionDir = mode, team, dir
+	// On first launch Harness creates its ACP patch and package manifest
+	// during initialization. Those files already belong to this connection.
+	if current[1] == (stamp{}) && current[4] == (stamp{}) {
+		initialized := configStamp()
+		current[1], current[4] = initialized[1], initialized[4]
+	}
 	c.config = current
 	c.conn = conn
 	return nil

@@ -157,6 +157,8 @@ func linkifyPaste(text string) string {
 	return b.String()
 }
 
+const composerPlaceholder = "想要说点什么？"
+
 func (a *App) prepareComposer() {
 	a.restoreComposerSkills()
 	// Previous releases stored referenced files above the text.
@@ -177,7 +179,7 @@ func (a *App) prepareComposer() {
 		Buffer: editor.NewBuffer(a.draft), Font: editor.Font{Family: design.Sans, Size: design.SizeBase}, LineHeight: 1.65,
 		SoftWrap: true, LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true, NoAutoClose: true,
 		NoIndentGuides: true, NoScrollPastEnd: true, NoScrollbars: true, Whitespace: editor.WhitespaceNone,
-		Label: "描述你要做的事", Placeholder: "想要说点什么？",
+		Label: "描述你要做的事", Placeholder: composerPlaceholder,
 	}
 	st.Select(len(a.draft), len(a.draft))
 	*b = composerBuffer{editor: st, project: a.workdir(), synced: a.draft, version: st.Buffer.Version(), caret: st.Cursor(), needsLayout: true}
@@ -216,6 +218,7 @@ func (a *App) selectComposerToken(prefix string) {
 }
 
 func (a *App) insertComposer(text string) {
+	a.dismissPrediction()
 	a.prepareComposer()
 	b := &a.composition
 	b.editor.Insert(text)
@@ -293,6 +296,9 @@ func (a *App) composerEditor() ui.Element {
 			b.changed()
 			return true
 		}
+		if a.predictionKey(ev.Key, ev.Mods) {
+			return true
+		}
 		if ev.Key == ui.KeyEnter {
 			switch ev.Mods {
 			case 0:
@@ -334,6 +340,7 @@ func (a *App) composerEditor() ui.Element {
 		}
 		if b.version != st.Buffer.Version() || b.caret != st.Cursor() {
 			if b.version != st.Buffer.Version() {
+				a.dismissPrediction()
 				a.draft = st.Buffer.String()
 				b.synced = a.draft
 				b.version = st.Buffer.Version()

@@ -667,3 +667,11 @@ func (u TokenUsage) String() string {
 		return fmt.Sprint(n)
 	}
 }
+
+// RequestPrediction only acknowledges the request. The optional suggestion
+// arrives separately in thread/prediction/updated.
+func (c *Client) RequestPrediction(ctx context.Context, threadID, turnID string) error {
+	return c.Call(ctx, "thread/prediction/request", map[string]string{
+		"threadId": threadID, "sourceTurnId": turnID,
+	}, nil)
+}

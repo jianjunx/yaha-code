@@ -20,6 +20,7 @@ import (
 type chatList struct {
 	*ui.ListElement[chatGroup, string]
 	scroll       *ui.ScrollState
+	newReply     *codex.Item
 	FollowEnd    bool
 	endRequested bool
 }
@@ -110,7 +111,8 @@ func (a *App) transcript(s *Session, width, inset float32, dockHeight *ui.Signal
 	}).Style(style.Height(0), style.Grow(1), style.Width(style.Fill), style.Padding(24, 0, 0, 0), style.PaddingBottom(func() float32 { return bottom + dockHeight.Get() }), style.Gap(8), style.Justify(style.Start))
 	list.ScrollbarStyle(design.PaneScrollbar)
 	if s.list.FollowEnd {
-		list.FollowEnd().FollowAnimation(ui.Smooth)
+		// Settle between line wraps without bouncing or trailing fast replies.
+		list.FollowEnd().FollowAnimation(ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond}})
 		if s.list.shouldFollowEnd() {
 			s.list.scroll = nil
 		} else {

@@ -169,6 +169,23 @@ func (a *App) agentSettings(kind agentapi.Kind) {
 			ui.Text(path).Style(s.Font(design.Mono), s.FontSize(design.SizeSM), s.TextColor(design.Ink2)).Selectable()
 		}
 	})
+	settingsCard(kit.Sparkle, "对话输入", nil, func() {
+		hint := "使用原生预测，可能计入用量"
+		if kind == dshKind {
+			hint = "向当前模型额外发送本轮对话片段，消耗额度"
+		}
+		a.settingsSwitch("预测下一条输入", hint, a.preferences[kind].SuggestionsEnabled(kind), func(on bool) {
+			prefs := a.preferences[kind]
+			prefs.PromptSuggestions = &on
+			a.preferences[kind] = prefs
+			a.applyPreferences(kind)
+			if !on && a.prediction != nil && a.prediction.kind == kind {
+				a.dismissPrediction()
+			}
+			a.saveState()
+		})
+		ui.Text("回复结束后在空输入框中显示建议，按 Tab 填入，按 Esc 忽略。").Style(s.FontSize(design.SizeSM), s.TextColor(design.Ink2))
+	})
 }
 
 func (a *App) agentPermissionSettings(kind agentapi.Kind) {
