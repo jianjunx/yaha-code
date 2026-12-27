@@ -193,7 +193,7 @@ func (a *App) applyWorkspaceHints(events []mygo.FileEvent) {
 	root := a.workdir()
 	dirs := map[string]bool{}
 	files := map[int]bool{}
-	fullGit := false
+	fullGit, contentChanged := false, false
 	for _, event := range events {
 		relative := filepath.ToSlash(filepath.Clean(event.Path))
 		// A root hint can absorb hints from .git in the same batch.
@@ -204,6 +204,7 @@ func (a *App) applyWorkspaceHints(events []mygo.FileEvent) {
 			fullGit = true
 			continue
 		}
+		contentChanged = true
 		changed := filepath.Join(root, relative)
 		for i := range a.tabs {
 			if t := &a.tabs[i]; t.Kind == TabFile && inside(changed, t.Path) {
@@ -227,6 +228,9 @@ func (a *App) applyWorkspaceHints(events []mygo.FileEvent) {
 			a.hookReview = nil
 			a.live.hooks.refresh()
 		}
+	}
+	if contentChanged {
+		a.queueFindRefresh()
 	}
 	for i := range files {
 		a.loadFile(&a.tabs[i])

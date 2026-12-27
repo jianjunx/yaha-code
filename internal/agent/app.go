@@ -329,6 +329,8 @@ type App struct {
 	findRes          workspace.Result
 	findBusy         bool
 	findSeq          int
+	findCancel       context.CancelFunc
+	findRefresh      *time.Timer
 	findFolded       map[string]bool
 	findFiltersOpen  bool
 	findReplace      string
@@ -592,6 +594,7 @@ func Run() error {
 		// before the process goes: an async save would not get a turn.
 		a.dismissPrediction()
 		a.cancelCommitGeneration()
+		a.cancelFind()
 		a.saveState()
 		if a.watchCancel != nil {
 			a.watchCancel()
@@ -855,9 +858,6 @@ func (a *App) connect() {
 				if _, ok := a.sessions[last]; ok {
 					a.openThread(last)
 				}
-			}
-			if a.findQuery != "" {
-				a.runFind()
 			}
 			if a.startupFile != "" {
 				path := a.startupFile

@@ -204,7 +204,7 @@ func (a *App) stashProjectRuntime() {
 
 func (a *App) prepareProjectView(path string) {
 	a.cancelCommitGeneration()
-	a.findSeq++
+	a.cancelFind()
 	a.findBusy = false
 	a.gitEpoch++
 	a.gitBusy, a.gitPending, a.gitPendingFull = false, false, false

@@ -184,27 +184,8 @@ func searchFiles(ctx context.Context, root string, res Result, opts SearchOption
 		if err != nil || isBinary(data) {
 			return nil
 		}
-		matches := 0
-		if len(data) == 0 {
-			return nil
-		}
-		for n, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-			line = strings.TrimSuffix(line, "\r")
-			if !re.MatchString(line) {
-				continue
-			}
-			if len(res.Hits) >= limit {
-				res.Truncated = true
-				return filepath.SkipAll
-			}
-			res.Hits = append(res.Hits, Hit{Path: rel, Line: n + 1, Text: clip(line)})
-			matches++
-			if matches == 1 {
-				res.Files++
-			}
-			if matches >= 40 {
-				break
-			}
+		if !res.addLines(rel, string(data), re, limit) {
+			return filepath.SkipAll
 		}
 		return nil
 	})
@@ -214,6 +195,76 @@ func searchFiles(ctx context.Context, root string, res Result, opts SearchOption
 		res.Err = err.Error()
 	}
 	res.Took = time.Since(started)
+	return res
+}
+
+// addLines uses the same line numbers and per-file cap for the native
+// search and unsaved editor buffers as for ripgrep.
+func (res *Result) addLines(rel, text string, re *regexp.Regexp, limit int) bool {
+	n, matches := 0, 0
+	for line := range strings.Lines(text) {
+		n++
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if !re.MatchString(line) {
+			continue
+		}
+		if len(res.Hits) >= limit {
+			res.Truncated = true
+			return false
+		}
+		res.Hits = append(res.Hits, Hit{Path: rel, Line: n, Text: clip(line)})
+		matches++
+		if matches == 1 {
+			res.Files++
+		}
+		if matches >= 40 {
+			break
+		}
+	}
+	return true
+}
+
+// WithBuffer replaces one file's matching lines, preserving the position of
+// its group and leaving the source result (which may still be on screen) intact.
+func (res Result) WithBuffer(rel, text string, opts SearchOptions, limit int) Result {
+	if res.Query == "" || res.Err != "" || !filepath.IsLocal(rel) || limit <= 0 {
+		return res
+	}
+	filter := compileFilter(globs(opts.Include), globs(opts.Exclude))
+	if !filter.match(rel) {
+		return res
+	}
+	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
+		if slices.Contains(skipDirs, path.Base(dir)) || filter.excludedDir(dir) {
+			return res
+		}
+	}
+	re, err := searchPattern(res.Query, opts)
+	if err != nil {
+		return res
+	}
+	var updated Result
+	updated.addLines(rel, text, re, limit)
+	first := slices.IndexFunc(res.Hits, func(h Hit) bool { return h.Path == rel })
+	if first < 0 {
+		first = len(res.Hits)
+	}
+	last := first
+	for last < len(res.Hits) && res.Hits[last].Path == rel {
+		last++
+	}
+	if slices.Equal(res.Hits[first:last], updated.Hits) {
+		return res
+	}
+	res.Hits = slices.Replace(slices.Clone(res.Hits), first, last, updated.Hits...)
+	res.Truncated = res.Truncated || updated.Truncated || len(res.Hits) > limit
+	res.Hits = res.Hits[:min(limit, len(res.Hits))]
+	res.Files = 0
+	for i, hit := range res.Hits {
+		if i == 0 || hit.Path != res.Hits[i-1].Path {
+			res.Files++
+		}
+	}
 	return res
 }
 

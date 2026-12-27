@@ -53,6 +53,9 @@ func (a *App) saveFile(key string, after func()) {
 			if after != nil {
 				defer a.refresh()
 			}
+			if err == nil && inside(a.workdir(), path) {
+				a.queueFindRefresh()
+			}
 			tab := a.tabByKey(key)
 			if tab == nil {
 				// The tab went away while the write ran: the file is

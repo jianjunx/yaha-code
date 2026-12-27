@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,45 +16,96 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
-// queueFind waits for typing to pause, then searches. Every keystroke bumps
-// the generation, so a reply for an older query is dropped on arrival.
-func (a *App) queueFind() {
+const findLimit = 500
+
+// A new query supersedes pending keystrokes and slow searches. A file
+// notification, on the other hand, must not interrupt a query being typed.
+func (a *App) cancelFind() {
 	a.findSeq++
+	if a.findRefresh != nil {
+		a.findRefresh.Stop()
+		a.findRefresh = nil
+	}
+	if a.findCancel != nil {
+		a.findCancel()
+		a.findCancel = nil
+	}
+}
+
+func (a *App) queueFind() {
+	a.cancelFind()
 	seq := a.findSeq
-	time.AfterFunc(280*time.Millisecond, func() {
+	timer := time.AfterFunc(280*time.Millisecond, func() {
 		a.post(func() {
 			if seq == a.findSeq {
 				a.runFind()
 			}
 		})
 	})
+	a.findCancel = func() { timer.Stop() }
 }
 
-// runFind searches the working folder in the background.
-func (a *App) runFind() {
-	defer a.live.search.refresh()
-	q := strings.TrimSpace(a.findQuery)
-	a.findSeq++
+// A save and its filesystem notification normally describe the same write.
+// Coalesce them and leave the current list in place during the disk search.
+func (a *App) queueFindRefresh() {
+	if a.panel != PanelSearch || strings.TrimSpace(a.findQuery) == "" {
+		return
+	}
+	if a.findRefresh != nil {
+		a.findRefresh.Stop()
+	}
 	seq := a.findSeq
+	a.findRefresh = time.AfterFunc(450*time.Millisecond, func() {
+		a.post(func() {
+			if a.panel != PanelSearch || seq != a.findSeq {
+				return
+			}
+			if a.findBusy || a.findCancel != nil {
+				// Don't starve a slow query with repeated workspace writes.
+				a.queueFindRefresh()
+				return
+			}
+			a.searchDisk(true)
+		})
+	})
+}
+
+func (a *App) runFind() { a.searchDisk(false) }
+
+func (a *App) searchDisk(quiet bool) {
+	a.cancelFind()
+	q := strings.TrimSpace(a.findQuery)
 	if q == "" {
 		a.findRes = workspace.Result{}
 		a.findBusy = false
+		a.live.search.refresh()
 		return
 	}
-	root := a.workdir()
-	opts := a.findOpts
-	a.findBusy = true
+	seq, root, opts := a.findSeq, a.workdir(), a.findOpts
+	if !quiet {
+		a.findBusy = true
+		a.live.search.refresh()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	a.findCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		res := workspace.Search(ctx, root, q, opts, 500)
+		res := workspace.Search(ctx, root, q, opts, findLimit)
 		a.post(func() {
 			if seq != a.findSeq || root != a.workdir() {
 				return
 			}
-			a.findBusy = false
+			a.findCancel = nil
+			if !quiet {
+				a.findBusy = false
+			}
+			if quiet && res.Query == a.findRes.Query && res.Err == a.findRes.Err &&
+				res.Truncated == a.findRes.Truncated && slices.Equal(res.Hits, a.findRes.Hits) {
+				return
+			}
 			a.findRes = res
 			a.live.search.refresh()
 		})
@@ -68,11 +120,104 @@ func (a *App) findBody() {
 			a.findFields()
 		})
 		kit.SoftRule()
-		a.live.search.show(func() {
-			a.findSummary()
-			a.findResults()
-		})
+		a.live.search.show(a.findMatches)
 	})
+}
+
+// findMatches keeps the disk result as a baseline. Edits only recheck open
+// buffers, so removing the last hit and then undoing it restores the group
+// at its original position. A new query or a closed panel drops the watch.
+func (a *App) findMatches() {
+	base := a.findRes
+	shown := ui.NewSignal(&base)
+	if base.Query != "" && base.Err == "" && a.panel == PanelSearch {
+		a.watchFindBuffers(base, shown)
+	}
+	ui.DynamicOn(shown.Get, func(res *workspace.Result) {
+		a.findSummary(res)
+		a.findResults(res)
+	})
+}
+
+type findBuffer struct {
+	path string
+	snap editor.Snapshot
+}
+
+func (a *App) findBuffer(t *Tab) findBuffer {
+	if t == nil || !t.dirty() || !inside(a.workdir(), t.Path) {
+		return findBuffer{}
+	}
+	return findBuffer{filepath.ToSlash(workspace.Rel(a.workdir(), t.Path)), t.Ed.Buffer.Snapshot()}
+}
+
+// Tab switches remount the panel. Fold the other tabs into the baseline
+// once per mount, then recheck only the active editor after typing pauses.
+func (a *App) watchFindBuffers(base workspace.Result, shown *ui.Signal[*workspace.Result]) {
+	c := ui.Current()
+	post, opts := c.Post, a.findOpts
+	var others []findBuffer
+	for i := range a.tabs {
+		if i == a.tabIndex {
+			continue
+		}
+		if edit := a.findBuffer(&a.tabs[i]); edit.path != "" {
+			others = append(others, edit)
+		}
+	}
+	first := true
+	ui.Watch(func() uint64 {
+		a.live.file.read()
+		if t := a.activeTab(); t != nil && t.Kind == TabFile && t.Ed != nil {
+			return t.Ed.Version()
+		}
+		return 0
+	}, func(_, _ uint64) {
+		initial := first
+		first = false
+		// Take the cheap snapshot now. A save can mark the buffer clean
+		// during the debounce, before the worker reads its text.
+		active := a.findBuffer(a.activeTab())
+		if active.path == "" && len(others) == 0 {
+			return
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		ui.OnCleanup(cancel)
+		scan := func() {
+			go searchBuffers(ctx, base, others, active, opts, func(background, res workspace.Result) {
+				post(func() {
+					if ctx.Err() != nil {
+						return
+					}
+					base, others = background, nil
+					if !slices.Equal(shown.Peek().Hits, res.Hits) || shown.Peek().Truncated != res.Truncated {
+						shown.Set(&res)
+					}
+				})
+			})
+		}
+		if initial {
+			scan()
+		} else {
+			ui.OnCleanup(c.After(180*time.Millisecond, scan))
+		}
+	})
+}
+
+func searchBuffers(ctx context.Context, base workspace.Result, others []findBuffer, active findBuffer, opts workspace.SearchOptions, done func(workspace.Result, workspace.Result)) {
+	for _, e := range others {
+		if ctx.Err() != nil {
+			return
+		}
+		base = base.WithBuffer(e.path, e.snap.String(), opts, findLimit)
+	}
+	res := base
+	if active.path != "" {
+		res = base.WithBuffer(active.path, active.snap.String(), opts, findLimit)
+	}
+	if ctx.Err() == nil {
+		done(base, res)
+	}
 }
 
 // findFields is the query, the replacement beneath it while that is shown,
@@ -182,7 +327,7 @@ func (a *App) findSearchField() {
 // that is still in flight: without that, its reply is dropped by the
 // generation check and the panel spins forever.
 func (a *App) clearFind() {
-	a.findSeq++
+	a.cancelFind()
 	a.findQuery = ""
 	a.findRes = workspace.Result{}
 	a.findBusy = false
@@ -300,23 +445,23 @@ func (a *App) findReplaceField() {
 	})
 }
 
-func (a *App) findSummary() {
+func (a *App) findSummary(res *workspace.Result) {
 	ui.Row().Style(s.Height(28), s.Padding(0, 11, 0, 11), s.Gap(6), s.Align(s.Center)).Children(func() {
 
 		switch {
 		case a.findBusy:
 			ui.Spinner().Style(s.FontSize(10), s.TextColor(design.Faint))
 			ui.Text("正在搜索…").Style(s.FontSize(10.5), s.TextColor(design.Muted))
-		case a.findRes.Err != "":
+		case res.Err != "":
 			ui.Icon(kit.Alert).Style(s.FontSize(11), s.TextColor(design.Red))
-			ui.Text(a.findRes.Err).Style(s.FontSize(10.5), s.TextColor(design.RedInk), s.SingleLine(true), s.Grow(1))
-		case a.findRes.Query != "":
-			text := fmt.Sprintf("%d 个结果 · %d 个文件", len(a.findRes.Hits), a.findRes.Files)
-			if a.findRes.Truncated {
+			ui.Text(res.Err).Style(s.FontSize(10.5), s.TextColor(design.RedInk), s.SingleLine(true), s.Grow(1))
+		case res.Query != "":
+			text := fmt.Sprintf("%d 个结果 · %d 个文件", len(res.Hits), res.Files)
+			if res.Truncated {
 				text += " · 已截断"
 			}
 			ui.Text(text).Style(s.FontSize(10.5), s.TextColor(design.Muted), s.Grow(1))
-			ui.Textf("%dms", a.findRes.Took.Milliseconds()).
+			ui.Textf("%dms", res.Took.Milliseconds()).
 				Style(s.Font(design.Mono), s.FontSize(10), s.TextColor(design.Faint))
 		default:
 			ui.Text("边输入边搜索这个仓库").Style(s.FontSize(11), s.TextColor(design.Faint))
@@ -336,10 +481,10 @@ type findRow struct {
 // findRowList lays the hits out by file, heads first, leaving a folded
 // file's hits out. The rows are the list's, reused every frame: a search
 // can bring hundreds of hits, and the list builds only those on screen.
-func (a *App) findRowList() []findRow {
+func (a *App) findRowList(res *workspace.Result) []findRow {
 	rows := a.findRows[:0]
 	head, last := -1, ""
-	for _, hit := range a.findRes.Hits {
+	for _, hit := range res.Hits {
 		if hit.Path != last {
 			head = len(rows)
 			rows = append(rows, findRow{path: hit.Path, line: hit.Line, head: true})
@@ -358,9 +503,10 @@ func (a *App) findRowList() []findRow {
 // findResults draws the hits grouped by file, collapsible by a file's head,
 // as one virtual list: a search that brings hundreds of hits keeps the
 // frame the size of the panel rather than of the results.
-func (a *App) findResults() {
-	if len(a.findRes.Hits) == 0 {
-		if a.findRes.Query != "" && !a.findBusy {
+func (a *App) findResults(res *workspace.Result) {
+	if len(res.Hits) == 0 {
+		a.findRows = nil
+		if res.Query != "" && !a.findBusy {
 			ui.Column().Style(s.Padding(16, 12), s.Gap(4)).Children(func() {
 				ui.Text("没有匹配的内容").Style(s.FontSize(11.5), s.TextColor(design.Muted))
 				ui.Text("试试更短的关键词，或者关掉大小写、全字匹配。").Style(s.FontSize(10.5), s.TextColor(design.Faint))
@@ -368,7 +514,7 @@ func (a *App) findResults() {
 		}
 		return
 	}
-	rows := a.findRowList()
+	rows := a.findRowList(res)
 	key := func(row findRow) string {
 		if row.head {
 			return "file:" + row.path

@@ -336,6 +336,10 @@ func (a *App) syncPanel() {
 		a.ensureExpanded()
 	case PanelGit:
 		a.refreshGit()
+	case PanelSearch:
+		if a.findQuery != "" {
+			a.runFind()
+		}
 	}
 }
 
