@@ -68,7 +68,10 @@ func (a *App) approvalCard(ap *Approval) {
 			ui.Text(ap.Title).Style(s.FontSize(12.8), s.FontWeight(600), s.TextColor(design.Ink), s.Grow(1))
 			kit.StatusTag(kindLabel(ap.Kind), "orange")
 			if ap.Kind == "userInput" || ap.Kind == "elicitation" {
-				kit.IconButtonSized(kit.Minus, 22, 14, design.Ink3, "收起表单", a.action(func() { ap.Minimized = true })).Label("收起表单")
+				kit.IconButtonSized(kit.Minus, 22, 14, design.Ink3, "收起表单", func() {
+					ap.Minimized = true
+					a.live.refreshTurn()
+				}).Label("收起表单")
 			}
 			kit.IconButtonSized(kit.X, 22, 14, design.Ink3, "关闭", a.action(closeAnswer))
 		})

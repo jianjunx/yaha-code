@@ -56,7 +56,7 @@ func (a *App) selectAgentSection(section int) {
 	a.settingsForm, a.settingsQuery = nil, ""
 }
 
-func (a *App) agentSettingsTabs(kind agentapi.Kind) {
+func (a *App) agentSettingsTabs(kind agentapi.Kind, pages *region) {
 	ui.Row().Style(s.Padding(0, 20, 10, 20), s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		tab := func(section int, name string) {
 			active := a.settingsSection == section
@@ -75,7 +75,7 @@ func (a *App) agentSettingsTabs(kind agentapi.Kind) {
 			b.Children(func() {
 				ui.Text(name).Style(s.FontSize(design.SizeMD), s.FontWeight(500), s.TextColor(ink))
 			})
-			b.OnClick(a.action(func() { a.selectAgentSection(section) }))
+			b.OnClick(pages.action(func() { a.selectAgentSection(section) }))
 		}
 		tab(sectionModels, "模型")
 		tab(sectionPermissions, "权限")
@@ -171,7 +171,10 @@ func (a *App) agentSettings(kind agentapi.Kind) {
 	})
 	settingsCard(kit.Sparkle, "对话输入", nil, func() {
 		hint := "使用原生预测，可能计入用量"
-		if kind == dshKind {
+		switch kind {
+		case agentapi.KindCodex:
+			hint = "不支持原生预测时，向当前模型额外发送本轮对话片段，消耗额度"
+		case dshKind:
 			hint = "向当前模型额外发送本轮对话片段，消耗额度"
 		}
 		a.settingsSwitch("预测下一条输入", hint, a.preferences[kind].SuggestionsEnabled(kind), func(on bool) {

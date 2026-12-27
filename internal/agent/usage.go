@@ -59,7 +59,7 @@ func (a *App) usageButton() {
 			})
 		}
 	})
-	b.OnClick(a.action(func() {
+	b.OnClick(a.live.usage.action(func() {
 		a.usageOpen = !a.usageOpen
 		if a.usageOpen {
 			a.refreshUsage()
@@ -75,7 +75,7 @@ func (a *App) usageButton() {
 				if a.plan() != "" {
 					kit.Tag(a.plan(), design.Ink3, design.Inset)
 				}
-				kit.IconButtonSized(kit.Refresh, 24, 16, design.Ink3, "刷新用量", a.action(a.refreshUsage)).Disabled(a.usageBusy)
+				kit.IconButtonSized(kit.Refresh, 24, 16, design.Ink3, "刷新用量", a.live.usage.action(a.refreshUsage)).Disabled(a.usageBusy)
 			})
 			if a.usage.Primary != nil {
 				usageWindow("短期额度", a.usage.Primary)

@@ -805,29 +805,23 @@ func (a *App) tabItem(i int) {
 		}
 		if t.Kind == TabThread && t.S != nil {
 			m.Separator()
-			m.Item("重命名任务").OnClick(a.action(func() {
+			m.Item("重命名任务").OnClick(a.live.threads.action(func() {
 				a.renaming = t.S.Info.ID
 				a.renameDraft = t.S.Info.DisplayName()
 			}))
-			m.Item("复制任务 ID").OnClick(a.action(func() {
-				if err := a.clipboard(t.S.Info.ID); err != nil {
-					a.setNotice("复制失败：" + err.Error())
-				} else {
-					a.setNotice("已复制任务 ID")
-				}
-			}))
-			m.Item("复制对话").OnClick(a.action(func() {
+			m.Item("复制任务 ID").OnClick(func() { a.copyToClipboard(t.S.Info.ID, "已复制任务 ID") })
+			m.Item("复制对话").OnClick(func() {
 				a.copyTranscript()
-			}))
+			})
 		}
 		if t.Path != "" && t.Kind != TabThread {
 			m.Separator()
-			m.Item("复制路径").OnClick(a.action(func() {
+			m.Item("复制路径").OnClick(func() {
 				a.copyToClipboard(t.Path, "已复制路径")
-			}))
-			m.Item(revealFileLabel()).OnClick(a.action(func() {
+			})
+			m.Item(revealFileLabel()).OnClick(func() {
 				a.revealFile(a.absPath(t.Path))
-			}))
+			})
 		}
 	})
 }
@@ -877,9 +871,9 @@ func (a *App) tabContent() {
 	case TabFile:
 		a.live.file.show(func() { a.fileView(t) })
 	case TabDiff, TabTurnDiff:
-		a.diffTab(t)
+		a.live.file.show(func() { a.diffTab(t) })
 	case TabCommit:
-		a.commitTab(t)
+		a.live.file.show(func() { a.commitTab(t) })
 	}
 }
 

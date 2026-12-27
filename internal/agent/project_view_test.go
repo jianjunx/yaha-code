@@ -149,7 +149,7 @@ func TestMoreRowAlignsWithConversationText(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			a.sessionRow("example", 20)
-			a.groupMoreRow(s.Info.CWD, 4, false)
+			a.groupMoreRow(s.Info.CWD, 4, false, a.saveState)
 		})
 	}, 300, 100)
 	conversation, ok := tt.Find("Conversation text")

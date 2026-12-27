@@ -249,3 +249,86 @@ func TestTurnDurationClimbsItsUnits(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamingActivityKeepsTranscriptMounted(t *testing.T) {
+	a := New()
+	a.gitBusy = true // no background Git process when the test command completes
+	s := a.ensureSession(codex.SessionInfo{ID: "chat"})
+	a.current, s.Active, s.TurnID = s, true, "turn"
+	tt := ui.NewTesterWith(a.mount(a.chat), 760, 650, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	send := func(method, data string) {
+		a.onNotify(method, []byte(data))
+		tt.Frame()
+	}
+	// A delta can arrive before item/started. That first event must still
+	// replace the waiting label, but later ones only update the model.
+	send("item/reasoning/textDelta", `{"threadId":"chat","itemId":"r","delta":"one"}`)
+	if !tt.HasText(waitingThinkingNext) {
+		t.Fatal(tt.Texts())
+	}
+	list := s.list.ListElement
+	send("item/reasoning/textDelta", `{"threadId":"chat","itemId":"r","delta":"two"}`)
+	send("item/reasoning/summaryTextDelta", `{"threadId":"chat","itemId":"r","delta":"summary"}`)
+	if list != s.list.ListElement || tt.HasText("summary") || s.index["r"].Detail[0] != "onetwo" || thinkingText(s.index["r"]) != "summary" {
+		t.Fatal("hidden reasoning lost or transcript rebuilt")
+	}
+	send("item/started", `{"threadId":"chat","turnId":"turn","item":{"type":"commandExecution","id":"cmd","command":"go test","status":"inProgress"}}`)
+	const method = "item/commandExecution/outputDelta"
+	list = s.list.ListElement
+	send(method, `{"threadId":"chat","itemId":"cmd","delta":"first"}`)
+	send(method, `{"threadId":"chat","itemId":"cmd","delta":" second"}`)
+	if list != s.list.ListElement || tt.HasText("first second") {
+		t.Fatal("folded output triggered a rebuild")
+	}
+	pick(t, tt, "go test")
+	if !tt.HasText("first second") {
+		t.Fatal("missing buffered output", tt.Texts())
+	}
+	list = s.list.ListElement
+	send(method, `{"threadId":"chat","itemId":"cmd","delta":" third"}`)
+	if list != s.list.ListElement || !tt.HasText("first second third") {
+		t.Fatal("open output did not update in place", tt.Texts())
+	}
+	send("item/completed", `{"threadId":"chat","turnId":"turn","item":{"type":"commandExecution","id":"cmd","command":"go test","status":"completed"}}`)
+	if s.list.ListElement == list || !s.index["cmd"].Complete || s.index["cmd"].Output != "first second third" {
+		t.Fatal("completion lost output or failed to regroup")
+	}
+}
+
+func TestCommandFirstOutputMakesEmptyCommandExpandable(t *testing.T) {
+	a := New()
+	s := a.ensureSession(codex.SessionInfo{ID: "chat"})
+	a.current, s.Active, s.TurnID = s, true, "turn"
+	a.upsert(s, &codex.Item{ID: "cmd", Kind: codex.KindCommand, TurnID: "turn"})
+	tt := ui.NewTester(a.mount(a.chat), 740, 500)
+	a.onNotify("item/commandExecution/outputDelta", []byte(`{"threadId":"chat","itemId":"cmd","delta":"output only"}`))
+	tt.Frame()
+	pick(t, tt, "命令")
+	if !tt.HasText("output only") {
+		t.Fatal(tt.Texts())
+	}
+}
+
+func TestFinishedTurnKeepsAllFinalAnswersInOrder(t *testing.T) {
+	s := &Session{Items: []*codex.Item{
+		{ID: "u", TurnID: "one", Kind: codex.KindUserMessage, Text: "question"},
+		{ID: "a", TurnID: "one", Kind: codex.KindAgentMessage, Text: "first", Phase: "final_answer"},
+		{ID: "cmd", TurnID: "one", Kind: codex.KindCommand, Command: "check"},
+		{ID: "b", TurnID: "one", Kind: codex.KindAgentMessage, Text: "second", Phase: "final_answer"},
+		{ID: "old", TurnID: "two", Kind: codex.KindAgentMessage, Text: "legacy"},
+	}}
+	s.finishTurn("one", "completed", time.Second)
+	s.finishTurn("two", "completed", time.Second)
+	want := []string{"u", "cmd", "a", "b", "old"}
+	for range 2 {
+		rows := chatGroups(s)
+		if len(rows) != len(want) || !rows[1].fold {
+			t.Fatal("unexpected grouping", rows)
+		}
+		for i, id := range want {
+			if len(rows[i].items) != 1 || rows[i].items[0].ID != id {
+				t.Fatalf("row %d should contain only %s", i, id)
+			}
+		}
+	}
+}

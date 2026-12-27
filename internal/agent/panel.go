@@ -137,11 +137,13 @@ func (a *App) railCard(bar ui.TitleBar) {
 		})
 		ui.Spacer().Style(s.Grow(1))
 		railDivider()
-		a.railAction(kit.Terminal, "终端  ⌃`", a.termOpen, a.toggleTerminal)
+		ui.DynamicOn(func() bool { a.live.terminal.read(); return a.termOpen }, func(open bool) {
+			a.railAction(kit.Terminal, "终端  ⌃`", open, a.toggleTerminal)
+		})
 		if a.agent == agentapi.KindCodex {
 			a.live.usage.show(a.usageButton)
 		}
-		a.railAction(kit.Settings, shortcutLabel("设置  ⌘,"), a.settingsOpen, a.toggleSettings)
+		a.railAction(kit.Settings, shortcutLabel("设置  ⌘,"), a.settingsOpen, a.action(a.toggleSettings))
 	})
 }
 
@@ -201,7 +203,7 @@ func (a *App) railAction(ic *ui.SVG, tip string, on bool, fn func()) {
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
-	b.OnClick(a.action(fn))
+	b.OnClick(fn)
 }
 
 // The main surface already draws the border alongside the rail.
@@ -252,36 +254,25 @@ func (a *App) panelHeader(tool Panel) {
 				m.Item("刷新").OnClick(a.action(func() {
 					a.refreshTree(a.workdir())
 				}))
-				m.Item(revealFileLabel()).OnClick(a.action(func() {
+				m.Item(revealFileLabel()).OnClick(func() {
 					a.revealFile(a.workdir())
-				}))
+				})
 				m.Separator()
-				m.Item("显示隐藏文件").Checked(a.showHidden).OnClick(a.action(func() {
+				m.Item("显示隐藏文件").Checked(a.showHidden).OnClick(a.live.tree.action(func() {
 					a.showHidden = !a.showHidden
 					a.saveState()
 				}))
-				m.Item("折叠全部").OnClick(a.action(func() {
-					a.collapseAll()
-				}))
+				m.Item("折叠全部").OnClick(a.collapseAll)
 				m.Separator()
 				m.Item("切换项目…").OnClick(a.action(func() {
 					a.pickFolder()
 				}))
 			case PanelSearch:
-				m.Item("重新搜索").OnClick(a.action(func() {
-					a.runFind()
-				}))
-				m.Item("显示替换").Checked(a.findReplaceOpen).OnClick(a.action(func() {
-					a.findReplaceOpen = !a.findReplaceOpen
-					a.findFocus = a.findReplaceOpen
-				}))
-				m.Item("包含与排除").Checked(a.findFiltersOpen).OnClick(a.action(func() {
-					a.findFiltersOpen = !a.findFiltersOpen
-				}))
+				m.Item("重新搜索").OnClick(a.runFind)
+				m.Item("显示替换").Checked(a.findReplaceOpen).OnClick(a.toggleFindReplace)
+				m.Item("包含与排除").Checked(a.findFiltersOpen).OnClick(a.toggleFindFilters)
 				m.Separator()
-				m.Item("全部替换…").OnClick(a.action(func() {
-					a.replaceAll()
-				}))
+				m.Item("全部替换…").OnClick(a.replaceAll)
 			case PanelGit:
 				a.gitMenu(m)
 			}

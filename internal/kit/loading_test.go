@@ -10,6 +10,53 @@ import (
 	"my-codex/internal/design"
 )
 
+func TestActivityClockStopsAndResumes(t *testing.T) {
+	show := ui.NewSignal(true)
+	var ticks int
+	tt := ui.NewTester(func() {
+		ui.Show(show.Get, func() {
+			clock := activityClock(false)
+			ui.Effect(func() { clock.Get(); ticks++ })
+		})
+	}, 100, 40)
+	tt.Frame()
+	before := ticks
+	tt.Advance(time.Second)
+	if n := ticks - before; n < 29 || n > 31 {
+		t.Fatalf("activity clock ran %d times in one second", n)
+	}
+	tt.SetWindowActive(false)
+	tt.Frame()
+	if tt.Timers() != 0 {
+		t.Fatal("inactive window kept an animation timer")
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.SetWindowActive(true)
+	tt.Frame()
+	if tt.Timers() != 0 {
+		t.Fatal("reduced motion restarted the animation timer")
+	}
+	tt.SetPreferences(ui.Preferences{})
+	tt.Frame()
+	if tt.Timers() != 1 {
+		t.Fatalf("expected one timer on resume, got %d", tt.Timers())
+	}
+	show.Set(false)
+	tt.Frame()
+	if tt.Timers() != 0 {
+		t.Fatal("unmounted activity kept its timer")
+	}
+}
+
+func TestReducedMotionStillUpdatesElapsedTime(t *testing.T) {
+	tt := ui.NewTesterWith(func() { ThinkingState("正在思考…", time.Time{}) }, 300, 45,
+		ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Advance(time.Second)
+	if !tt.HasText("1.0s") {
+		t.Fatalf("elapsed time stopped with the animation: %v", tt.Texts())
+	}
+}
+
 func TestFlowMovesLeftToRightAndRespectsReducedMotion(t *testing.T) {
 	design.SetMode(false)
 	tt := ui.NewTester(func() { Flow(ui.Box().Style(s.Width(200), s.Height(26), s.Background(design.Surface))) }, 200, 26)

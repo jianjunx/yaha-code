@@ -342,6 +342,7 @@ type App struct {
 	gitPendingFull   bool
 	gitRemoteBusy    bool
 	gitMarks         map[string]workspace.Change
+	gitDirs          map[string]bool
 	gitLog           []workspace.CommitEntry
 	gitHistoryOpen   bool
 	gitHistoryScroll *ui.ScrollState
@@ -1189,6 +1190,7 @@ func (a *App) syncWorkspace() {
 	}
 	a.expanded = expanded
 	a.gitMarks = map[string]workspace.Change{}
+	a.gitDirs = nil
 	a.closeDiffTabs()
 	switch a.panel {
 	case PanelExplorer:
@@ -1548,12 +1550,13 @@ func (a *App) renameThread(id, name string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		err := cli.SetThreadName(ctx, id, name)
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				a.setNotice("重命名失败：" + err.Error())
 				return
 			}
 			s.Info.Name = name
+			a.live.refreshThreads()
 			a.setNotice("已重命名为 " + name)
 		})
 	}()
@@ -1781,7 +1784,11 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 			Message string `json:"message"`
 		}
 		if s != nil && json.Unmarshal(params, &p) == nil && p.ItemID != "" {
-			a.itemFor(s, p.ItemID, turnID, codex.KindMCPTool).Output = p.Message
+			it, changed := a.itemFor(s, p.ItemID, turnID, codex.KindMCPTool)
+			if !changed && it.Output == p.Message {
+				return
+			}
+			it.Output = p.Message
 		}
 	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 		var p struct {
@@ -1793,11 +1800,16 @@ func (a *App) onNotify(method string, params json.RawMessage) {
 		if s == nil || json.Unmarshal(params, &p) != nil || p.ItemID == "" || p.SummaryIndex < 0 || p.ContentIndex < 0 {
 			return
 		}
-		it := a.itemFor(s, p.ItemID, turnID, codex.KindReasoning)
+		it, changed := a.itemFor(s, p.ItemID, turnID, codex.KindReasoning)
 		if method == "item/reasoning/textDelta" {
 			it.AppendDelta("reasoningText", p.Delta, p.ContentIndex)
 		} else {
 			it.AppendDelta("reasoning", p.Delta, p.SummaryIndex)
+		}
+		// Only the first event can change the waiting label. The trace
+		// itself stays hidden until the activity or turn completes.
+		if !changed && it.Kind == codex.KindReasoning && runningActivity(s, it) {
+			return
 		}
 	case "item/reasoning/summaryPartAdded":
 		// A new summary part begins; the next delta indexes it.
@@ -1897,13 +1909,22 @@ func (a *App) appendDelta(s *Session, params json.RawMessage, turnID string, kin
 		Delta  string `json:"delta"`
 	}
 	_ = json.Unmarshal(params, &p)
-	it := a.itemFor(s, p.ItemID, turnID, kind)
+	it, changed := a.itemFor(s, p.ItemID, turnID, kind)
 	// Once a reply is visible, feed its existing Markdown stream. The first
 	// nonempty fragment still needs a row and may replace the waiting label.
 	reply := (kind == codex.KindAgentMessage || kind == codex.KindPlan) && it.Kind == kind && !it.Complete
-	streaming := reply && strings.TrimSpace(it.Text) != ""
+	streaming := reply && !changed && strings.TrimSpace(it.Text) != ""
+	hasDetails := it.Command != "" || it.Output != ""
 	it.AppendDelta(deltaType, p.Delta, 0)
 	if s != a.current {
+		return
+	}
+	// The first output may add a row or make a command expandable. After
+	// that only an open details panel displays the incoming bytes.
+	if kind == codex.KindCommand && it.Kind == kind && !changed && hasDetails {
+		if s.output[it.ID] {
+			a.live.commandOutput.refresh()
+		}
 		return
 	}
 	if streaming {
@@ -1917,19 +1938,22 @@ func (a *App) appendDelta(s *Session, params json.RawMessage, turnID string, kin
 	}
 }
 
-func (a *App) itemFor(s *Session, id, turnID string, kind codex.ItemKind) *codex.Item {
+// itemFor also reports whether the item was added or assigned to a turn,
+// either of which can change the transcript's row grouping.
+func (a *App) itemFor(s *Session, id, turnID string, kind codex.ItemKind) (*codex.Item, bool) {
 	if id == "" {
 		id = "pending"
 	}
 	if it, ok := s.index[id]; ok {
-		if it.TurnID == "" {
+		if it.TurnID == "" && turnID != "" {
 			it.TurnID = turnID
+			return it, true
 		}
-		return it
+		return it, false
 	}
 	it := &codex.Item{ID: id, TurnID: turnID, Kind: kind, StartedAt: time.Now()}
 	a.upsert(s, it)
-	return it
+	return it, true
 }
 
 // touch moves a thread to the top of the sidebar.
@@ -2261,19 +2285,19 @@ func (a *App) windowContent() {
 		a.shortcut(primaryModifier(), ui.KeyN, a.newThread)
 		a.shortcut(primaryModifier(), ui.KeyB, func() { a.togglePanel(PanelExplorer) })
 		a.shortcut(primaryModifier()|ui.Shift, ui.KeyF, func() { a.togglePanel(PanelSearch) })
-		a.shortcut(ui.Ctrl, ui.KeyBackquote, a.toggleTerminal)
-		a.shortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
+		ui.Shortcut(ui.Ctrl, ui.KeyBackquote, a.toggleTerminal)
+		ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
 		a.shortcut(primaryModifier(), ui.KeyW, func() { a.closeTab(a.tabIndex) })
 		// ⌘S writes the file of the tab on screen. The editor has no save
 		// binding, so the key is the window's wherever a file is open, and
 		// does nothing anywhere else.
-		a.shortcut(primaryModifier(), ui.KeyS, a.saveActiveFile)
+		ui.Shortcut(primaryModifier(), ui.KeyS, a.saveActiveFile)
 		// VSCode owns these two while the source editor has the keyboard:
 		// ⌘K opens a chord (⌘K ⌘0 folds all), ⌘⇧L selects every match. A
 		// window shortcut would claim the key before the editor saw it.
 		// Everywhere else they stay the app's search and appearance toggle.
 		if !a.codeEditorFocused() {
-			a.shortcut(primaryModifier(), ui.KeyK, func() { a.searching = true })
+			ui.Shortcut(primaryModifier(), ui.KeyK, a.openSidebarSearch)
 			a.shortcut(primaryModifier()|ui.Shift, ui.KeyL, a.toggleAppearance)
 		}
 		// The explorer's file shortcuts are the window's while its panel is
@@ -2282,14 +2306,7 @@ func (a *App) windowContent() {
 		// explorer does. The same handlers also sit on the tree itself, so a
 		// row that has the keyboard takes them through the focus chain.
 		if a.explorerKeysLive() {
-			a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
-				a.shortcut(mods, key, func() {
-					fn()
-					if a.treeEdit == nil && key != ui.KeyEnter {
-						a.treeFocus.Focus()
-					}
-				})
-			})
+			a.treeKeys(ui.Shortcut)
 		}
 		// The bar has no arrows any more; the two brackets still walk history.
 		a.shortcut(primaryModifier(), ui.KeyBracketLeft, a.back)
@@ -2363,9 +2380,11 @@ func (a *App) windowContent() {
 					})
 					// The terminal belongs to the window, not to one tab, so it
 					// stays put while files and conversations change above it.
-					if a.termOpen {
-						a.terminalDrawer()
-					}
+					a.live.terminal.show(func() {
+						if a.termOpen {
+							a.terminalDrawer()
+						}
+					})
 				})
 				a.sidePanel(panelVisible)
 			})

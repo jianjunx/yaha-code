@@ -357,3 +357,60 @@ func TestSidebarHoverDuringStreaming(t *testing.T) {
 		})
 	}
 }
+
+func TestSidebarFoldsKeepOtherScrollbarHidden(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(flushState)
+	a := New()
+	a.cwd, a.conn, a.panel, a.treeOpen, a.collapsed = t.TempDir(), ConnReady, PanelExplorer, true, false
+	for i := range 25 {
+		id := fmt.Sprintf("chat-%d", i)
+		a.ensureSession(codex.SessionInfo{ID: id, CWD: fmt.Sprintf("/project-%d", i), Name: id})
+		a.order = append(a.order, id)
+		name := fmt.Sprintf("dir-%d", i)
+		path := filepath.Join(a.cwd, name)
+		a.tree[a.cwd] = append(a.tree[a.cwd], workspace.Entry{Path: path, Name: name, Dir: true})
+		a.tree[path] = []workspace.Entry{{Name: "nested.go", Path: filepath.Join(path, "nested.go")}}
+	}
+	const width = 1180
+	tt := ui.NewTesterWith(a.view, width, 540, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	// A remounted scroll view restores its nonzero offset and flashes its thumb.
+	a.sidebarScroll.ScrollTo(0, 40)
+	a.treeScroll.ScrollTo(0, 40)
+	tt.Frame()
+	check := func(label string, other *ui.ScrollState, edge int) {
+		t.Helper()
+		tt.MoveTo(ui.Point{X: width / 2, Y: 250})
+		tt.Advance(2 * time.Second)
+		before := tt.Image()
+		made := tt.Stats().Made
+		pick(t, tt, label)
+		// Each section here is a header and at most one child. Replacing
+		// just the 25 sibling headers would already exceed this budget.
+		if n := tt.Stats().Made - made; n > 50 {
+			t.Errorf("%s created %d nodes for one fold", label, n)
+		}
+		if other.Y() != 40 {
+			t.Fatalf("%s changed other scroll offset to %v", label, other.Y())
+		}
+		after := tt.Image()
+		for y := 100; y < 500; y++ {
+			for x := edge - 8; x < edge; x++ {
+				if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
+					t.Errorf("%s flashed opposite scrollbar at %d,%d", label, x, y)
+					return
+				}
+			}
+		}
+	}
+	for pass := range 2 {
+		check("project-2", a.treeScroll, width-int(railWidth))
+		if tt.HasExactText("chat-2") != (pass == 1) {
+			t.Fatal("project did not toggle its session rows")
+		}
+		check("dir-4", a.sidebarScroll, int(a.sideW))
+		if tt.HasExactText("nested.go") != (pass == 0) {
+			t.Fatal("folder did not toggle its child rows")
+		}
+	}
+}

@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -20,7 +21,11 @@ import (
 func perfApp(tb testing.TB, turns int) *App {
 	tb.Helper()
 	a := New()
-	a.cwd = "/Users/jj/Documents/projects/my-codex"
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	a.cwd = root
 	a.conn = ConnReady
 	a.page = PageChat
 	// The headless loop is not the app's main thread, and asking AppKit for
@@ -123,8 +128,8 @@ func TestPerfFrames(t *testing.T) {
 			tc.build(a)
 			// One Tester draws every frame into the same surface; Render
 			// would allocate a 2x RGBA of the whole window for each.
-			// Ask for a frame every time, as a streaming reply or a spinner
-			// does: this is the cost to keep down.
+			// This measures a forced window rebuild. BenchmarkChatDelta
+			// exercises the normal notification path instead.
 			tt := ui.NewTester(a.view, 1180, 820)
 			tt.SetScale(2)
 			tt.Frame()
@@ -139,7 +144,7 @@ func TestPerfFrames(t *testing.T) {
 			}
 			per := time.Since(start) / frames
 			runtime.ReadMemStats(&after)
-			t.Logf("%s: %v/frame, %d B/frame heap growth",
+			t.Logf("%s: %v/frame, %d B/frame allocated",
 				tc.name, per, (after.TotalAlloc-before.TotalAlloc)/frames)
 		})
 	}
@@ -169,6 +174,66 @@ func BenchmarkSidebarGroups(b *testing.B) {
 	for b.Loop() {
 		if got := a.groups(); len(got) == 0 {
 			b.Fatal("no groups")
+		}
+	}
+}
+
+// BenchmarkChatDelta delivers an event and gives MyGo a frame to process it.
+// Both items already exist, so these are steady-state deltas, not new rows.
+func BenchmarkChatDelta(b *testing.B) {
+	for _, tc := range []struct {
+		name, method string
+		kind         codex.ItemKind
+	}{
+		{"hidden-reasoning", "item/reasoning/textDelta", codex.KindReasoning},
+		{"folded-command", "item/commandExecution/outputDelta", codex.KindCommand},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			a := perfApp(b, 300)
+			s := a.current
+			s.Active, s.TurnID = true, "live"
+			it := &codex.Item{Kind: tc.kind, ID: "stream", TurnID: "live"}
+			if tc.kind == codex.KindCommand {
+				it.Command = "go test ./..."
+			}
+			a.upsert(s, it)
+			s.list.ScrollToEnd()
+			tt := ui.NewTesterWith(a.mount(a.chat), 760, 650, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			data := []byte(`{"threadId":"thr_perf","turnId":"live","itemId":"stream","delta":"fragment "}`)
+			a.onNotify(tc.method, data)
+			tt.Frame()
+			b.ReportAllocs()
+			for b.Loop() {
+				a.onNotify(tc.method, data)
+				tt.Frame()
+			}
+		})
+	}
+}
+
+// Include the cost of rebuilding Git's index as well as querying it for
+// every visible directory after a workspace update.
+func BenchmarkExplorerGitMarks(b *testing.B) {
+	a := New()
+	a.git = workspace.Status{Root: b.TempDir(), Repo: true}
+	dirs := make([]string, 500)
+	for i := range dirs {
+		dirs[i] = filepath.Join(a.git.Root, fmt.Sprintf("dir%d", i))
+	}
+	for i := range 1000 {
+		a.git.Changed = append(a.git.Changed, workspace.Change{Path: fmt.Sprintf("dir%d/sub/file%d.go", i%100, i)})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		a.markChanges()
+		count := 0
+		for _, dir := range dirs {
+			if a.dirChanged(dir) {
+				count++
+			}
+		}
+		if count != 100 {
+			b.Fatal(count)
 		}
 	}
 }

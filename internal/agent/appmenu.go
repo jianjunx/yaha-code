@@ -23,9 +23,12 @@ import (
 // menuAction turns one of the app's handlers into a menu item's click.
 // The menu calls it on the main thread, the thread the UI lives on.
 func (a *App) menuAction(fn func()) func(*mygo.MenuItem, *mygo.Window) {
+	return a.localMenuAction(func() { fn(); a.refresh() })
+}
+
+func (a *App) localMenuAction(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 	return func(_ *mygo.MenuItem, win *mygo.Window) {
 		fn()
-		a.refresh()
 		// Native menu actions do not pass through the UI's input redraw.
 		if win == nil {
 			win = a.win
@@ -56,7 +59,7 @@ func (a *App) installMenu() {
 				Click: a.menuAction(a.pickFolder)},
 			sep,
 			{ID: "file.save", Label: "保存", Accelerator: "CmdOrCtrl+S",
-				Click: a.menuAction(a.saveActiveFile)},
+				Click: a.localMenuAction(a.saveActiveFile)},
 			{ID: "file.closeTab", Label: "关闭标签", Accelerator: "CmdOrCtrl+W",
 				Click: a.menuAction(func() { a.closeTab(a.tabIndex) })},
 		}},
@@ -84,7 +87,7 @@ func (a *App) installMenu() {
 			{ID: "view.git", Label: "版本", Accelerator: "CmdOrCtrl+Shift+G",
 				Click: a.menuAction(func() { a.togglePanel(PanelGit) })},
 			{ID: "view.terminal", Label: "终端", Accelerator: "Ctrl+`",
-				Click: a.menuAction(a.toggleTerminal)},
+				Click: a.localMenuAction(a.toggleTerminal)},
 			sep,
 			{ID: "view.appearance", Label: "切换外观", Accelerator: "Shift+CmdOrCtrl+L",
 				Click: a.menuAction(a.toggleAppearance)},

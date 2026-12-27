@@ -8,7 +8,7 @@ type Preferences struct {
 	Servers           []MCPServer  `json:"servers,omitempty"`
 }
 
-// Native suggestions are on by default. Harness needs a separate paid request.
+// Codex and Claude default to on. Harness predictions are opt-in.
 func (p Preferences) SuggestionsEnabled(kind Kind) bool {
 	if p.PromptSuggestions != nil {
 		return *p.PromptSuggestions

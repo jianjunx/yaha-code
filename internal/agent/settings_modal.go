@@ -150,6 +150,17 @@ const (
 )
 
 func (a *App) settingsModal() {
+	// Keep navigation local to this sheet even when another view of the
+	// same model mounts. Page actions still belong to the original window.
+	revision := a.revision
+	var pages region
+	pages.show(func() {
+		a.revision = revision
+		a.settingsSheet(&pages)
+	})
+}
+
+func (a *App) settingsSheet(pages *region) {
 	kind := a.settingsEngine(a.settingsTab)
 	if a.settingsTab >= settingsFirstAgent && kind == agentapi.KindNone {
 		a.selectSettingsTab(settingsAppearance)
@@ -175,13 +186,13 @@ func (a *App) settingsModal() {
 			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0),
 				s.Width(settingsNavWidth+design.RadiusWindow)).Material(glass.Glass{})
 			ui.Row().Style(s.Grow(1), s.Align(s.Stretch), s.Background(design.Page.Alpha(sidebarOpacity))).Children(func() {
-				ui.Column().Style(s.Width(settingsNavWidth), s.NoShrink(true)).Children(a.settingsNav)
+				ui.Column().Style(s.Width(settingsNavWidth), s.NoShrink(true)).Children(func() { a.settingsNav(pages) })
 				ui.Column().Key(a.settingsTab).Style(s.Width(0), s.Grow(1), s.Background(design.Surface),
 					s.Radius(design.RadiusWindow, 0, 0, design.RadiusWindow), s.BorderColor(design.Line),
 					s.BorderWidth(0, 0, 0, 1), s.Overflow(s.Clip)).Children(func() {
 					a.settingsHeader(kind)
 					if kind != agentapi.KindNone {
-						a.agentSettingsTabs(kind)
+						a.agentSettingsTabs(kind, pages)
 					}
 					kit.Hairline()
 					ui.ScrollView().TrackScroll(view.scroll).Key(struct {
@@ -224,7 +235,7 @@ func (a *App) settingsHeader(kind agentapi.Kind) {
 	})
 }
 
-func (a *App) settingsNav() {
+func (a *App) settingsNav(pages *region) {
 	ui.Row().Style(s.Height(settingsHeaderHeight), s.NoShrink(true), s.Padding(0, 22), s.Gap(9), s.Align(s.Center)).Children(func() {
 		ui.Icon(kit.Settings).Style(s.FontSize(18), s.TextColor(design.Ink))
 		ui.Text("设置").Style(s.FontSize(design.SizeLG), s.FontWeight(600), s.TextColor(design.Ink))
@@ -250,11 +261,12 @@ func (a *App) settingsNav() {
 			}
 			ui.Text(label).Style(s.FontSize(design.SizeMD), s.FontWeight(s.Weight(weight)), s.TextColor(ink), s.SingleLine(true))
 		})
-		b.OnClick(a.action(func() {
+		b.OnClick(func() {
 			if !selected {
 				a.selectSettingsTab(tab)
+				pages.refresh()
 			}
-		}))
+		})
 	}
 	ui.ScrollView().Style(s.Grow(1)).ScrollbarStyle(design.PaneScrollbar).Children(func() {
 		ui.Column().Style(s.Padding(4, 12, 12, 12), s.Gap(2)).Children(func() {

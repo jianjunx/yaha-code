@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -109,14 +112,14 @@ func TestPredictionIgnoresWrongTurnAndEmptyResult(t *testing.T) {
 }
 
 func TestPredictionHarnessContext(t *testing.T) {
-	session := &Session{sessionChoice: engineChoice{Model: "chosen"}, Items: []*codex.Item{
+	session := &Session{Info: codex.SessionInfo{Agent: string(dshKind)}, Items: []*codex.Item{
 		{TurnID: "old", Kind: codex.KindAgentMessage, Text: "previous"},
 		{ID: "local-1", Kind: codex.KindUserMessage, Text: "check"},
 		{TurnID: "one", Kind: codex.KindCommand, Output: "tool"},
 		{TurnID: "one", Kind: codex.KindAgentMessage, Text: strings.Repeat("好", 1500)},
 	}}
 	req := predictionInput(session, "one")
-	if req == nil || req.Model != "chosen" || req.User != "check" || req.Reply != strings.Repeat("好", 1200) {
+	if req == nil || req.User != "check" || req.Reply != strings.Repeat("好", 1200) {
 		t.Fatal(req)
 	}
 	if predictionInput(session, "next") != nil {
@@ -140,5 +143,104 @@ func TestPredictionSettingsPersistPerAgent(t *testing.T) {
 	prefs := New().preferences
 	if !prefs[agentapi.KindCodex].SuggestionsEnabled(agentapi.KindCodex) || prefs[agentapi.KindClaude].SuggestionsEnabled(agentapi.KindClaude) || !prefs[dshKind].SuggestionsEnabled(dshKind) {
 		t.Fatal("settings did not persist independently")
+	}
+}
+
+type predictionCLI struct {
+	path         string
+	err          error
+	thread, turn string
+}
+
+func (c *predictionCLI) RequestPrediction(_ context.Context, thread, turn string) error {
+	c.thread, c.turn = thread, turn
+	return c.err
+}
+func (c *predictionCLI) BinaryPath() string { return c.path }
+
+func TestPredictionCodexFallback(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PROBE", dir)
+	client := &predictionCLI{err: &codex.RPCError{Code: -32601}, path: fakeCompletionCLI(t, `
+echo "$@" > "$PROBE/args"
+cat > "$PROBE/input"
+echo '构建应用'
+`)}
+	a, tt := predictionChat(t)
+	p := a.prediction
+	p.kind = agentapi.KindCodex
+	session := &Session{Items: []*codex.Item{
+		{TurnID: "old", Kind: codex.KindAgentMessage, Text: "previous"},
+		{TurnID: "one", Kind: codex.KindUserMessage, Text: strings.Repeat("测", 500) + "extra"},
+		{TurnID: "one", Kind: codex.KindCommand, Output: "private"},
+		{TurnID: "one", Kind: codex.KindAgentMessage, Text: "测试通过"},
+	}}
+	requestCodexPrediction(t.Context(), client, "chat", "one", "chosen", predictionInput(session, "one"), func(text string) { a.showPrediction(p, text) })
+	tt.Frame()
+	if client.thread != "chat" || client.turn != "one" || !tt.HasText("构建应用") || !tt.HasText("Tab") || a.draft != "" {
+		t.Fatalf("native request or preview: %+v, %v", client, tt.Texts())
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if a.draft != "构建应用" || a.current.Active || a.prediction != nil {
+		t.Fatalf("accepted draft=%q, active=%v", a.draft, a.current.Active)
+	}
+	args, err := os.ReadFile(filepath.Join(dir, "args"))
+	if err != nil || !strings.Contains(string(args), "exec --ephemeral") || !strings.Contains(string(args), "--model chosen -") || strings.Contains(string(args), "测试") {
+		t.Fatalf("CLI arguments: %s (%v)", args, err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "input"))
+	_, body, ok := strings.Cut(string(data), "\n\n")
+	var excerpt predictionExcerpt
+	if err != nil || !ok || json.Unmarshal([]byte(body), &excerpt) != nil || excerpt.User != strings.Repeat("测", 500) || excerpt.Reply != "测试通过" || strings.Contains(body, "private") || strings.Contains(body, "previous") {
+		t.Fatalf("unexpected prediction input: %s (%v)", body, err)
+	}
+}
+
+func TestPredictionCodexAvoidsExtraRequests(t *testing.T) {
+	missing := &codex.RPCError{Code: -32601}
+	input := &predictionExcerpt{User: "test", Reply: "done"}
+	for _, tc := range []struct {
+		name  string
+		err   error
+		input *predictionExcerpt
+		model string
+	}{
+		{"native", nil, input, "chosen"},
+		{"other RPC error", &codex.RPCError{Code: -32603}, input, "chosen"},
+		{"timeout", context.DeadlineExceeded, input, "chosen"},
+		{"cancelled", missing, input, "chosen"},
+		{"missing text", missing, nil, "chosen"},
+		{"missing model", missing, input, ""},
+		{"no suggestion", missing, input, "chosen"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "called")
+			t.Setenv("MARKER", marker)
+			client := &predictionCLI{err: tc.err, path: fakeCompletionCLI(t, "echo called >> \"$MARKER\"\necho NONE")}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.name == "cancelled" {
+				cancel()
+			}
+			delivered := false
+			requestCodexPrediction(ctx, client, "chat", "one", tc.model, tc.input, func(text string) {
+				delivered = true
+				if text != "" {
+					t.Errorf("unexpected suggestion %q", text)
+				}
+			})
+			if delivered != (tc.err != nil) {
+				t.Fatal("only native success should wait for an update")
+			}
+			data, err := os.ReadFile(marker)
+			if tc.name == "no suggestion" {
+				if string(data) != "called\n" {
+					t.Fatalf("expected one fallback, got %q", data)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatal("unexpected fallback")
+			}
+		})
 	}
 }

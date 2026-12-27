@@ -12,9 +12,52 @@ import (
 
 var thinkingStar = icon(`<path fill="currentColor" stroke="none" d="M12 2C13.5 9 15 10.5 22 12C15 13.5 13.5 15 12 22C10.5 15 9 13.5 2 12C9 10.5 10.5 9 12 2Z"/>`)
 
+// Small activity indicators don't need a frame per display refresh. Align
+// their timers so the tab, sidebar and transcript can share the same frame.
+// Only elapsed time continues to tick with reduced motion or an inactive window.
+func activityClock(elapsed bool) *ui.Signal[time.Time] {
+	c := ui.Current()
+	now := ui.NewSignal(c.Now())
+	ui.Watch(func() time.Duration {
+		if c.WindowActive().Get() && !c.Preferences().ReduceMotion {
+			return time.Second / 30
+		}
+		if elapsed {
+			return 100 * time.Millisecond
+		}
+		return 0
+	}, func(step, _ time.Duration) {
+		if step == 0 {
+			return
+		}
+		var cancel func()
+		var tick func()
+		tick = func() {
+			t := c.Now()
+			now.Set(t)
+			cancel = c.After(step-t.Sub(t.Truncate(step)), tick)
+		}
+		tick()
+		ui.OnCleanup(func() { cancel() })
+	})
+	return now
+}
+
+func activityPhase(clock *ui.Signal[time.Time], period time.Duration, ease ui.Easing) *ui.Memo[float32] {
+	c := ui.Current()
+	start := c.Now()
+	return ui.NewMemo(func() float32 {
+		if !c.WindowActive().Get() || c.Preferences().ReduceMotion {
+			return 1
+		}
+		d := max(0, clock.Get().Sub(start))
+		return ease(float32(d%period) / float32(period))
+	})
+}
+
 // Flow sweeps a soft highlight left to right while the element is visible.
 func Flow(e ui.Element) ui.Element {
-	phase := ui.Loop(1400*time.Millisecond, ui.Linear)
+	phase := activityPhase(activityClock(false), 1400*time.Millisecond, ui.Linear)
 	ui.Effect(func() { phase.Get(); e.Repaint() })
 	return e.Draw(func(p *ui.Painter, r ui.Rect) {
 		if p.Preferences().ReduceMotion {
@@ -40,7 +83,7 @@ func StatusMark(ic *ui.SVG, size float32, color s.Color, busy bool) ui.Element {
 		return e
 	}
 
-	p := ui.Loop(1100*time.Millisecond, ui.EaseInOut)
+	p := activityPhase(activityClock(false), 1100*time.Millisecond, ui.EaseInOut)
 
 	e.Style(s.Opacity(func() float32 {
 		if c.Preferences().ReduceMotion {
@@ -65,11 +108,14 @@ func loadingState(label string, started time.Time, thinking bool) {
 	c := ui.Current()
 	row := ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Padding(8, 0)).Role(ui.RoleStatus).Label(label)
 
-	phase := ui.Loop(1400*time.Millisecond, ui.Linear)
+	clock := activityClock(true)
+	phase := activityPhase(clock, 1400*time.Millisecond, ui.Linear)
 	if started.IsZero() {
 		started = c.Now()
 	}
-	elapsed := func() float64 { phase.Get(); return max(0, c.Now().Sub(started).Seconds()) }
+	tenths := ui.NewMemo(func() int64 {
+		return max(0, (clock.Get().Sub(started)+50*time.Millisecond).Milliseconds()/100)
+	})
 	row.Children(func() {
 		if thinking {
 			star := ui.Icon(thinkingStar).Style(s.FontSize(15), s.TextColor(design.Ink3))
@@ -101,6 +147,6 @@ func loadingState(label string, started time.Time, thinking bool) {
 			return spans
 		}
 		ui.Spans(spans).Style(s.FontSize(12.5), s.SingleLine(true))
-		ui.Text(func() string { return fmt.Sprintf("%.1fs", elapsed()) }).Style(s.Font(design.Mono), s.FontSize(design.SizeXS), s.TextColor(design.Ink2))
+		ui.Text(func() string { return fmt.Sprintf("%.1fs", float64(tenths.Get())/10) }).Style(s.Font(design.Mono), s.FontSize(design.SizeXS), s.TextColor(design.Ink2))
 	})
 }

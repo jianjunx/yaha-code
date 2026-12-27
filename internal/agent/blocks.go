@@ -217,7 +217,7 @@ func (a *App) thinkingRow(s *Session, it *codex.Item) {
 				chev.Style(style.Rotate(90))
 			}
 		})
-		head.OnClick(a.action(func() { s.thinking[it.ID] = !open }))
+		head.OnClick(a.live.transcript.action(func() { s.thinking[it.ID] = !open }))
 
 		if open && body != "" {
 			trace := ui.Column().Style(style.Padding(0, 34, 8, 8), style.Gap(4), style.BorderColor(design.Line), style.BorderWidth(0, 0, 0, 1))
@@ -295,10 +295,7 @@ func (a *App) commandRow(s *Session, it *codex.Item) {
 			return
 		}
 		label := strings.TrimSpace(heading.action + " " + heading.target)
-		kit.Pressable(head, label, func() {
-			s.output[it.ID] = !open
-			a.live.transcript.refresh()
-		}).AccessSelected(open)
+		kit.Pressable(head, label, a.live.transcript.action(func() { s.output[it.ID] = !open })).AccessSelected(open)
 		if open {
 			ui.Box().Style(style.Height(6))
 			a.commandDetails(it)
@@ -333,19 +330,24 @@ func (a *App) commandDetails(it *codex.Item) {
 				}).Label("复制命令")
 			}
 		})
-		block := func(text string, height float32) {
+		block := func(text func() string, height float32) {
 			ui.ScrollView().Style(style.MaxHeight(height)).Children(func() {
 				ui.Text(text).Style(style.Font(design.Mono), style.FontSize(12), style.TextColor(design.Ink), style.LineHeight(1.6), style.Width(style.Fill)).Selectable()
 			})
 		}
 		if it.Command != "" {
-			block(it.Command, 148)
+			block(func() string { return it.Command }, 148)
 		}
-		if it.Output != "" {
+		// Keep the output's scroll view mounted while its text grows.
+		output := func() string {
+			a.live.commandOutput.read()
+			return strings.TrimRight(it.Output, "\n")
+		}
+		ui.Show(func() bool { return output() != "" }, func() {
 			ui.Box().Style(style.Height(1), style.Background(design.LineStrong), style.Margin(4, 0))
 			ui.Text("输出").Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(design.Ink2))
-			block(strings.TrimRight(it.Output, "\n"), 260)
-		}
+			block(output, 260)
+		})
 	})
 }
 
@@ -416,7 +418,7 @@ func (a *App) changeRow(s *Session, it *codex.Item) {
 		if runningActivity(s, it) {
 			kit.Flow(head)
 		}
-		head = kit.Pressable(head, name, a.action(func() { s.output[it.ID] = !open }))
+		head = kit.Pressable(head, name, a.live.transcript.action(func() { s.output[it.ID] = !open }))
 
 		if open {
 			ui.Box().Style(style.Height(6))
@@ -481,7 +483,7 @@ func (a *App) taskList(s *Session) {
 	card.Children(func() {
 		header := ui.ButtonBase().Style(style.Width(style.Fill), style.Height(34), style.Padding(0, 12), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer))
 		hoverSurface(header, style.Transparent, design.Hover, design.Hover2)
-		header.Label("待办任务").AccessSelected(s.planOpen).OnClick(a.action(func() { s.planOpen = !s.planOpen }))
+		header.Label("待办任务").AccessSelected(s.planOpen).OnClick(a.live.turn.action(func() { s.planOpen = !s.planOpen }))
 		header.Children(func() {
 			ui.Icon(kit.Layers).Style(style.FontSize(12), style.TextColor(design.Ink3))
 			ui.Text("待办任务").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(design.Ink), style.Grow(1))
@@ -570,7 +572,7 @@ func (a *App) toolRow(s *Session, it *codex.Item) {
 		if detail == "" {
 			return
 		}
-		kit.Pressable(chip, label, a.action(func() { s.output[it.ID] = !open }))
+		kit.Pressable(chip, label, a.live.transcript.action(func() { s.output[it.ID] = !open }))
 
 		if open {
 			ui.ScrollView().Style(style.MaxHeight(180), style.Padding(8), style.Background(design.Inset), style.Radius(design.RadiusControl)).Children(func() {

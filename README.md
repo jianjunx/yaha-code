@@ -284,6 +284,22 @@ MYCODEX_REAL_TURN=1 go test ./internal/codex -run TestLiveImageInput -v # 图片
 会把首页、对话、标签页、文件视图、diff、三个面板、审批、问题卡片、错误态渲染成 2x PNG，
 浅色与深色各一份（`*-dark.png`）。
 
+### 界面性能回归
+
+局部交互优先更新对应的 `region`。处理流式事件时，先保存增量，再根据可见内容决定刷新范围。只有行的增删、分组或等待状态发生变化时，才需要重建消息列表。切换整个工作区时可以刷新窗口。
+
+以下测试不连接模型。交互测试检查操作结果、窗口和消息列表是否被意外重建，以及其他面板的滚动条是否闪现。
+
+```sh
+go test ./internal/agent -run 'Test(LocalActionsKeepWindowMounted|SidebarFoldsKeepOtherScrollbarHidden|ExplorerBranchRefreshAndSelection|StreamingActivityKeepsTranscriptMounted|GitDirectoryMarksFollowStatus)'
+go test ./internal/kit -run 'Test(ActivityClock|ReducedMotion|LoadingState|ThinkingState)'
+go test ./internal/agent -run '^$' -bench 'Benchmark(ChatDelta|ChatGroups|SidebarGroups|ExplorerGitMarks)$' -benchmem -benchtime=350ms -count=3
+```
+
+在同一台机器上比较改动前后三次运行的中位数，关注耗时、分配字节数和分配次数。`ChatDelta` 测量 300 轮历史下处理一段隐藏思考或折叠命令输出并推进一帧的开销。`ExplorerGitMarks` 测量 1000 个改动文件的标记更新和 500 次目录查询，不含 Git 命令执行时间。
+
+原生窗口可用 `MYGO_FRAME_STATS=1 go run .` 记录耗时超过 8 ms 的帧。保持窗口可见，分别观察空闲、等待回复、连续输出和两侧栏展开收起。计时日志本身有开销，测 CPU 和常驻内存时应关闭它。多次重复相同操作，比较每轮结束后回到空闲时的内存，避免把累计分配量当成常驻内存。
+
 ## 代码在哪
 
 ```
@@ -339,8 +355,11 @@ internal/workspace        目录、搜索、Git 的只读封装，不依赖 UI
 
 在「设置 → 对应 Agent → 连接 → 对话输入」可单独开关「预测下一条输入」。回复结束且输入框为空时，建议会以灰字显示。按 `Tab` 填入草稿，编辑后按回车发送。按 `Esc` 或直接输入可忽略建议。
 
-- Codex 和 Claude Code 默认开启，使用各自 CLI 的原生预测，可能计入用量。CLI 不支持或没有建议时，输入框保持原样。
-- DeepSeek Harness 默认关闭。开启后，应用会用当前模型额外请求一次预测，最多附带本轮用户消息的前 500 个字符和最后一条回复的末尾 1200 个字符。预测不调用工具，也不写入会话记录。需要 npm 安装的 Harness 和可识别的提供商配置。
+- Codex 默认开启，优先使用原生预测。只有 CLI 明确返回不支持该接口时，才会用当前模型额外请求一次预测。原生预测超时、返回空建议或发生其他错误时不会重试。
+- Claude Code 默认开启，使用 CLI 的原生预测，可能计入用量。
+- DeepSeek Harness 默认关闭。开启后使用当前模型单独请求预测，需要 npm 安装的 Harness 和可识别的提供商配置。
+
+Codex 的备用预测和 DeepSeek Harness 的预测会消耗额外额度。应用最多附带本轮用户消息的前 500 个字符和最后一条回复的末尾 1200 个字符，排除工具输出。预测在会话外运行，不写入聊天记录。
 
 | Agent | Skills 的新建和导入位置 | MCP 生效方式 |
 |---|---|---|

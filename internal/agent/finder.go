@@ -26,7 +26,6 @@ func (a *App) queueFind() {
 		a.post(func() {
 			if seq == a.findSeq {
 				a.runFind()
-				a.live.search.refresh()
 			}
 		})
 	})
@@ -34,6 +33,7 @@ func (a *App) queueFind() {
 
 // runFind searches the working folder in the background.
 func (a *App) runFind() {
+	defer a.live.search.refresh()
 	q := strings.TrimSpace(a.findQuery)
 	a.findSeq++
 	seq := a.findSeq
@@ -80,15 +80,17 @@ func (a *App) findBody() {
 // replacement away, as the search in an editor does.
 func (a *App) findFields() {
 	ui.Row().Style(s.Gap(2), s.Align(s.Start)).Children(func() {
-		a.findReplaceToggle()
+		a.live.searchFields.show(a.findReplaceToggle)
 		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
 			a.findSearchField()
-			if a.findReplaceOpen {
-				a.findReplaceField()
-			}
-			if a.findOpts.Include != "" || a.findOpts.Exclude != "" || a.findFiltersOpen {
-				a.findFilters()
-			}
+			ui.Show(func() bool {
+				a.live.searchFields.read()
+				return a.findReplaceOpen
+			}, a.findReplaceField)
+			ui.Show(func() bool {
+				a.live.searchFields.read()
+				return a.findOpts.Include != "" || a.findOpts.Exclude != "" || a.findFiltersOpen
+			}, a.findFilters)
 		})
 	})
 }
@@ -110,11 +112,18 @@ func (a *App) findReplaceToggle() {
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
-	b.OnClick(a.action(func() {
-		a.findReplaceOpen = !a.findReplaceOpen
-		// The keyboard follows the chevron into the row it just opened.
-		a.findFocus = a.findReplaceOpen
-	}))
+	b.OnClick(a.toggleFindReplace)
+}
+
+func (a *App) toggleFindReplace() {
+	a.findReplaceOpen = !a.findReplaceOpen
+	a.findFocus = a.findReplaceOpen
+	a.live.searchFields.refresh()
+}
+
+func (a *App) toggleFindFilters() {
+	a.findFiltersOpen = !a.findFiltersOpen
+	a.live.searchFields.refresh()
 }
 
 func filledInput(e ui.Element) ui.Element {
@@ -146,21 +155,26 @@ func (a *App) findSearchField() {
 			case ui.KeyEnter:
 				a.findQuery = k.Text()
 				a.runFind()
-				a.refresh()
 				return true
 			case ui.KeyEscape:
 				k.SetText("")
 				a.clearFind()
-				a.refresh()
 				return true
 			}
 			return false
 		})
-		ui.Show(func() bool { return query.Get() != "" }, func() { kit.IconButtonSized(kit.X, 18, 14, design.Ink3, "清空", a.action(a.clearFind)) })
-		a.findToggle(kit.CaseSensitive, "区分大小写", &a.findOpts.CaseSensitive)
-		a.findToggle(kit.WholeWord, "全字匹配", &a.findOpts.WholeWord)
-		a.findToggle(kit.Regex, "正则表达式", &a.findOpts.Regex)
-		a.findFilterToggle()
+		ui.Show(func() bool { return query.Get() != "" }, func() {
+			kit.IconButtonSized(kit.X, 18, 14, design.Ink3, "清空", func() {
+				query.Set("")
+				a.clearFind()
+			}).Label("清空")
+		})
+		a.live.searchFields.show(func() {
+			a.findToggle(kit.CaseSensitive, "区分大小写", &a.findOpts.CaseSensitive)
+			a.findToggle(kit.WholeWord, "全字匹配", &a.findOpts.WholeWord)
+			a.findToggle(kit.Regex, "正则表达式", &a.findOpts.Regex)
+			a.findFilterToggle()
+		})
 	})
 }
 
@@ -172,6 +186,7 @@ func (a *App) clearFind() {
 	a.findQuery = ""
 	a.findRes = workspace.Result{}
 	a.findBusy = false
+	a.live.search.refresh()
 }
 
 // findToggle is one of the letter toggles that change how the query
@@ -195,7 +210,7 @@ func (a *App) findToggle(ic *ui.SVG, tip string, on *bool) {
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
-	b.OnClick(a.action(func() {
+	b.OnClick(a.live.searchFields.action(func() {
 		*on = !*on
 		a.runFind()
 	}))
@@ -220,7 +235,7 @@ func (a *App) findFilterToggle() {
 	})
 	b.Label("包含与排除")
 	b.Tooltip("包含与排除")
-	b.OnClick(a.action(func() { a.findFiltersOpen = !a.findFiltersOpen }))
+	b.OnClick(a.toggleFindFilters)
 }
 
 // findFilters is the include and exclude row, under the fields it narrows.
@@ -242,7 +257,6 @@ func (a *App) filterField(placeholder string, value *string) {
 		if k.Key == ui.KeyEnter {
 			*value = k.Text()
 			a.runFind()
-			a.refresh()
 			return true
 		}
 		return false
@@ -267,11 +281,9 @@ func (a *App) findReplaceField() {
 			switch k.Key {
 			case ui.KeyEnter:
 				a.replaceAll()
-				a.refresh()
 				return true
 			case ui.KeyEscape:
-				a.findReplaceOpen = false
-				a.refresh()
+				a.toggleFindReplace()
 				return true
 			}
 			return false
@@ -283,7 +295,7 @@ func (a *App) findReplaceField() {
 		})
 		btn.Label("全部替换")
 		btn.Tooltip("全部替换")
-		btn.OnClick(a.action(a.replaceAll))
+		btn.OnClick(a.replaceAll)
 		btn.Disabled(func() bool { a.live.search.read(); return strings.TrimSpace(a.findQuery) == "" || a.findBusy })
 	})
 }
@@ -394,7 +406,7 @@ func (a *App) findGroupHead(row findRow) {
 		kit.Tag(fmt.Sprint(row.hits), design.Ink3, design.Inset)
 	})
 	head.Tooltip(workspace.Rel(a.workdir(), path))
-	head.OnClick(a.action(func() { a.findFolded[path] = !folded }))
+	head.OnClick(a.live.search.action(func() { a.findFolded[path] = !folded }))
 	head.PopoverMenu(func(m *ui.Menu) {
 		m.Item("打开文件").OnClick(a.action(func() {
 			a.previewFileTab(a.absPath(path), row.line)
@@ -402,13 +414,7 @@ func (a *App) findGroupHead(row findRow) {
 		m.Item("加入输入框").OnClick(a.action(func() {
 			a.mention(a.absPath(path))
 		}))
-		m.Item("复制路径").OnClick(a.action(func() {
-			if err := a.clipboard(workspace.Rel(a.workdir(), a.absPath(path))); err != nil {
-				a.setNotice("复制失败：" + err.Error())
-			} else {
-				a.setNotice("已复制路径")
-			}
-		}))
+		m.Item("复制路径").OnClick(func() { a.copyToClipboard(workspace.Rel(a.workdir(), a.absPath(path)), "已复制路径") })
 	})
 }
 

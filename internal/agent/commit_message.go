@@ -3,9 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -143,39 +140,12 @@ func generateCommitMessage(ctx context.Context, job *commitGeneration, kind agen
 // Generate outside the user's chat. The selected CLI receives the diff on
 // stdin, never in its arguments or as a new turn in an existing session.
 func commitCompletion(ctx context.Context, kind agentapi.Kind, path, model, changes string) (string, error) {
-	if path == "" {
-		return "", errors.New("Agent 未连接")
-	}
 	if kind == dshKind {
+		if path == "" {
+			return "", errors.New("Agent 未连接")
+		}
 		res, err := deepseek.Providers(ctx, path, deepseek.ProviderRequest{Action: "commit", Commit: &deepseek.CommitInput{Model: model, Instructions: commitInstructions, Changes: changes}})
 		return res.Suggestion, err
 	}
-	var args []string
-	switch kind {
-	case agentapi.KindCodex:
-		args = []string{"exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
-			"--disable", "shell_tool", "--disable", "hooks", "--disable", "apps", "--disable", "plugins", "--no-subagents", "--no-read-memories", "--web-search", "disabled", "-c", "mcp_servers={}"}
-	case agentapi.KindClaude:
-		args = []string{"-p", "--output-format", "text", "--no-session-persistence", "--safe-mode", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"}
-	default:
-		return "", errors.New("不支持的 Agent")
-	}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	if kind == agentapi.KindCodex {
-		args = append(args, "-")
-	}
-	dir, err := os.MkdirTemp("", "yaha-commit-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(dir)
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(path)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	cmd.Stdin = strings.NewReader(commitInstructions + "\n\n" + changes)
-	cmd.WaitDelay = 2 * time.Second
-	out, err := cmd.Output()
-	return string(out), err
+	return isolatedCLICompletion(ctx, kind, path, model, commitInstructions + "\n\n" + changes)
 }

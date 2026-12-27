@@ -20,7 +20,7 @@ type commitMessageEngine struct {
 
 func (e commitMessageEngine) BinaryPath() string { return e.path }
 
-func fakeCommitCLI(t *testing.T, body string) string {
+func fakeCompletionCLI(t *testing.T, body string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("needs sh")
@@ -38,7 +38,7 @@ func TestCommitMessageButton(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "welcome.txt"), []byte("hello world"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	path := fakeCommitCLI(t, "grep -q 'hello world' || exit 1\necho '新增欢迎文案'")
+	path := fakeCompletionCLI(t, "grep -q 'hello world' || exit 1\necho '新增欢迎文案'")
 	a := New()
 	a.cwd, a.panel, a.conn, a.themeMode = dir, PanelGit, ConnReady, "light"
 	a.agent, a.model = agentapi.KindCodex, "test"
@@ -75,7 +75,7 @@ func TestCommitMessageButton(t *testing.T) {
 	if st := workspace.ReadStatus(t.Context(), dir); len(st.Untracked) != 1 || len(st.Staged) != 0 {
 		t.Fatal(st)
 	}
-	a.cli = commitMessageEngine{stubEngine{a.agent}, fakeCommitCLI(t, "exec sleep 5")}
+	a.cli = commitMessageEngine{stubEngine{a.agent}, fakeCompletionCLI(t, "exec sleep 5")}
 	click("生成提交信息")
 	if a.commitGen == nil || a.canCommit() {
 		t.Fatal("expected busy")
@@ -124,7 +124,7 @@ func TestCommitMessageFallbackAndStale(t *testing.T) {
 		t.Fatal("overwrote draft", msg)
 	}
 	t.Setenv("TEST_CHANGE", file)
-	if msg := generate(fakeCommitCLI(t, "echo changed >> \"$TEST_CHANGE\"\necho '旧标题'")); msg != "" {
+	if msg := generate(fakeCompletionCLI(t, "echo changed >> \"$TEST_CHANGE\"\necho '旧标题'")); msg != "" {
 		t.Fatal("stale", msg)
 	}
 }

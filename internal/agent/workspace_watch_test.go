@@ -173,3 +173,28 @@ func TestGitRefreshKeepsCommitComposition(t *testing.T) {
 		t.Fatalf("commit draft = %q", a.commitDraft)
 	}
 }
+
+func TestGitDirectoryMarksFollowStatus(t *testing.T) {
+	a := New()
+	root := t.TempDir()
+	a.git = workspace.Status{Repo: true, Root: root,
+		Staged:    []workspace.Change{{Path: "src/lib/staged.go"}},
+		Changed:   []workspace.Change{{Path: "src/lib/changed.go"}},
+		Untracked: []workspace.Change{{Path: "src-other/new.go"}},
+	}
+	a.markChanges()
+	has := func(path string) bool { return a.dirChanged(filepath.Join(root, path)) }
+	if !has("src") || !has("src/lib") || !has("src-other") || has("src/l") || has("src/lib/staged.go") {
+		t.Fatal(a.gitDirs)
+	}
+	a.git.Staged, a.git.Changed = nil, nil
+	a.markChanges()
+	if has("src") || has("src/lib") || !has("src-other") || len(a.gitMarks) != 1 {
+		t.Fatal("stale marks after removing files", a.gitDirs)
+	}
+	a.git = workspace.Status{}
+	a.markChanges()
+	if len(a.gitDirs) != 0 || len(a.gitMarks) != 0 {
+		t.Fatal("marks survived leaving repository")
+	}
+}

@@ -96,7 +96,7 @@ func (a *App) loadTreeDir(dir string, refresh bool) {
 			// Content-only writes leave the tree and its pointer state intact.
 			// An inline edit will show the latest tree when it closes.
 			if (!loaded || changed || oldErr != a.treeErr[dir]) && (a.treeEdit == nil || !a.treeEdit.field.Valid()) {
-				a.live.tree.refresh()
+				a.refreshTreeDir(dir)
 			}
 			if a.treePending[dir] {
 				delete(a.treePending, dir)
@@ -161,19 +161,62 @@ func (a *App) reloadDir(dir string) {
 func (a *App) toggleDir(path string) {
 	if a.expanded[path] {
 		delete(a.expanded, path)
-		a.saveState()
-		return
+	} else {
+		a.expanded[path] = true
+		a.ensureTree(path)
 	}
-	a.expanded[path] = true
-	a.ensureTree(path)
 	a.saveState()
+	a.live.treeSelection.refresh()
+	a.refreshTreeDir(path)
+}
+
+// Branches exist only while their parent is mounted. Both a fold and the
+// asynchronous directory read update the same branch, even on first open.
+func (a *App) refreshTreeDir(path string) {
+	if path == a.workdir() {
+		a.live.tree.refresh()
+	} else if branch := a.live.treeBranches[path]; branch != nil {
+		branch.refresh()
+	}
+}
+
+func (a *App) treeBranch(e workspace.Entry, depth int) {
+	if a.live.treeBranches == nil {
+		a.live.treeBranches = make(map[string]*region)
+	}
+	branches := a.live.treeBranches
+	var branch region
+	branches[e.Path] = &branch
+	ui.OnCleanup(func() {
+		if branches[e.Path] == &branch {
+			delete(branches, e.Path)
+		}
+	})
+	branch.show(func() {
+		a.dirRow(e, depth)
+		if a.expanded[e.Path] && depth < 10 {
+			a.treeRows(e.Path, depth+1)
+		}
+	})
 }
 
 // collapseAll folds every folder of the tree.
 func (a *App) collapseAll() {
-	a.clearTreeSelection()
 	a.expanded = map[string]bool{}
+	a.resetTreeSelection()
+	a.live.tree.refresh()
 	a.saveState()
+}
+
+func (a *App) resetTreeSelection() {
+	editing := a.treeEdit != nil
+	a.clearTreeSelection()
+	if editing {
+		// Restore the window shortcuts suppressed by the inline editor.
+		a.refresh()
+		return
+	}
+	a.live.treeSelection.refresh()
 }
 
 // explorerBody is the folder tree of the working directory.
@@ -195,23 +238,18 @@ func (a *App) explorerBody() {
 	// selected row while it holds the keyboard, and leave the rest of the
 	// page alone — a ⌘C in the conversation still copies text.
 	a.treeKeys(func(mods ui.Modifiers, key ui.Key, fn func()) {
-		tree.OnShortcut(mods, key, func() {
-			fn()
-			a.refresh()
-			if a.treeEdit == nil && key != ui.KeyEnter {
-				a.treeFocus.Focus()
-			}
-		})
+		tree.OnShortcut(mods, key, fn)
 	})
 	// Refresh just the rows on a background context click. Remounting the
 	// menu owner would dismiss the menu as soon as it opened.
-	cleared := ui.NewSignal(false)
 	rootEntry := workspace.Entry{Name: filepath.Base(root), Path: root, Dir: true}
 	rootMenu := a.rowMenu(rootEntry, true)
 	tree.PopoverMenu(func(m *ui.Menu) {
-		if a.selPath != "" || a.treeEdit != nil {
+		if a.treeEdit != nil {
 			a.clearTreeSelection()
-			cleared.Set(true)
+			a.live.tree.refresh()
+		} else if a.selPath != "" {
+			a.resetTreeSelection()
 		}
 		rootMenu(m)
 	})
@@ -220,14 +258,20 @@ func (a *App) explorerBody() {
 		// Rows handle their own clicks and menus. The remaining viewport
 		// belongs to the workspace, even when its tree is folded.
 		body := ui.ScrollView().TrackScroll(scrollState(&a.treeScroll)).Style(style.Grow(1), style.Padding(0, 0, 10, 0)).ScrollbarStyle(design.PaneScrollbar)
-		body.OnClick(a.action(func() {
-			a.clearTreeSelection()
+		body.OnClick(func() {
+			a.resetTreeSelection()
 			a.treeFocus.Focus()
-		}))
+		})
 		body.Children(func() {
-			ui.DynamicOn(cleared.Get, func(bool) {
+			a.live.tree.show(func() {
 				if a.treeOpen {
-					a.live.tree.show(func() { a.treeRows(root, 0) })
+					selection := ui.NewMemo(func() string {
+						a.live.treeSelection.read()
+						return a.selPath
+					})
+					// Moving the keyboard selection wakes just the old and new rows.
+					a.live.treeSelected = ui.NewSelector(selection)
+					a.treeRows(root, 0)
 				}
 			})
 		})
@@ -238,7 +282,7 @@ func (a *App) explorerBody() {
 // path copies, the rename and the delete of the selected row, as the row's
 // menu lists them. A naming field takes its own keys first, so typing a
 // name is never interrupted.
-// treeKeys declares the explorer's file shortcuts. reg puts each one
+// treeKeys declares the explorer's file shortcuts. bind puts each one
 // wherever it should fire: on the tree element, so a row that has the
 // keyboard takes them, and on the window, so an explorer just opened with
 // ⌘B needs no click on a row first — the way VSCode's explorer behaves.
@@ -247,7 +291,7 @@ func (a *App) explorerBody() {
 //
 // The shortcuts act on a picked row only. Without one they do nothing,
 // unlike the context menu, which falls back to the folder itself.
-func (a *App) treeKeys(reg func(mods ui.Modifiers, key ui.Key, fn func())) {
+func (a *App) treeKeys(bind func(mods ui.Modifiers, key ui.Key, fn func())) {
 	if a.treeEdit != nil {
 		return
 	}
@@ -298,27 +342,36 @@ func (a *App) treeKeys(reg func(mods ui.Modifiers, key ui.Key, fn func())) {
 			a.beginRename(e)
 		}
 	}
+	reg := func(mods ui.Modifiers, key ui.Key, fn func()) {
+		bind(mods, key, func() {
+			fn()
+			if a.treeEdit == nil && key != ui.KeyEnter {
+				a.treeFocus.Focus()
+			}
+		})
+	}
 	reg(primaryModifier(), ui.KeyC, keep)
 	reg(primaryModifier(), ui.KeyX, cut)
-	reg(primaryModifier(), ui.KeyV, paste)
-	reg(primaryModifier(), ui.KeyBackspace, del)
+	reg(primaryModifier(), ui.KeyV, a.action(paste))
+	reg(primaryModifier(), ui.KeyBackspace, a.action(del))
 	if filepath.Separator == '\\' {
-		reg(0, ui.KeyDelete, del)
+		reg(0, ui.KeyDelete, a.action(del))
 	}
 	reg(primaryModifier()|ui.Alt, ui.KeyC, abs)
 	reg(primaryModifier()|ui.Alt|ui.Shift, ui.KeyC, rel)
-	reg(0, ui.KeyF2, rename)
-	reg(0, ui.KeyEnter, rename)
+	reg(0, ui.KeyF2, a.action(rename))
+	reg(0, ui.KeyEnter, a.action(rename))
 	reg(0, ui.KeyUp, func() { a.moveTreeSelection(-1) })
 	reg(0, ui.KeyDown, func() { a.moveTreeSelection(1) })
 	reg(0, ui.KeyLeft, func() { a.treeHorizontal(false) })
 	reg(0, ui.KeyRight, func() { a.treeHorizontal(true) })
-	reg(primaryModifier(), ui.KeyEnter, func() {
+	bind(primaryModifier(), ui.KeyEnter, func() {
 		if e, ok := sel(); ok && a.treeEdit == nil {
 			if e.Dir {
 				a.toggleDir(e.Path)
 			} else {
 				a.openFileTab(e.Path, 0)
+				a.refresh()
 			}
 		}
 	})
@@ -361,6 +414,7 @@ func (a *App) moveTreeSelection(delta int) {
 		}
 	}
 	a.selPath, a.treeReveal = rows[index].Path, true
+	a.live.treeSelection.refresh()
 }
 
 func (a *App) treeHorizontal(right bool) {
@@ -382,6 +436,7 @@ func (a *App) treeHorizontal(right bool) {
 		for _, child := range a.tree[e.Path] {
 			if !child.Hidden || a.showHidden {
 				a.selPath, a.treeReveal = child.Path, true
+				a.live.treeSelection.refresh()
 				return
 			}
 		}
@@ -392,6 +447,7 @@ func (a *App) treeHorizontal(right bool) {
 		}
 		if parent := filepath.Dir(e.Path); parent != a.workdir() {
 			a.selPath, a.treeReveal = parent, true
+			a.live.treeSelection.refresh()
 		}
 	}
 }
@@ -452,15 +508,18 @@ func (a *App) explorerHead(rootEntry workspace.Entry) {
 		chev := ui.ButtonBase().Style(style.Width(18), style.Height(18), style.Radius(design.RadiusChip), style.Cursor(style.CursorPointer))
 		hoverSurface(chev, style.Transparent, design.Hover, design.Hover2)
 		chev.Children(func() {
-			ic := ui.Icon(kit.ChevronRight).Style(style.FontSize(panelChevronSize), style.TextColor(design.Ink3))
-			if a.treeOpen {
-				ic.Style(style.Rotate(90))
-			}
+			a.live.tree.show(func() {
+				ic := ui.Icon(kit.ChevronRight).Style(style.FontSize(panelChevronSize), style.TextColor(design.Ink3))
+				if a.treeOpen {
+					ic.Style(style.Rotate(90))
+				}
+			})
 		})
-		chev.OnClick(a.action(func() {
+		chev.OnClick(func() {
 			a.treeOpen = !a.treeOpen
 			a.saveState()
-		}))
+			a.live.tree.refresh()
+		})
 		ui.Text(rootEntry.Name).Style(style.FontSize(12.4), style.FontWeight(600), style.TextColor(design.Ink), style.Padding(0, 3, 0, 3), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1))
 		kit.IconButtonSized(kit.FilePlus, 24, panelActionIconSize, design.Ink2, "新建文件", a.action(func() {
 			a.beginCreate(a.createParent(), "file")
@@ -471,7 +530,7 @@ func (a *App) explorerHead(rootEntry workspace.Entry) {
 		kit.IconButtonSized(kit.Refresh, 24, panelActionIconSize, design.Ink2, "刷新", a.action(func() {
 			a.refreshTree(root)
 		}))
-		kit.IconButtonSized(kit.CollapseAll, 24, panelActionIconSize, design.Ink2, "折叠全部", a.action(a.collapseAll))
+		kit.IconButtonSized(kit.CollapseAll, 24, panelActionIconSize, design.Ink2, "折叠全部", a.collapseAll)
 	})
 	row.Tooltip(root)
 	// The root row takes drops too: a row let go here goes back to the top
@@ -534,10 +593,7 @@ func (a *App) treeRows(dir string, depth int) {
 		}
 		shown++
 		if e.Dir {
-			a.dirRow(e, depth)
-			if a.expanded[e.Path] && depth < 10 {
-				a.treeRows(e.Path, depth+1)
-			}
+			a.treeBranch(e, depth)
 			continue
 		}
 		a.fileRow(e, depth)
@@ -572,14 +628,14 @@ func (a *App) dirRow(e workspace.Entry, depth int) {
 		})
 	})
 	row.Label(e.Name)
-	row.OnClick(a.action(func() {
+	row.OnClick(func() {
 		if a.clickGuarded() {
 			return
 		}
 		a.selPath = e.Path
 		a.toggleDir(e.Path)
 		a.treeFocus.Focus()
-	}))
+	})
 	row.PopoverMenu(a.rowMenu(e, false))
 	a.dropInto(row, e)
 }
@@ -655,15 +711,22 @@ func (a *App) fileRow(e workspace.Entry, depth int) {
 func (a *App) rowShell(e workspace.Entry, depth int, dir bool) ui.Element {
 	// A button centres what it holds; a tree row starts at its left edge.
 	row := ui.ButtonBase().Key(e.Path).KeepFocus().Style(style.Height(treeRowH), style.Width(style.Fill), style.Radius(design.RadiusChip), style.Padding(0, 6, 0, 10), style.Gap(0), style.Cursor(style.CursorPointer), style.Align(style.Center), style.Justify(style.Start))
-	if a.selPath == e.Path && a.treeReveal {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{})
-		a.treeReveal = false
-	}
-	rest := style.Transparent
-	if a.selPath == e.Path {
-		rest = design.Field
-	}
-	hoverSurface(row, rest, design.Hover, design.Hover2)
+	selection := a.live.treeSelected
+	selected := func() bool { return selection.Is(e.Path) }
+	ui.Effect(func() {
+		if !selected() {
+			return
+		}
+		// Pressing Down on the last row can reveal it again after a scroll
+		// even though the selected path itself hasn't changed.
+		a.live.treeSelection.read()
+		if a.treeReveal && a.selPath == e.Path {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+			a.treeReveal = false
+		}
+	})
+	hoverSurface(row, style.Transparent, design.Hover, design.Hover2)
+	row.Style(style.When(selected, style.Background(design.Field)))
 
 	row.Drag(treeDrag{path: e.Path})
 	drag := ui.NewSignal(false)
@@ -680,9 +743,9 @@ func (a *App) rowMenu(e workspace.Entry, root bool) func(*ui.Menu) {
 			m.Item("打开").OnClick(a.action(func() {
 				a.openFileTab(e.Path, 0)
 			}))
-			m.Item("用默认程序打开").OnClick(a.action(func() {
+			m.Item("用默认程序打开").OnClick(func() {
 				a.openPath(e.Path)
-			}))
+			})
 			m.Separator()
 		}
 		if e.Dir {
@@ -696,11 +759,11 @@ func (a *App) rowMenu(e workspace.Entry, root bool) func(*ui.Menu) {
 				m.Separator()
 			}
 		}
-		m.Item(revealFileLabel()).Shortcut(primaryModifier()|ui.Alt, ui.KeyR).OnClick(a.action(func() {
+		m.Item(revealFileLabel()).Shortcut(primaryModifier()|ui.Alt, ui.KeyR).OnClick(func() {
 			a.revealFile(e.Path)
-		}))
+		})
 		if e.Dir {
-			m.Item("在终端中打开").OnClick(a.action(func() { a.openInTerminal(e.Path) }))
+			m.Item("在终端中打开").OnClick(func() { a.openInTerminal(e.Path) })
 		}
 		m.Separator()
 		if e.Dir {
@@ -716,12 +779,12 @@ func (a *App) rowMenu(e workspace.Entry, root bool) func(*ui.Menu) {
 			a.mention(e.Path)
 		}))
 		m.Separator()
-		m.Item("剪切").Shortcut(primaryModifier(), ui.KeyX).OnClick(a.action(func() {
+		m.Item("剪切").Shortcut(primaryModifier(), ui.KeyX).OnClick(func() {
 			a.copyFiles(e, true)
-		}))
-		m.Item("复制").Shortcut(primaryModifier(), ui.KeyC).OnClick(a.action(func() {
+		})
+		m.Item("复制").Shortcut(primaryModifier(), ui.KeyC).OnClick(func() {
 			a.copyFiles(e, false)
-		}))
+		})
 		paste := m.Item("粘贴").Shortcut(primaryModifier(), ui.KeyV)
 		if a.fileClip == nil {
 			paste.Disabled(true)
@@ -729,16 +792,16 @@ func (a *App) rowMenu(e workspace.Entry, root bool) func(*ui.Menu) {
 			paste.OnClick(a.action(func() { a.pasteFiles(e) }))
 		}
 		m.Separator()
-		m.Item("复制路径").Shortcut(primaryModifier()|ui.Alt, ui.KeyC).OnClick(a.action(func() {
+		m.Item("复制路径").Shortcut(primaryModifier()|ui.Alt, ui.KeyC).OnClick(func() {
 			a.copyToClipboard(e.Path, "已复制路径")
-		}))
-		m.Item("复制相对路径").Shortcut(primaryModifier()|ui.Alt|ui.Shift, ui.KeyC).OnClick(a.action(func() {
+		})
+		m.Item("复制相对路径").Shortcut(primaryModifier()|ui.Alt|ui.Shift, ui.KeyC).OnClick(func() {
 			rel := workspace.Rel(a.workdir(), e.Path)
 			if rel == "." {
 				rel = filepath.Base(e.Path)
 			}
 			a.copyToClipboard(rel, "已复制相对路径")
-		}))
+		})
 		if !root {
 			m.Separator()
 			m.Item("重命名…").Shortcut(0, ui.KeyF2).OnClick(a.action(func() {
@@ -753,10 +816,8 @@ func (a *App) rowMenu(e workspace.Entry, root bool) func(*ui.Menu) {
 			m.Item("刷新").OnClick(a.action(func() {
 				a.refreshTree(e.Path)
 			}))
-			m.Item("折叠全部").OnClick(a.action(func() {
-				a.collapseAll()
-			}))
-			m.Item("显示隐藏文件").Checked(a.showHidden).OnClick(a.action(func() {
+			m.Item("折叠全部").OnClick(a.collapseAll)
+			m.Item("显示隐藏文件").Checked(a.showHidden).OnClick(a.live.tree.action(func() {
 				a.showHidden = !a.showHidden
 				a.saveState()
 			}))
@@ -1214,20 +1275,7 @@ func shellQuote(s string) string {
 // dirChanged reports whether anything under a folder has uncommitted work,
 // which paints the folder's dot.
 func (a *App) dirChanged(dir string) bool {
-	if len(a.gitMarks) == 0 {
-		return false
-	}
-	// A row's folder is under a changed file when the path starts with it
-	// and the next byte is the separator: no prefix string is built, as
-	// this runs for every folder row on every frame.
-	for path := range a.gitMarks {
-		if len(path) > len(dir) && strings.HasPrefix(path, dir) {
-			if c := path[len(dir)]; c == '/' || c == byte(filepath.Separator) {
-				return true
-			}
-		}
-	}
-	return false
+	return a.gitDirs[dir]
 }
 
 func (a *App) copyToClipboard(text, notice string) {

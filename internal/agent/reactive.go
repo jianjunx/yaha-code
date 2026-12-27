@@ -10,9 +10,13 @@ import (
 // them. Replacing the window also disposes native text input (including
 // marked text), pointer capture and any open menus.
 type liveViews struct {
-	prediction, commitMessage                         region
-	transcript, reply, turn, threads, usage, notice   region
-	tree, git, file, tabs, suggestions, hooks, search region
+	treeSelected                                                   *ui.Selector[string]
+	treeSelection                                                  region
+	treeBranches                                                   map[string]*region
+	gitChanges, gitHistory, searchFields, terminal, sidebarSearch  region
+	prediction, commitMessage                                      region
+	transcript, reply, commandOutput, turn, threads, usage, notice region
+	tree, git, file, tabs, suggestions, hooks, search              region
 }
 
 func (v *liveViews) refreshThreads() {
@@ -48,6 +52,15 @@ func (r *region) read() uint64 {
 
 func (r *region) show(draw func()) {
 	ui.DynamicOn(r.read, func(uint64) { draw() })
+}
+
+// Use for changes owned by one region. Rebuilding the window also remounts
+// unrelated fields and makes scroll views flash when restoring their offsets.
+func (r *region) action(fn func()) func() {
+	return func() {
+		fn()
+		r.refresh()
+	}
 }
 
 // The existing session and workspace models are also used outside the UI.

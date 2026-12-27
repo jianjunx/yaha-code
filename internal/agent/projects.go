@@ -505,21 +505,15 @@ func (a *App) threadActions(id, name string, active, archived bool) func(*ui.Men
 		if a.pinned[id] {
 			pin = "取消置顶"
 		}
-		m.Item(pin).OnClick(a.action(func() {
+		m.Item(pin).OnClick(a.live.threads.action(func() {
 			a.togglePin(id)
 		}))
 
-		m.Item("重命名").OnClick(a.action(func() {
+		m.Item("重命名").OnClick(a.live.threads.action(func() {
 			a.renaming = id
 			a.renameDraft = name
 		}))
-		m.Item("复制任务 ID").OnClick(a.action(func() {
-			if err := a.clipboard(id); err != nil {
-				a.setNotice("复制失败：" + err.Error())
-			} else {
-				a.setNotice("已复制任务 ID")
-			}
-		}))
+		m.Item("复制任务 ID").OnClick(func() { a.copyToClipboard(id, "已复制任务 ID") })
 
 		if active {
 			m.Item("中断这一轮").OnClick(a.action(func() { a.interruptTurn(a.sessions[id]) }))

@@ -63,12 +63,12 @@ func (a *App) gitMenu(m *ui.Menu) {
 	m.Separator()
 	a.gitChangeMenu(m)
 	m.Separator()
-	m.Item("在终端中打开").OnClick(a.action(func() {
+	m.Item("在终端中打开").OnClick(func() {
 		a.openInTerminal(st.Root)
-	}))
-	m.Item(revealFileLabel()).OnClick(a.action(func() {
+	})
+	m.Item(revealFileLabel()).OnClick(func() {
 		a.revealFile(st.Root)
-	}))
+	})
 }
 
 // gitSyncMenu is the remote's side of the panel: what comes down, what
@@ -143,12 +143,12 @@ func (a *App) gitBranchMenu(m *ui.Menu) {
 func (a *App) gitChangeMenu(m *ui.Menu) {
 	st := a.git
 	stageAll := m.Item("全部暂存").Disabled(len(st.Changed)+len(st.Untracked) == 0)
-	stageAll.OnClick(a.action(func() { a.stagePaths(a.unstagedPaths(), true) }))
+	stageAll.OnClick(func() { a.stagePaths(a.unstagedPaths(), true) })
 	unstageAll := m.Item("全部取消暂存").Disabled(len(st.Staged) == 0)
-	unstageAll.OnClick(a.action(func() { a.stagePaths(a.stagedPaths(), false) }))
-	m.Item("全部丢弃…").Danger().Disabled(len(st.Staged)+len(st.Changed)+len(st.Untracked) == 0).OnClick(a.action(func() {
+	unstageAll.OnClick(func() { a.stagePaths(a.stagedPaths(), false) })
+	m.Item("全部丢弃…").Danger().Disabled(len(st.Staged)+len(st.Changed)+len(st.Untracked) == 0).OnClick(func() {
 		a.discardPaths(a.discardablePaths())
-	}))
+	})
 }
 
 func (a *App) stagedPaths() []string {

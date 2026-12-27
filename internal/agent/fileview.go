@@ -218,10 +218,13 @@ func (a *App) loadDiff(t *Tab) {
 			old, nw, _ = workspace.Sides(ctx, st, path, staged, untracked)
 		}
 		diffs, files := diffStates(text, old, nw)
-		a.update(func() {
+		a.post(func() {
 			i := a.tabAt(key)
 			if i < 0 {
 				return
+			}
+			if i == a.tabIndex {
+				defer a.live.file.refresh()
 			}
 			a.tabs[i].Loading = false
 			if err != nil {
@@ -242,10 +245,13 @@ func (a *App) loadCommit(t *Tab) {
 		defer cancel()
 		text, err := workspace.Show(ctx, root, sha)
 		diffs, files := diffStates(text, "", "")
-		a.update(func() {
+		a.post(func() {
 			i := a.tabAt(key)
 			if i < 0 {
 				return
+			}
+			if i == a.tabIndex {
+				defer a.live.file.refresh()
 			}
 			a.tabs[i].Loading = false
 			if err != nil {
@@ -425,37 +431,33 @@ func (a *App) fileBar(t *Tab) {
 		}
 		ui.Spacer().Style(style.Grow(1))
 		ui.Show(unsaved, func() {
-			kit.IconButtonSized(kit.Save, 24, 14, design.Ink3, shortcutLabel("保存  ⌘S"), a.action(func() {
+			kit.IconButtonSized(kit.Save, 24, 14, design.Ink3, shortcutLabel("保存  ⌘S"), func() {
 				a.saveFile(t.key(), nil)
-			}))
+			})
 		})
-		b := kit.IconButtonSized(kit.WrapText, 24, 14, design.Ink3, "自动折行", a.action(func() {
+		b := kit.IconButtonSized(kit.WrapText, 24, 14, design.Ink3, "自动折行", a.live.file.action(func() {
 			t.Wrap = !t.Wrap
-		}))
+		})).Label("自动折行").KeepFocus()
 		if t.Wrap {
 			b.Style(style.Background(design.Field))
 		}
 		if isMarkdownPath(t.Path) {
-			b := kit.IconButtonSized(kit.Book, 24, 14, design.Ink3, "预览 Markdown", a.action(func() {
+			b := kit.IconButtonSized(kit.Book, 24, 14, design.Ink3, "预览 Markdown", a.live.file.action(func() {
 				t.Preview = !t.Preview
-			}))
+			})).Label("预览 Markdown")
 			if t.Preview {
 				b.Style(style.Background(design.Field))
 			}
 		}
-		kit.IconButtonSized(kit.Copy, 24, 14, design.Ink3, "复制路径", a.action(func() {
-			if err := a.clipboard(t.Path); err != nil {
-				a.setNotice("复制失败：" + err.Error())
-			} else {
-				a.setNotice("已复制路径")
-			}
-		}))
-		kit.IconButtonSized(kit.FolderOpen, 24, 14, design.Ink3, revealFileLabel(), a.action(func() {
+		kit.IconButtonSized(kit.Copy, 24, 14, design.Ink3, "复制路径", func() {
+			a.copyToClipboard(t.Path, "已复制路径")
+		}).KeepFocus()
+		kit.IconButtonSized(kit.FolderOpen, 24, 14, design.Ink3, revealFileLabel(), func() {
 			a.revealFile(t.Path)
-		}))
-		kit.IconButtonSized(kit.ArrowUpRight, 24, 18, design.Ink3, "在默认程序中打开", a.action(func() {
+		})
+		kit.IconButtonSized(kit.ArrowUpRight, 24, 18, design.Ink3, "在默认程序中打开", func() {
 			a.openPath(t.Path)
-		}))
+		})
 	})
 }
 
@@ -515,15 +517,15 @@ func (a *App) diffBar(t *Tab) {
 			kit.StatusTag("未暂存", "")
 		}
 		ui.Spacer().Style(style.Grow(1))
-		b := kit.IconButtonSized(kit.WrapText, 24, 14, design.Ink3, "自动折行", a.action(func() {
+		b := kit.IconButtonSized(kit.WrapText, 24, 14, design.Ink3, "自动折行", a.live.file.action(func() {
 			t.Wrap = !t.Wrap
-		}))
+		})).Label("自动折行").KeepFocus()
 		if t.Wrap {
 			b.Style(style.Background(design.Field))
 		}
-		s := kit.IconButtonSized(kit.Columns, 24, 14, design.Ink3, "并排对比", a.action(func() {
+		s := kit.IconButtonSized(kit.Columns, 24, 14, design.Ink3, "并排对比", a.live.file.action(func() {
 			t.Split = !t.Split
-		}))
+		})).Label("并排对比").KeepFocus()
 		if t.Split {
 			s.Style(style.Background(design.Field))
 		}

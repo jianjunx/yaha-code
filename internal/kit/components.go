@@ -414,7 +414,7 @@ func StatusDot(color s.Color, pulse bool) ui.Element {
 	d := ui.Box().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(color))
 	if pulse {
 
-		p := ui.Loop(1100*time.Millisecond, ui.EaseInOut)
+		p := activityPhase(activityClock(false), 1100*time.Millisecond, ui.EaseInOut)
 		wave := func() float32 { return 1 - abs(2*p.Get()-1) }
 		d.Style(s.Opacity(func() float32 { return .35 + .65*wave() }), s.Scale(func() float32 { return .8 + .2*wave() }))
 
@@ -433,11 +433,11 @@ func abs(v float32) float32 {
 func Dots() ui.Element {
 	row := ui.Row().Style(s.Gap(3), s.Align(s.Center))
 	row.Children(func() {
+		loop := activityPhase(activityClock(false), 1100*time.Millisecond, ui.EaseInOut)
 		for i := 0; i < 3; i++ {
 			phase := float32(i) * 0.16
 			d := ui.Box().Style(s.Width(4.5), s.Height(4.5), s.Radius(999), s.Background(design.Ink3))
 
-			loop := ui.Loop(1100*time.Millisecond, ui.EaseInOut)
 			d.Style(s.Opacity(func() float32 { return .25 + .75*(1-abs(2*mod(loop.Get()+phase, 1)-1)) }))
 
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,7 +63,10 @@ func (a *App) readGit(full bool) {
 			a.git = st
 			a.checkUpstream()
 			if full {
-				a.gitLog = log
+				if !slices.Equal(a.gitLog, log) {
+					a.gitLog = log
+					a.live.gitHistory.refresh()
+				}
 				a.branches, a.remotes, a.branchTips = refs.Local, refs.Remote, refs.Tips
 			}
 			a.markChanges()
@@ -74,23 +78,38 @@ func (a *App) readGit(full bool) {
 	}()
 }
 
-// markChanges indexes every changed path by its absolute name, so the tree
-// and the panel can color it without searching the status each build.
+// Index files and their ancestors once per Git update. A folder row should
+// never scan every changed path to decide whether it needs a dot.
 func (a *App) markChanges() {
-	a.gitMarks = map[string]workspace.Change{}
+	clear(a.gitMarks)
+	clear(a.gitDirs)
 	if !a.git.Repo {
 		return
 	}
-	add := func(ch workspace.Change, staged, untracked bool) {
-		c := ch
+	if a.gitMarks == nil {
+		a.gitMarks = make(map[string]workspace.Change, a.changeCount())
+	}
+	if a.gitDirs == nil {
+		a.gitDirs = make(map[string]bool)
+	}
+	add := func(c workspace.Change, staged, untracked bool) {
+		path := filepath.Join(a.git.Root, c.Path)
+		if staged && a.gitMarks[path].Staged {
+			return
+		}
 		c.Staged = staged
 		c.Untracked = untracked
-		a.gitMarks[filepath.Join(a.git.Root, ch.Path)] = c
+		a.gitMarks[path] = c
+		// A previously visited parent already has all its ancestors marked.
+		for dir := filepath.Dir(path); !a.gitDirs[dir]; dir = filepath.Dir(dir) {
+			a.gitDirs[dir] = true
+			if dir == a.git.Root {
+				break
+			}
+		}
 	}
 	for _, ch := range a.git.Staged {
-		if _, ok := a.gitMarks[filepath.Join(a.git.Root, ch.Path)]; !ok {
-			add(ch, true, false)
-		}
+		add(ch, true, false)
 	}
 	for _, ch := range a.git.Changed {
 		add(ch, false, false)
@@ -140,6 +159,7 @@ func (a *App) gitBody() {
 		a.commitBox()
 		kit.Hairline()
 		a.live.git.show(a.gitResults)
+		a.live.gitHistory.show(a.gitHistory)
 	})
 }
 
@@ -150,11 +170,7 @@ func (a *App) gitResults() {
 		})
 		ui.Box().Style(s.Grow(1))
 	} else {
-		a.gitChangeList()
-	}
-	if len(a.gitLog) > 0 {
-		kit.Hairline()
-		a.gitHistory()
+		a.live.gitChanges.show(a.gitChangeList)
 	}
 }
 
@@ -400,7 +416,7 @@ func (a *App) gitSectionHead(group gitGroup, count int) {
 	})
 	head.Label(title)
 	head.Tooltip(title)
-	head.OnClick(a.action(func() {
+	head.OnClick(func() {
 		// A bulk button beside the name took the click, not the fold.
 		if a.clickGuarded() {
 			return
@@ -409,7 +425,8 @@ func (a *App) gitSectionHead(group gitGroup, count int) {
 			a.gitFolded = map[gitGroup]bool{}
 		}
 		a.gitFolded[group] = !folded
-	}))
+		a.live.gitChanges.refresh()
+	})
 }
 
 // gitSectionActions is the row of buttons beside a section's name: what the
@@ -445,10 +462,10 @@ func (a *App) gitBulk(ic *ui.SVG, tip string, onClick func()) {
 	})
 	b.Label(tip)
 	b.Tooltip(tip)
-	b.OnClick(a.action(func() {
+	b.OnClick(func() {
 		a.guardClick()
 		onClick()
-	}))
+	})
 }
 
 // gitRow is one changed file, as an editor lists it: its icon, its name,
@@ -477,15 +494,15 @@ func (a *App) gitRow(ch workspace.Change, group gitGroup) {
 			if staged {
 				tip, ic = "取消暂存", kit.Minus
 			}
-			kit.IconButtonSized(ic, 22, panelActionIconSize, design.Ink3, tip, a.action(func() {
+			kit.IconButtonSized(ic, 22, panelActionIconSize, design.Ink3, tip, func() {
 				a.guardClick()
 				a.stage(ch, !staged)
-			}))
+			})
 			if !staged {
-				kit.IconButtonSized(kit.Undo, 22, panelActionIconSize, design.Ink3, "丢弃改动", a.action(func() {
+				kit.IconButtonSized(kit.Undo, 22, panelActionIconSize, design.Ink3, "丢弃改动", func() {
 					a.guardClick()
 					a.discard(ch)
-				})).Label("丢弃改动")
+				}).Label("丢弃改动")
 			}
 		}, func() {
 			ui.Text(ch.Letter()).Style(s.Font(design.Mono), s.FontSize(10.5), s.FontWeight(600), s.TextColor(changeColor(ch)))
@@ -501,11 +518,9 @@ func (a *App) gitRow(ch workspace.Change, group gitGroup) {
 	}))
 	row.PopoverMenu(func(m *ui.Menu) {
 		if staged {
-			m.Item("取消暂存").OnClick(a.action(func() {
-				a.stage(ch, false)
-			}))
+			m.Item("取消暂存").OnClick(func() { a.stage(ch, false) })
 		} else {
-			m.Item("暂存").OnClick(a.action(func() { a.stage(ch, true) }))
+			m.Item("暂存").OnClick(func() { a.stage(ch, true) })
 		}
 		m.Item("查看改动").OnClick(a.action(func() {
 			a.openDiffTab(ch, staged)
@@ -514,14 +529,12 @@ func (a *App) gitRow(ch workspace.Change, group gitGroup) {
 			a.openFileTab(filepath.Join(a.git.Root, ch.Path), 0)
 		}))
 		m.Separator()
-		m.Item(revealFileLabel()).OnClick(a.action(func() {
+		m.Item(revealFileLabel()).OnClick(func() {
 			a.revealFile(filepath.Join(a.git.Root, ch.Path))
-		}))
-		m.Item("复制路径").OnClick(a.action(func() {
-			a.copyToClipboard(ch.Path, "已复制路径")
-		}))
+		})
+		m.Item("复制路径").OnClick(func() { a.copyToClipboard(ch.Path, "已复制路径") })
 		if !staged {
-			m.Item("丢弃改动…").OnClick(a.action(func() { a.discard(ch) }))
+			m.Item("丢弃改动…").OnClick(func() { a.discard(ch) })
 		}
 	})
 }
@@ -531,6 +544,7 @@ func (a *App) gitHistory() {
 	if len(a.gitLog) == 0 {
 		return
 	}
+	kit.Hairline()
 	ui.Column().Key("git-history").Label("最近提交区域").Style(s.Width(s.Fill), s.MaxHeight(300), s.Overflow(s.Clip)).Children(func() {
 		head := ui.ButtonBase().Style(s.Height(28), s.MinHeight(28), s.NoShrink(true), s.Width(s.Fill), s.Padding(4, 7), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Radius(design.RadiusChip)).Label("最近提交")
 
@@ -543,7 +557,7 @@ func (a *App) gitHistory() {
 			ui.Text("最近提交").Style(s.FontSize(11), s.FontWeight(600), s.TextColor(design.Muted), s.Grow(1))
 			kit.Tag(fmt.Sprint(len(a.gitLog)), design.Ink3, design.Inset)
 		})
-		head.OnClick(a.action(func() {
+		head.OnClick(a.live.gitHistory.action(func() {
 			a.gitHistoryOpen = !a.gitHistoryOpen
 			a.saveState()
 		}))
@@ -585,10 +599,10 @@ func (a *App) stagePaths(paths []string, stage bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		if err := workspace.StageMany(ctx, st, paths, stage); err != nil {
-			a.update(func() { a.setNotice("暂存失败：" + shortErr(err.Error())) })
+			a.post(func() { a.setNotice("暂存失败：" + shortErr(err.Error())) })
 			return
 		}
-		a.update(a.refreshGit)
+		a.post(a.refreshGit)
 	}()
 }
 

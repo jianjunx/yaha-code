@@ -27,9 +27,9 @@ func (a *App) openConversationLink(services *ui.Context, cwd, destination string
 func (a *App) conversationLinkMenu(m *ui.Menu, services *ui.Context, cwd, destination string) {
 	switch messageLinkKind(destination) {
 	case "link":
-		m.Item("复制链接地址").OnClick(a.action(func() {
+		m.Item("复制链接地址").OnClick(func() {
 			services.WriteClipboard(destination)
-		}))
+		})
 		if u, err := url.Parse(destination); err == nil && webAddress(u) && a.linkPreviews[destination] == nil {
 			m.Item("获取网页标题和图标").OnClick(a.action(func() {
 				a.sitePreview(destination)
@@ -38,9 +38,9 @@ func (a *App) conversationLinkMenu(m *ui.Menu, services *ui.Context, cwd, destin
 		m.Separator()
 	case "file", "skill":
 		if path, _ := conversationFile(cwd, destination); path != "" {
-			m.Item(revealFileLabel()).OnClick(a.action(func() {
+			m.Item(revealFileLabel()).OnClick(func() {
 				a.revealFile(path)
-			}))
+			})
 			m.Separator()
 		}
 	}

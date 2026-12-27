@@ -45,6 +45,7 @@ func (a *App) toggleTerminal() {
 		a.focusTerm()
 	}
 	a.saveState()
+	a.live.terminal.refresh()
 }
 
 func terminalAlive(term *terminal.Terminal) bool {
@@ -137,7 +138,7 @@ func (a *App) startTerm(tab *termTab, root string) {
 		Font:       terminal.Font{Family: design.Mono, Size: 13},
 		Padding:    terminal.Padding{X: 10, Y: 4},
 		Cursor:     terminal.CursorBar,
-		OnExit:     func(int) { a.update(func() {}) },
+		OnExit:     func(int) { a.post(func() { a.live.terminal.refresh() }) },
 	})
 	if err != nil {
 		a.setNotice("终端启动失败：" + err.Error())
@@ -244,9 +245,9 @@ func (a *App) termBar() {
 			for i := range a.terms {
 				a.termTabItem(i)
 			}
-			kit.IconButtonSized(kit.Plus, 22, 14, design.TermInk2, "新建终端", a.action(a.newTerm))
+			kit.IconButtonSized(kit.Plus, 22, 14, design.TermInk2, "新建终端", a.live.terminal.action(a.newTerm))
 			ui.Spacer().Style(s.Grow(1))
-			kit.IconButtonSized(kit.X, 22, 14, design.TermInk2, "收起终端  ⌃`", a.action(a.toggleTerminal))
+			kit.IconButtonSized(kit.X, 22, 14, design.TermInk2, "收起终端  ⌃`", a.toggleTerminal)
 		})
 }
 
@@ -273,7 +274,7 @@ func (a *App) termTabItem(i int) {
 		btn.OnHover(hover.Set)
 		slot.Children(func() {
 			ui.Show(func() bool { return active || hover.Get() }, func() {
-				kit.IconButtonSized(kit.X, 16, 12, design.TermInk2, "关闭终端", a.action(func() {
+				kit.IconButtonSized(kit.X, 16, 12, design.TermInk2, "关闭终端", a.live.terminal.action(func() {
 					a.closeTerm(i)
 				}))
 			})
@@ -281,7 +282,7 @@ func (a *App) termTabItem(i int) {
 	})
 	btn.Label("终端 " + t.Name)
 	btn.Tooltip(shortPath(t.Dir))
-	btn.OnClick(a.action(func() {
+	btn.OnClick(a.live.terminal.action(func() {
 		if a.clickGuarded() {
 			return
 		}
@@ -289,27 +290,27 @@ func (a *App) termTabItem(i int) {
 		a.focusTerm()
 	}))
 	btn.PopoverMenu(func(m *ui.Menu) {
-		m.Item("新建终端").OnClick(a.action(func() {
+		m.Item("新建终端").OnClick(a.live.terminal.action(func() {
 			a.newTerm()
 		}))
-		m.Item("清屏").OnClick(a.action(func() {
+		m.Item("清屏").OnClick(a.live.terminal.action(func() {
 			a.termIndex = i
 			a.clearTerm()
 		}))
-		m.Item("复制输出").OnClick(a.action(func() {
+		m.Item("复制输出").OnClick(a.live.terminal.action(func() {
 			a.termIndex = i
 			a.copyTerm()
 		}))
-		m.Item("中断（Ctrl-C）").OnClick(a.action(func() {
+		m.Item("中断（Ctrl-C）").OnClick(a.live.terminal.action(func() {
 			a.termIndex = i
 			a.interruptTerm()
 		}))
-		m.Item("重启终端").OnClick(a.action(func() {
+		m.Item("重启终端").OnClick(a.live.terminal.action(func() {
 			a.termIndex = i
 			a.restartTerm()
 		}))
 		m.Separator()
-		m.Item("关闭终端").OnClick(a.action(func() {
+		m.Item("关闭终端").OnClick(a.live.terminal.action(func() {
 			a.closeTerm(i)
 		}))
 	})
@@ -324,7 +325,7 @@ func (a *App) termScreen() {
 	if tab.Term == nil {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
 			ui.Text("终端未能启动").Style(s.TextColor(design.Muted))
-			kit.QuietButton("重试", a.action(func() { a.startTerm(tab, a.workdir()); a.focusTerm() }))
+			kit.QuietButton("重试", a.live.terminal.action(func() { a.startTerm(tab, a.workdir()); a.focusTerm() }))
 		})
 		return
 	}
@@ -341,8 +342,8 @@ func (a *App) termScreen() {
 	ui.Column().Key(tab.Term).Style(s.Height(0), s.Grow(1), s.Width(s.Fill)).Children(func() {
 		restore := tab.view.Valid() && ui.Untrack(tab.view.Focused)
 		view := terminal.View(tab.Term).Ref(&tab.view).Style(s.Width(s.Fill), s.Height(s.Fill))
-		view.OnShortcut(ui.Ctrl, ui.KeyBackquote, a.action(a.toggleTerminal))
-		view.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.action(a.toggleTerminal))
+		view.OnShortcut(ui.Ctrl, ui.KeyBackquote, a.toggleTerminal)
+		view.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyBackquote, a.toggleTerminal)
 		if (tab.Hold || restore) && c.WindowActive().Peek() {
 			view.Focus()
 			tab.Hold = false

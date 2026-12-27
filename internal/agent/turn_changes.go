@@ -272,7 +272,7 @@ func (a *App) turnChangeSummary(s *Session, g chatGroup, width float32) {
 			if expanded {
 				label = "收起"
 			}
-			ui.ButtonBase().Label(label).Style(style.Padding(0, 5, 0, 5), style.Height(27), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).OnClick(a.action(func() {
+			ui.ButtonBase().Label(label).Style(style.Padding(0, 5, 0, 5), style.Height(27), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).OnClick(a.live.transcript.action(func() {
 				if s.output == nil {
 					s.output = make(map[string]bool)
 				}

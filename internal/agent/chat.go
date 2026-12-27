@@ -263,9 +263,8 @@ type chatGroup struct {
 }
 
 // chatGroups folds a transcript into the rows the list shows: a message of
-// its own, or the activity of a turn behind one head. It runs every frame the
-// conversation draws, so its two slices live on the session and are reused:
-// building them anew was most of a frame's allocation in a long conversation.
+// its own, or the activity of a turn behind one head. The session reuses
+// both slices across structural updates. Streaming text updates in place.
 func chatGroups(s *Session) []chatGroup {
 	visible := s.visible[:0]
 	for _, it := range s.Items {
@@ -273,7 +272,7 @@ func chatGroups(s *Session) []chatGroup {
 		case len(it.AsyncQuestions) != 0:
 			continue
 		case it.Kind == codex.KindReasoning:
-			if thinkingText(it) == "" || s.Active && it.TurnID == s.TurnID && !activityDone(it) {
+			if runningActivity(s, it) || thinkingText(it) == "" {
 				continue
 			}
 		case it.Kind == codex.KindUserMessage || it.Kind == codex.KindAgentMessage || it.Kind == codex.KindPlan:
@@ -319,11 +318,13 @@ func chatGroups(s *Session) []chatGroup {
 }
 
 func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finishedTurn, latest bool) []chatGroup {
-	var result []*codex.Item
+	// Single-message rows can point straight into the session's visible
+	// items. Keep the final replies' indices to emit them after the fold.
+	var result []int
 	process := make([]*codex.Item, 0, len(items))
-	for _, it := range items {
+	for i, it := range items {
 		if it.Kind == codex.KindAgentMessage && it.Phase == "final_answer" {
-			result = append(result, it)
+			result = append(result, i)
 		}
 	}
 	// Older turns have no message phase. A successful turn can use its
@@ -332,15 +333,15 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 		for i := len(items) - 1; i >= 0; i-- {
 			it := items[i]
 			if it.Kind == codex.KindPlan || it.Kind == codex.KindAgentMessage && it.Phase == "" {
-				result = append(result, it)
+				result = append(result, i)
 				break
 			}
 		}
 	}
-	for _, it := range items {
+	for i, it := range items {
 		if it.Kind == codex.KindUserMessage || it.Kind == codex.KindImageGeneration {
-			rows = append(rows, chatGroup{key: it.ID, items: []*codex.Item{it}})
-		} else if !appliedFileChange(it) && !slices.Contains(result, it) {
+			rows = append(rows, chatGroup{key: it.ID, items: items[i : i+1]})
+		} else if !appliedFileChange(it) && !slices.Contains(result, i) {
 			process = append(process, it)
 		}
 	}
@@ -349,8 +350,8 @@ func appendFinishedChatTurn(rows []chatGroup, items []*codex.Item, turn finished
 			key: "turn:" + items[0].TurnID, items: process, fold: true, finished: true, latest: latest, duration: turn.duration,
 		})
 	}
-	for _, it := range result {
-		rows = append(rows, chatGroup{key: it.ID, items: []*codex.Item{it}})
+	for _, i := range result {
+		rows = append(rows, chatGroup{key: items[i].ID, items: items[i : i+1]})
 	}
 	if len(turn.files) > 0 {
 		rows = append(rows, chatGroup{key: "changes:" + items[0].TurnID, files: turn.files})
@@ -380,7 +381,7 @@ func (a *App) activityGroup(s *Session, group chatGroup) {
 				}
 			}
 			hoverSurface(head, background, design.Hover, design.Hover2)
-			head.Label(label).AccessSelected(open).OnClick(a.action(func() { s.thinking[group.key] = !open }))
+			head.Label(label).AccessSelected(open).OnClick(a.live.transcript.action(func() { s.thinking[group.key] = !open }))
 			head.Children(func() {
 				if !group.finished {
 					ui.Icon(kit.Sparkle).Style(style.FontSize(13), style.TextColor(design.AccentInk))
@@ -548,7 +549,7 @@ func (a *App) turnControls(s *Session) {
 						Label("展开表单").Tooltip("继续填写表单").Disabled(ap.Busy)
 					hoverSurface(button, design.OrangeTint, design.Hover, design.Hover2)
 					button.Children(func() { ui.Icon(kit.Chat).Style(style.FontSize(14), style.TextColor(design.Orange)) })
-					button.OnClick(a.action(func() { ap.Minimized = false }))
+					button.OnClick(func() { ap.Minimized = false; a.live.refreshTurn() })
 				})
 			} else {
 				a.approvalCard(ap)

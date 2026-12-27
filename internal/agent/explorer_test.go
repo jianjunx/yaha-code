@@ -50,6 +50,40 @@ func mustRead(t *testing.T, dir string) []workspace.Entry {
 	return entries
 }
 
+func TestExplorerBranchRefreshAndSelection(t *testing.T) {
+	a, tt, root := treeApp(t)
+	dir := filepath.Join(root, "sub")
+	nested := filepath.Join(dir, "nested")
+	pick(t, tt, "sub")
+	// A directory read can finish after the user has opened the folder.
+	a.tree[dir] = []workspace.Entry{{Name: "nested", Path: nested, Dir: true}}
+	a.refreshTreeDir(dir)
+	tt.Frame()
+	if !tt.HasExactText("nested") || tt.HasExactText("inner.go") {
+		t.Fatal("folder did not show the updated directory listing")
+	}
+	made := tt.Stats().Made
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.selPath != nested || a.treeReveal || tt.Stats().Made != made {
+		t.Fatalf("moving selection to %q created %d nodes, reveal=%t", a.selPath, tt.Stats().Made-made, a.treeReveal)
+	}
+	pick(t, tt, "sub")
+	if _, mounted := a.live.treeBranches[nested]; mounted || tt.HasExactText("nested") {
+		t.Fatal("collapsed folder retained its child's subscription")
+	}
+	a.tree[dir] = []workspace.Entry{{Name: "late.go", Path: filepath.Join(dir, "late.go")}}
+	a.refreshTreeDir(dir)
+	tt.Frame()
+	if tt.HasExactText("late.go") {
+		t.Fatal("late directory read reopened a collapsed folder")
+	}
+	pick(t, tt, "sub")
+	if !tt.HasExactText("late.go") {
+		t.Fatal("reopened folder did not show the latest directory listing")
+	}
+}
+
 // pick selects a row by clicking it, the way the pointer does, so the row
 // holds the keyboard and the tree's keys hear it.
 func pick(t *testing.T, tt *ui.Tester, name string) {
