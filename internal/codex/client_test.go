@@ -91,12 +91,12 @@ func fakeServer() {
 			}})
 		case "turn/start":
 			var turn struct {
-				ApprovalPolicy, ApprovalsReviewer string
-				SandboxPolicy                     struct{ Type string }
-				Input                             []struct{ Type, Path string }
+				ApprovalPolicy, ApprovalsReviewer, ServiceTierForTurn string
+				SandboxPolicy                                         struct{ Type string }
+				Input                                                 []struct{ Type, Path string }
 			}
 			if err := json.Unmarshal(msg.Params, &turn); err != nil ||
-				turn.ApprovalPolicy != "on-request" || turn.ApprovalsReviewer != "auto_review" ||
+				turn.ServiceTierForTurn != "priority" || turn.ApprovalPolicy != "on-request" || turn.ApprovalsReviewer != "auto_review" ||
 				turn.SandboxPolicy.Type != "workspaceWrite" || len(turn.Input) != 2 ||
 				turn.Input[1].Type != "localImage" || turn.Input[1].Path != "/tmp/paste.png" {
 				send(map[string]any{"id": *msg.ID, "error": map[string]any{"code": -32602, "message": "invalid turn configuration"}})
@@ -147,9 +147,12 @@ func fakeServer() {
 				"primary":   map[string]any{"usedPercent": 28, "windowDurationMins": 300, "resetsAt": 1800000000},
 				"secondary": map[string]any{"usedPercent": 41, "windowDurationMins": 10080},
 			}}})
+		case "config/read":
+			send(map[string]any{"id": *msg.ID, "result": map[string]any{"config": map[string]any{"service_tier": "priority"}}})
 		case "model/list":
 			send(map[string]any{"id": *msg.ID, "result": map[string]any{"data": []any{
-				map[string]any{"id": "m1", "model": "gpt-test", "displayName": "GPT Test", "isDefault": true},
+				map[string]any{"id": "m1", "model": "gpt-test", "displayName": "GPT Test", "isDefault": true,
+					"serviceTiers": []any{map[string]string{"id": "priority", "name": "Fast"}}},
 			}}})
 		default:
 			if msg.ID != nil {
@@ -233,7 +236,7 @@ func TestClientLifecycle(t *testing.T) {
 	}
 
 	turnID, err := c.StartTurn(ctx, thread.ID, "hello", TurnOptions{
-		Approval: "on-request", Reviewer: "auto_review", Sandbox: "workspace-write", Images: []string{"/tmp/paste.png"},
+		ServiceTierForTurn: "priority", Approval: "on-request", Reviewer: "auto_review", Sandbox: "workspace-write", Images: []string{"/tmp/paste.png"},
 	})
 	if err != nil {
 		t.Fatalf("start turn: %v", err)
@@ -288,8 +291,11 @@ func TestClientLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("models: %v", err)
 	}
-	if len(models) != 1 || models[0].DisplayName != "GPT Test" {
+	if len(models) != 1 || models[0].DisplayName != "GPT Test" || models[0].FastTier() != "priority" {
 		t.Fatalf("models = %+v", models)
+	}
+	if cfg, err := c.ReadConfig(ctx); err != nil || cfg.ServiceTier != "priority" {
+		t.Fatalf("config = %+v, %v", cfg, err)
 	}
 }
 

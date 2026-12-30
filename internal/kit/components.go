@@ -94,6 +94,22 @@ func IconButtonSized(ic *ui.SVG, box, glyph float32, color s.Color, tip string, 
 	return b
 }
 
+// IconSwitch keeps the native switch semantics with a compact toolbar glyph.
+func IconSwitch(on *ui.Signal[bool], outline, filled *ui.SVG) ui.Element {
+	b := ui.SwitchBase(on).Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer), s.TextColor(design.Ink2), s.Checked(s.TextColor(design.Ink)))
+	Hover(b, s.Transparent, design.Hover, design.Hover2)
+	b.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if on.Get() {
+				return filled
+			}
+			return outline
+		}).Style(s.FontSize(16))
+	})
+	return b
+}
+
 // Ghost is a button with an optional icon and a label.
 func Ghost(ic *ui.SVG, label string, onClick func()) ui.Element {
 	b := ui.ButtonBase().Style(s.Height(32), s.Padding(0, 10, 0, 10), s.Gap(7), s.Radius(design.RadiusControl), s.Cursor(s.CursorPointer))

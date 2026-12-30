@@ -51,7 +51,8 @@ type projectOptions struct {
 	Reviewer string `json:"reviewer"`
 	Sandbox  string `json:"sandbox"`
 	// Agent is the engine the new-task picker starts for this project.
-	Agent string `json:"agent,omitempty"`
+	Agent      string `json:"agent,omitempty"`
+	CodexSpeed string `json:"codexSpeed,omitempty"`
 	// ClaudeMode is the permission mode the composer shows when Claude Code
 	// answers; Codex keeps its own pair of policies beside it.
 	DSHTeam       string                         `json:"dshTeam,omitempty"`
@@ -158,7 +159,7 @@ func (a *App) currentProjectOptions() *projectOptions {
 	return &projectOptions{
 		Model: a.model, Effort: a.effort, EngineChoices: others,
 		Approval: a.approvalPolicy, Reviewer: a.approvalReviewer, Sandbox: a.sandbox,
-		Agent: string(a.agent), ClaudeMode: a.claudeMode, DSHMode: a.dshMode, DSHTeam: a.dshTeam,
+		Agent: string(a.agent), CodexSpeed: a.codexSpeed, ClaudeMode: a.claudeMode, DSHMode: a.dshMode, DSHTeam: a.dshTeam,
 	}
 }
 
@@ -195,6 +196,7 @@ func (a *App) restoreProjectOptions(path string) {
 			}
 		}
 	}
+	a.codexSpeed = options.CodexSpeed
 	a.dshMode = dshPermission(options.DSHMode).value
 	a.dshTeam = options.DSHTeam
 	a.claudeMode = "default"

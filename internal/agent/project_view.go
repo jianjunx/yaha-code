@@ -17,6 +17,7 @@ type projectViewState struct {
 	SidebarSearch                            string
 	SidebarSearching                         bool
 	Draft                                    string
+	DraftCode                                []codeRange `json:",omitempty"`
 	Attachments                              []Attachment
 	References                               []codex.UserPart
 	Panel, LastPanel                         string
@@ -145,7 +146,8 @@ func (a *App) snapshotProjectView() *projectViewState {
 	}
 	return &projectViewState{SelectedThread: selectedThread,
 		SidebarSearch: a.search, SidebarSearching: a.searching,
-		Draft: a.draft, Attachments: a.draftAttachments(), References: slices.Clone(a.dollars.chosen),
+		Draft: a.draft, DraftCode: slices.Clone(a.composition.codeFor(a.draft)),
+		Attachments: a.draftAttachments(), References: slices.Clone(a.dollars.chosen),
 		Panel: panelName(a.panel), LastPanel: panelName(a.lastPanel), PanelWidth: a.panelW, SidebarWidth: a.sideW,
 		SidebarOpen: !a.collapsed, TerminalOpen: a.termOpen, TerminalHeight: a.termHeight,
 		TreeOpen: a.treeOpen, ShowHidden: a.showHidden, SelectedPath: a.selPath,
@@ -160,12 +162,12 @@ func (a *App) snapshotProjectView() *projectViewState {
 
 func (a *App) applyProjectView(view *projectViewState) {
 	a.dismissPrediction()
-	a.composition = composerBuffer{}
 	if view == nil {
 		view = &projectViewState{Panel: "none", LastPanel: "explorer", PanelWidth: 306, SidebarWidth: defaultSidebarWidth,
 			SidebarOpen: true, TerminalHeight: termDefaultHeight, TreeOpen: true, ShowHidden: true, GitHistoryOpen: false}
 	}
 	a.draft, a.attachments = view.Draft, slices.Clone(view.Attachments)
+	a.composition = composerBuffer{synced: view.Draft, code: slices.Clone(view.DraftCode)}
 	a.search, a.searching = view.SidebarSearch, view.SidebarSearching
 	a.panel, a.lastPanel = panelFrom(view.Panel), panelFrom(view.LastPanel)
 	a.panelW, a.sideW, a.termHeight = view.PanelWidth, view.SidebarWidth, view.TerminalHeight

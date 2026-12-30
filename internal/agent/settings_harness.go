@@ -20,23 +20,13 @@ func (a *App) setDSHTeam(on bool) {
 }
 
 func (a *App) teamChip() {
-	on := a.dshTeam == "on"
-	tip, ink := "开启智能体团队协作", design.Ink3
-	b := ui.ButtonBase().Style(style.Width(28), style.Height(28), style.NoShrink(true), style.Radius(design.RadiusControl), style.Cursor(style.CursorPointer)).AccessSelected(on)
-	hoverSurface(b, style.Transparent, design.Hover, design.Hover2)
-
-	if on {
-		tip, ink = "关闭智能体团队协作", style.Hex("#000000")
-		if design.DarkMode() {
-			ink = style.Hex("#ffffff")
-		}
-	} else {
-		b.Style(style.Hover(style.TextColor(design.Ink2)))
+	on := ui.NewSignal(a.dshTeam == "on")
+	tip := "开启智能体团队协作"
+	if on.Peek() {
+		tip = "关闭智能体团队协作"
 	}
-	b.Style(style.TextColor(ink)).Label(tip).Tooltip(tip).Children(func() {
-		ui.Icon(kit.Layers).Style(style.FontSize(16), ui.Animate(&ui.Transition{Animation: design.EaseOut, Colors: true}))
-	})
-	b.OnClick(a.action(func() { a.setDSHTeam(!on) }))
+	kit.IconSwitch(on, kit.Layers, kit.LayersFilled).Label(tip).Tooltip(tip).
+		OnChange(a.action(func() { a.setDSHTeam(on.Peek()) }))
 }
 
 func (a *App) teamSettings() {

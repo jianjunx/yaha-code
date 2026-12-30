@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"my-codex/internal/agentapi"
 	"my-codex/internal/codex"
 
 	"github.com/egoist/mygo/ui"
@@ -274,6 +275,98 @@ func TestComposerEffortSlider(t *testing.T) {
 	}
 	if !tt.HasText("GPT-6 Luna 极高") || !tt.HasText("极高") {
 		t.Fatal("composer label did not update after changing effort")
+	}
+}
+
+func TestComposerCodexSpeed(t *testing.T) {
+	t.Setenv("YAHA_CODE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Setenv("MYCODEX_CWD", "")
+	t.Cleanup(flushState)
+	a := New()
+	a.cwd = t.TempDir()
+	a.agent, a.model, a.effort = agentapi.KindCodex, "model-a", "high"
+	a.models = []codex.Model{
+		{Model: "model-a", DisplayName: "Model A", ServiceTiers: []codex.ModelServiceTier{{ID: "priority", Name: "Fast"}}},
+		{Model: "model-b", DisplayName: "Model B"},
+	}
+	a.engineInfos[a.agent] = engineInfo{cfg: codex.Config{ServiceTier: "priority"}}
+	tt := ui.NewTester(a.mount(a.composer), 600, 400)
+	indicator, shown := tt.Find("高速模式已开启")
+	model, labeled := tt.Find("Model A 高")
+	if !shown || !labeled || indicator.X+indicator.W > model.X || a.turnOptions(nil).ServiceTierForTurn != "priority" {
+		t.Fatalf("expected fast indicator before model, got %+v and %+v", indicator, model)
+	}
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatal(err)
+	}
+	bolt, found := tt.Find("高速模式")
+	slider, hasSlider := tt.Find("推理强度")
+	if !found || !hasSlider || bolt.X+bolt.W > slider.X || bolt.Y+bolt.H/2 != slider.Y+slider.H/2 || !tt.Checked("高速模式") {
+		t.Fatalf("expected checked bolt left of effort slider, got %+v and %+v", bolt, slider)
+	}
+	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" {
+		writeActivityShot(t, tt, dir, "codex-speed.png")
+	}
+	if err := tt.Click("高速模式"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if dir := os.Getenv("MYCODEX_RENDER"); dir != "" {
+		writeActivityShot(t, tt, dir, "codex-speed-off.png")
+	}
+	if _, shown := tt.Find("高速模式已开启"); shown {
+		t.Fatal("standard speed still shows the fast indicator")
+	}
+	if opts := a.turnOptions(nil); tt.Checked("高速模式") || opts.ServiceTierForTurn != "default" || opts.Effort != "high" || !tt.HasText("Model A 高") {
+		t.Fatalf("failed to override priority: %+v, %v", opts, tt.Texts())
+	}
+	flushState()
+	restarted := New()
+	if restarted.codexSpeed != "default" {
+		t.Fatal("project lost explicit standard speed on restart")
+	}
+	restarted.restoreProjectOptions(t.TempDir())
+	if restarted.codexSpeed != "" {
+		t.Fatal("speed override leaked to another project")
+	}
+	if err := tt.Click("高速模式"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, shown := tt.Find("高速模式已开启"); !shown || a.turnOptions(nil).ServiceTierForTurn != "priority" || !tt.HasText("Model A 高") {
+		t.Fatal("failed to enable fast mode")
+	}
+	if err := tt.Click("Model B"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.Find("高速模式"); ok || a.turnOptions(nil).ServiceTierForTurn != "" {
+		t.Fatal("unsupported model offers priority")
+	}
+	a.agent, a.model = agentapi.KindClaude, "model-a"
+	if a.turnOptions(nil).ServiceTierForTurn != "" {
+		t.Fatal("Codex speed leaked into another engine")
+	}
+}
+
+func TestCodexSpeedCatalog(t *testing.T) {
+	a := New()
+	a.agent, a.model = agentapi.KindCodex, "sample"
+	a.models = []codex.Model{{Model: a.model, AdditionalSpeedTiers: []string{"fast"}}}
+	if fast, tier := a.codexTiers(); fast != "priority" || tier != "" {
+		t.Fatalf("legacy catalog should offer fast without enabling it: %q, %q", fast, tier)
+	}
+	a.models[0].ServiceTiers = []codex.ModelServiceTier{{ID: "ultrafast"}}
+	if fast, _ := a.codexTiers(); fast != "" {
+		t.Fatal("ultrafast was mistaken for fast")
+	}
+	a.models[0].ServiceTiers = append(a.models[0].ServiceTiers, codex.ModelServiceTier{ID: "priority"})
+	a.models[0].DefaultServiceTier = "priority"
+	if tier := a.turnOptions(nil).ServiceTierForTurn; tier != "priority" {
+		t.Fatalf("ignored catalog default: %q", tier)
 	}
 }
 

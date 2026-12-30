@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -365,9 +366,12 @@ func (rt rawTurn) turn() Turn {
 
 // TurnOptions overrides the thread's settings for one turn.
 type TurnOptions struct {
-	References []UserPart
-	Model      string
-	Effort     string
+	// ServiceTierForTurn overrides only newly started turns. "default" selects
+	// standard speed even when the thread inherited priority from config.
+	ServiceTierForTurn string
+	References         []UserPart
+	Model              string
+	Effort             string
 	// Approval overrides the thread's policy for this turn, so a session can
 	// go from asking to running unattended without a new thread.
 	Approval string
@@ -407,6 +411,9 @@ func (c *Client) StartTurn(ctx context.Context, threadID, text string, opts Turn
 	}
 	if opts.Effort != "" {
 		params["effort"] = opts.Effort
+	}
+	if opts.ServiceTierForTurn != "" {
+		params["serviceTierForTurn"] = opts.ServiceTierForTurn
 	}
 	if opts.Approval != "" {
 		params["approvalPolicy"] = opts.Approval
@@ -485,6 +492,29 @@ type Model struct {
 	Hidden        bool              `json:"hidden"`
 	ContextWindow int               `json:"modelContextWindow"`
 	Efforts       []ReasoningEffort `json:"supportedReasoningEfforts"`
+
+	ServiceTiers         []ModelServiceTier `json:"serviceTiers"`
+	DefaultServiceTier   string             `json:"defaultServiceTier"`
+	AdditionalSpeedTiers []string           `json:"additionalSpeedTiers"`
+}
+
+type ModelServiceTier struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// FastTier returns the wire ID advertised for Fast, never Ultrafast.
+func (m Model) FastTier() string {
+	for _, tier := range m.ServiceTiers {
+		if tier.ID == "priority" || tier.ID == "fast" || strings.EqualFold(tier.Name, "Fast") {
+			return tier.ID
+		}
+	}
+	// Earlier catalogs called priority "fast" in additionalSpeedTiers.
+	if len(m.ServiceTiers) == 0 && slices.Contains(m.AdditionalSpeedTiers, "fast") {
+		return "priority"
+	}
+	return ""
 }
 
 // ListModels returns the models the account can use.
@@ -549,6 +579,7 @@ func (c *Client) ReadRateLimits(ctx context.Context) (RateLimits, error) {
 
 // Config is the effective Codex configuration.
 type Config struct {
+	ServiceTier     string
 	Model           string
 	ModelProvider   string
 	ReasoningEffort string
@@ -560,6 +591,7 @@ type Config struct {
 func (c *Client) ReadConfig(ctx context.Context) (Config, error) {
 	var res struct {
 		Config struct {
+			ServiceTier     string `json:"service_tier"`
 			Model           string `json:"model"`
 			ModelProvider   string `json:"model_provider"`
 			ReasoningEffort string `json:"model_reasoning_effort"`
@@ -571,6 +603,7 @@ func (c *Client) ReadConfig(ctx context.Context) (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{
+		ServiceTier:     res.Config.ServiceTier,
 		Model:           res.Config.Model,
 		ModelProvider:   res.Config.ModelProvider,
 		ReasoningEffort: res.Config.ReasoningEffort,

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -478,6 +479,32 @@ var sandboxModes = []struct{ value, label, hint string }{
 	{"danger-full-access", "完全访问", "不加沙盒，可写整台机器"},
 }
 
+// codexTiers keeps the displayed speed and the next request in sync. An
+// explicit project choice takes precedence over config and catalog defaults.
+func (a *App) codexTiers() (fast, selected string) {
+	if a.agent != agentapi.KindCodex {
+		return "", ""
+	}
+	for _, m := range a.models {
+		if m.Model != a.model {
+			continue
+		}
+		fast = m.FastTier()
+		if fast == "" {
+			break
+		}
+		speed := cmp.Or(a.codexSpeed, a.engineInfos[a.agent].cfg.ServiceTier, m.DefaultServiceTier)
+		switch speed {
+		case "fast", "priority", fast:
+			return fast, fast
+		case "default":
+			return fast, "default"
+		}
+		return fast, ""
+	}
+	return "", ""
+}
+
 func (a *App) modelChip() {
 	models := a.visibleModels(a.agent, a.models)
 	choice := a.choiceFor(a.agent)
@@ -490,6 +517,8 @@ func (a *App) modelChip() {
 		effortText = engineEffortLabel(dshKind, selected)
 	}
 	effort := ui.NewSignal(effortText)
+	fastTier, selectedTier := a.codexTiers()
+	fast := ui.NewSignal(fastTier != "" && selectedTier == fastTier)
 	b := composerMenuButton()
 	b.Children(func() {
 		label := modelLabel(a.model)
@@ -509,6 +538,9 @@ func (a *App) modelChip() {
 				break
 			}
 		}
+		ui.Show(fast, func() {
+			ui.Icon(kit.BoltFilled).Label("高速模式已开启").Style(style.FontSize(14), style.TextColor(design.Ink2), style.NoShrink(true))
+		})
 		ui.Text(func() string { return strings.TrimSpace(label + " " + effort.Get()) }).Style(style.MaxWidth(220), style.Ellipsis("…"), style.FontSize(design.SizeSM), style.TextColor(design.Ink2), style.SingleLine(true))
 		ui.Icon(kit.ChevronDown).Style(style.FontSize(10), style.TextColor(design.Faint))
 	})
@@ -549,13 +581,32 @@ func (a *App) modelChip() {
 				ui.Text("首次发送后读取 DSH 模型列表").Style(style.TextColor(design.Ink3))
 			}
 		})
-		if len(options) > 1 {
+		if len(options) > 1 || fastTier != "" {
 			if len(models) > 0 {
 				kit.Hairline()
 			}
-			// Reopening the popover must reflect edits made by its previous slider.
-			choice.Effort = a.effort
-			ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() { a.effortSlider(a.agent, models, choice, effort) })
+			ui.Row().Style(style.Width(style.Fill), style.Height(28), style.Justify(style.Center)).Children(func() {
+				if fastTier != "" {
+					// Keep the slider centered across models with and without Fast.
+					bolt := kit.IconSwitch(fast, kit.Bolt, kit.BoltFilled).Label("高速模式").
+						Style(style.Position(style.Absolute), style.Left(4), style.Top(0))
+					bolt.Tooltip(func() string {
+						if fast.Get() {
+							return "关闭高速模式"
+						}
+						return "开启高速模式（消耗更多额度）"
+					}).OnChange(func() {
+						a.codexSpeed = "default"
+						if fast.Peek() {
+							a.codexSpeed = "fast"
+						}
+						a.saveState()
+					})
+				}
+				// Reopening the popover must reflect edits made by its previous slider.
+				choice.Effort = a.effort
+				a.effortSlider(a.agent, models, choice, effort)
+			})
 		}
 	}, ui.Placement{Side: ui.SideTop, Align: style.End, Offset: 6})
 }
@@ -610,16 +661,17 @@ func (a *App) sendButton() {
 		kit.SendButton(false, true, a.action(a.interrupt))
 		return
 	}
-	kit.SendButton(enabled && !unavailable && !a.gitCheckoutBusy, false, a.action(func() { a.submit(strings.TrimSpace(a.draft)) }))
+	kit.SendButton(enabled && !unavailable && !a.gitCheckoutBusy, false, a.action(func() { a.submit(a.draft) }))
 }
 
 // submit sends text, keeping the composer in sync with keyboard submits.
 func (a *App) submit(text string) {
-	if command := composerCommandName(text); command != "" {
+	trimmed := strings.TrimSpace(text)
+	if command := composerCommandName(trimmed); command != "" {
 		a.runComposerCommand(command)
 		return
 	}
-	if text == "" && !hasDetachedAttachments(a.attachments) {
+	if trimmed == "" && !hasDetachedAttachments(a.attachments) {
 		return
 	}
 	a.draft = text

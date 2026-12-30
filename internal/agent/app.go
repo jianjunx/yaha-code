@@ -147,8 +147,9 @@ type App struct {
 	usageBusy bool
 	usageErr  string
 
-	model  string
-	effort string
+	model      string
+	effort     string
+	codexSpeed string // project override: "", "fast" or "default"
 	// themeMode is the appearance: "system", "light" or "dark", and
 	// systemDark the desktop's own answer while following it, read once per
 	// change rather than once per frame.
@@ -1231,7 +1232,11 @@ func (a *App) recentDirs() []string {
 // send sends the composer's text: it starts a thread the first time.
 func (a *App) send() {
 	a.restoreComposerSkills()
-	text := strings.TrimSpace(a.draft)
+	text := a.draft
+	code := slices.Clone(a.composition.codeFor(text))
+	if len(code) == 0 {
+		text = strings.TrimSpace(text)
+	}
 	s := a.current
 	cli := a.backendForSession(s)
 	if s != nil && s.Active && cli != nil && cli.Kind() == agentapi.KindDeepSeek {
@@ -1244,7 +1249,7 @@ func (a *App) send() {
 	}
 	a.dismissPrediction()
 	opts := a.turnOptions(a.attachmentImages())
-	prompt, references := composerPrompt(text)
+	prompt, references := composerPrompt(text, code...)
 	opts.References = references
 	a.dollars.open = false
 	// File references carry their path in the text the agent sees.
@@ -1265,7 +1270,7 @@ func (a *App) send() {
 				saved := a.projectTabs[projectKey(project)]
 				if saved.View != nil && saved.View.Draft == "" && !hasDetachedAttachments(saved.View.Attachments) {
 					view := *saved.View
-					view.Draft, view.Attachments, view.References = text, attachments, nil
+					view.Draft, view.DraftCode, view.Attachments, view.References = text, code, attachments, nil
 					saved.View = &view
 					a.projectTabs[projectKey(project)] = saved
 					a.saveState()
@@ -1274,6 +1279,7 @@ func (a *App) send() {
 			}
 			if a.current == s && a.draft == "" && !hasDetachedAttachments(a.attachments) {
 				a.draft, a.attachments = text, attachments
+				a.composition = composerBuffer{synced: text, code: code}
 			}
 		})
 		return
@@ -1293,8 +1299,10 @@ func (a *App) turnOptions(images []string) codex.TurnOptions {
 		choice := a.choiceFor(dshKind).dshDefault(a.visibleModels(dshKind, a.models))
 		model, effort = choice.Model, choice.Effort
 	}
+	_, tier := a.codexTiers()
 	return codex.TurnOptions{
-		Model: model, Effort: effort, Approval: a.approvalPolicy,
+		ServiceTierForTurn: tier,
+		Model:              model, Effort: effort, Approval: a.approvalPolicy,
 		Reviewer: a.approvalReviewer, Sandbox: a.sandbox, Permission: permission, DSHTeam: a.dshTeam,
 		Images: images,
 	}

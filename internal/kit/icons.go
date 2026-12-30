@@ -40,6 +40,16 @@ var (
 // both surfaces where a gray silhouette would turn into a gear.
 var ClaudeMark = s.Hex("#d97757")
 
+const boltPath = "M14 2 3.5 13.5H11L9.5 22 20.5 10.5H13Z"
+
+var (
+	Bolt         = icon(`<path d="` + boltPath + `"/>`)
+	BoltFilled   = icon(`<path fill="currentColor" d="` + boltPath + `"/>`)
+	LayersFilled = mark(`M11 1.3a2.5 2.5 0 0 1 2 0l9 4.1a1.7 1.7 0 0 1 0 3.2l-9 4.1a2.5 2.5 0 0 1-2 0L2 8.6a1.7 1.7 0 0 1 0-3.2Z
+		M1.9 10.7 11 14.8a2.5 2.5 0 0 0 2 0l9.1-4.1a1.7 1.7 0 0 1-.1 2.9l-9 4.1a2.5 2.5 0 0 1-2 0L2 13.6a1.7 1.7 0 0 1-.1-2.9Z
+		M1.9 15.7 11 19.8a2.5 2.5 0 0 0 2 0l9.1-4.1a1.7 1.7 0 0 1-.1 2.9l-9 4.1a2.5 2.5 0 0 1-2 0L2 18.6a1.7 1.7 0 0 1-.1-2.9Z`)
+)
+
 var (
 	WholeWord         = lucide("whole-word")
 	Regex             = lucide("regex")

@@ -225,8 +225,11 @@ func TestSettingsDSHControls(t *testing.T) {
 	}
 	team := ui.NewTester(a.mount(a.teamChip), 120, 48)
 	team.Frame()
+	if !team.Checked("关闭智能体团队协作") {
+		t.Fatal("team switch should be on")
+	}
 	clickSetting(t, team, "关闭智能体团队协作")
-	if a.turnOptions(nil).DSHTeam != "off" {
+	if team.Checked("开启智能体团队协作") || a.turnOptions(nil).DSHTeam != "off" {
 		t.Fatal(a.dshTeam)
 	}
 	clickSetting(t, team, "开启智能体团队协作")

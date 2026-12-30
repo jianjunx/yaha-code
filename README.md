@@ -57,6 +57,7 @@ Git 变更和警告使用独立的状态色。可在设置的「外观」中选�
 
 - 输入框回车发送，首条消息自动开新线程（`thread/start`），带上当前模型、推理强度、
   审批策略和沙盒
+- 支持高速模式的 Codex 模型可点击模型菜单中推理强度滑杆左侧的闪电切换速度。空心表示关闭，实心表示开启。默认沿用 Codex 配置，手动选择按项目保存，从下一轮生效。高速模式可能消耗更多额度。
 - 助手回答逐字流式渲染 Markdown（`item/agentMessage/delta`），代码块、列表、表格、引用都能画
 - 思考摘要可折叠（`item/reasoning/summaryTextDelta`）
 - 命令执行显示成终端卡片，输出可展开（`item/commandExecution/outputDelta`）

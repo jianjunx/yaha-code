@@ -25,6 +25,7 @@ type composerBuffer struct {
 	baseTheme               *editor.Theme
 	project, synced, parsed string
 	chips                   []composerChip
+	code                    []codeRange
 	version                 uint64
 	caret                   int
 	needsLayout             bool
@@ -61,8 +62,21 @@ func skillChipText(item codex.UserPart) string {
 
 func commandChipText(name string) string { return "[" + name + "](<" + name + ">)" }
 
-func composerChips(text string) []composerChip {
+func composerChips(text string, code ...codeRange) []composerChip {
 	var chips []composerChip
+	at := 0
+	for _, r := range code {
+		if r.Start < at || r.End <= r.Start || r.End > len(text) {
+			continue
+		}
+		chips = appendReferenceChips(chips, text[at:r.Start], at)
+		chips = append(chips, codeChip(text, r))
+		at = r.End
+	}
+	return appendReferenceChips(chips, text[at:], at)
+}
+
+func appendReferenceChips(chips []composerChip, text string, offset int) []composerChip {
 	for _, m := range chipPattern.FindAllStringSubmatchIndex(text, -1) {
 		target := text[m[4]:m[5]]
 		u, err := url.Parse(target)
@@ -96,6 +110,8 @@ func composerChips(text string) []composerChip {
 		default:
 			continue
 		}
+		chip.start += offset
+		chip.end += offset
 		chips = append(chips, chip)
 	}
 	return chips
@@ -105,11 +121,11 @@ func webAddress(u *url.URL) bool {
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
 }
 
-func composerPrompt(text string) (string, []codex.UserPart) {
+func composerPrompt(text string, code ...codeRange) (string, []codex.UserPart) {
 	var b strings.Builder
 	var refs []codex.UserPart
 	at := 0
-	for _, chip := range composerChips(text) {
+	for _, chip := range composerChips(text, code...) {
 		b.WriteString(text[at:chip.start])
 		switch chip.kind {
 		case "skill":
@@ -122,7 +138,7 @@ func composerPrompt(text string) (string, []codex.UserPart) {
 				refs = append(refs, ref)
 			}
 			b.WriteString(chip.label)
-		case "file":
+		case "file", "code":
 			b.WriteString(text[chip.start:chip.end])
 		default:
 			b.WriteString(chip.target)
@@ -182,12 +198,13 @@ func (a *App) prepareComposer() {
 		Label: "描述你要做的事", Placeholder: composerPlaceholder,
 	}
 	st.Select(len(a.draft), len(a.draft))
-	*b = composerBuffer{editor: st, project: a.workdir(), synced: a.draft, version: st.Buffer.Version(), caret: st.Cursor(), needsLayout: true}
+	*b = composerBuffer{editor: st, code: b.codeFor(a.draft), project: a.workdir(), synced: a.draft, version: st.Buffer.Version(), caret: st.Cursor(), needsLayout: true}
+	st.Buffer.OnEdit(b.editCode)
 }
 
 func (b *composerBuffer) parse(draft string) []composerChip {
 	if b.parsed != draft {
-		b.parsed, b.chips, b.needsLayout = draft, composerChips(draft), true
+		b.parsed, b.chips, b.needsLayout = draft, composerChips(draft, b.codeFor(draft)...), true
 	}
 	return b.chips
 }
@@ -264,7 +281,7 @@ func (a *App) composerEditor() ui.Element {
 		pasteKey := ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyV && (ev.Mods == ui.Cmd || ev.Mods == ui.Ctrl)
 		if pasteCommand || pasteKey {
 			if text := c.Clipboard().Text(); text != "" {
-				st.Insert(linkifyPaste(text))
+				st.Insert(composerPaste(text))
 				return true
 			}
 			if a.pasteImage(c) {
@@ -302,7 +319,7 @@ func (a *App) composerEditor() ui.Element {
 		if ev.Key == ui.KeyEnter {
 			switch ev.Mods {
 			case 0:
-				a.submit(strings.TrimSpace(st.Buffer.String()))
+				a.submit(st.Buffer.String())
 				a.refresh()
 				return true
 			case ui.Shift:
@@ -315,6 +332,8 @@ func (a *App) composerEditor() ui.Element {
 	focused := b.element.Valid() && ui.Untrack(b.element.Focused)
 	b.element = editor.View(st).Style(s.Width(s.Fill), s.Height(func() float32 {
 		a.trackComposer()
+		// Multi-line replacements hide rows during layout, after the edit.
+		st.VisibleLines()
 		return max(55, min(178, float32(st.LineTop(st.Buffer.LineCount()))))
 	}))
 	if focused {
@@ -331,8 +350,8 @@ func (a *App) composerEditor() ui.Element {
 		}
 		if menuOpen && pos.version != menuVersion {
 			menuOpen = false
-			clipboard := c.Clipboard().Text()
-			marked := linkifyPaste(clipboard)
+			clipboard := strings.ReplaceAll(c.Clipboard().Text(), "\r\n", "\n")
+			marked := composerPaste(clipboard)
 			start := min(selection.Anchor, selection.Head)
 			if marked != clipboard && st.Cursor() == start+len(clipboard) && st.Buffer.Slice(start, st.Cursor()) == clipboard && st.Run(editor.Undo) {
 				st.Insert(marked)
@@ -379,7 +398,11 @@ func (a *App) chipReplacement(chip composerChip, space float32) editor.Replaceme
 	chip.label = label
 
 	w := ui.ShapeText(chip.label, s.Of(s.FontSize(12), s.Font(design.Sans)), 0).Width
-	clickable := chip.kind == "file" || chip.kind == "link"
+	if chip.kind == "code" {
+		// Leave room for the spaces around the separator in the line count.
+		w += 2 * space
+	}
+	clickable := chip.kind == "file" || chip.kind == "link" || chip.kind == "code"
 	return editor.Replacement{Start: chip.start, End: chip.end, Width: min(240, w+30) + 2*space, Interactive: clickable,
 		Content: func(e ui.Element, _ editor.Replacement) {
 			c := ui.Current()
@@ -391,15 +414,18 @@ func (a *App) chipReplacement(chip composerChip, space float32) editor.Replaceme
 			e.Style(s.Align(s.Center), s.Justify(s.Center), s.PaddingX(space)).Children(func() {
 				var row ui.Element
 				if clickable {
-					row = ui.ButtonBase()
-
-					row.Label(chip.label).KeepFocus().Style(s.Cursor(s.CursorPointer)).Tooltip(chip.target).OnClick(a.action(func() {
-						if chip.kind == "file" {
-							a.openFileTab(chip.target, 0)
-						} else {
-							c.OpenURL(chip.target)
-						}
-					}))
+					row = ui.ButtonBase().Label(chip.label).KeepFocus().Style(s.Cursor(s.CursorPointer))
+					if chip.kind == "code" {
+						a.codeChipPreview(row, chip.target)
+					} else {
+						row.Tooltip(chip.target).OnClick(a.action(func() {
+							if chip.kind == "file" {
+								a.openFileTab(chip.target, 0)
+							} else {
+								c.OpenURL(chip.target)
+							}
+						}))
+					}
 				} else {
 					row = ui.Row().Label(chip.label)
 				}
@@ -421,6 +447,8 @@ func chipAppearance(chip composerChip, site *sitePreview) (string, *ui.SVG, ui.I
 	var glyph *ui.SVG
 	var artwork ui.ImageSource
 	switch chip.kind {
+	case "code":
+		glyph = kit.Code
 	case "file":
 		artwork = kit.FileGlyph(chip.target)
 	case "command":
